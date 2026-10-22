@@ -111,6 +111,10 @@ func TestWebServer_StartHttpServer(t *testing.T) {
 
 		err := ws.StartHttpServer()
 		require.Nil(t, err)
+		server := ws.httpServer.(*httpServer).server.(*http.Server)
+		require.Equal(t, readRequestTimeout, server.ReadTimeout)
+		require.Equal(t, readHeaderTimeout, server.ReadHeaderTimeout)
+		require.Equal(t, readHeaderTimeout, server.IdleTimeout)
 
 		time.Sleep(2 * time.Second)
 

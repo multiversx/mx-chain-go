@@ -2,12 +2,10 @@ package gin
 
 import (
 	"fmt"
-	"net/http"
 	"reflect"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
-	"github.com/gorilla/websocket"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-core-go/marshal"
 	apiErrors "github.com/multiversx/mx-chain-go/api/errors"
@@ -77,25 +75,5 @@ func registerValidators() error {
 }
 
 func registerLoggerWsRoute(ws *gin.Engine, marshalizer marshal.Marshalizer) {
-	upgrader := websocket.Upgrader{}
-
-	ws.GET("/log", func(c *gin.Context) {
-		upgrader.CheckOrigin = func(r *http.Request) bool {
-			return true
-		}
-
-		conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-		if err != nil {
-			log.Error(err.Error())
-			return
-		}
-
-		ls, err := logs.NewLogSender(marshalizer, conn, log)
-		if err != nil {
-			log.Error(err.Error())
-			return
-		}
-
-		ls.StartSendingBlocking()
-	})
+	ws.GET("/log", logs.NewLogHandler(marshalizer, log))
 }
