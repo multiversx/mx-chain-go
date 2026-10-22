@@ -1366,6 +1366,7 @@ const (
 	FullShardDataValidationFlag                         core.EnableEpochFlag = "FullShardDataValidationFlag"
 	ConsumedGasInEconomicsFlag                          core.EnableEpochFlag = "ConsumedGasInEconomicsFlag"
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
+	RequireDelegationOwnerFundsFlag                     core.EnableEpochFlag = "RequireDelegationOwnerFundsFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag           core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"

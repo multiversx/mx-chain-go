@@ -1037,6 +1037,13 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.AttributeExtraGasUsageEnableEpoch,
 			activationEpochName: "AttributeExtraGasUsageEnableEpoch",
 		},
+		common.RequireDelegationOwnerFundsFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.RequireDelegationOwnerFundsEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.RequireDelegationOwnerFundsEnableEpoch,
+			activationEpochName: "RequireDelegationOwnerFundsEnableEpoch",
+		},
 		common.FixCorrectSmallIntAndGasLimitsFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
 				return epoch >= handler.enableEpochsConfig.FixCorrectSmallIntAndGasLimitsEnableEpoch
