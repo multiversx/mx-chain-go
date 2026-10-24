@@ -436,7 +436,9 @@ func (brcf *baseResolversContainerFactory) createEquivalentProofsResolver(
 			SenderResolver:   resolverSender,
 			Marshaller:       brcf.marshalizer,
 			AntifloodHandler: brcf.inputAntifloodHandler,
-			Throttler:        brcf.trieNodesThrottler,
+			// proofs are served like headers; they must not share the small trie nodes budget, which any peer
+			// can exhaust with a few expensive trie node requests
+			Throttler: brcf.throttler,
 		},
 		DataPacker:           brcf.dataPacker,
 		Storage:              brcf.store,

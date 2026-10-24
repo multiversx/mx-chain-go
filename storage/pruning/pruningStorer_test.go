@@ -551,6 +551,212 @@ func TestNewPruningStorer_GetBulkFromEpoch(t *testing.T) {
 	assert.Equal(t, testVal2, res[1].Value)
 }
 
+// trackingPersister keeps the data of a path across reopenings and refuses to work while closed
+type trackingPersister struct {
+	storage.Persister
+	mut      sync.Mutex
+	isClosed bool
+}
+
+func (tp *trackingPersister) Get(key []byte) ([]byte, error) {
+	tp.mut.Lock()
+	defer tp.mut.Unlock()
+	if tp.isClosed {
+		return nil, storage.ErrDBIsClosed
+	}
+
+	return tp.Persister.Get(key)
+}
+
+func (tp *trackingPersister) Close() error {
+	tp.mut.Lock()
+	tp.isClosed = true
+	tp.mut.Unlock()
+
+	return nil
+}
+
+func (tp *trackingPersister) DestroyClosed() error {
+	tp.mut.Lock()
+	defer tp.mut.Unlock()
+	if !tp.isClosed {
+		return errors.New("destroying an open persister")
+	}
+
+	return nil
+}
+
+type trackingPersisterFactory struct {
+	mut         sync.Mutex
+	dataByPath  map[string]storage.Persister
+	numCreates  map[string]int
+	lastCreated map[string]*trackingPersister
+}
+
+func newTrackingPersisterFactory() *trackingPersisterFactory {
+	return &trackingPersisterFactory{
+		dataByPath:  make(map[string]storage.Persister),
+		numCreates:  make(map[string]int),
+		lastCreated: make(map[string]*trackingPersister),
+	}
+}
+
+func (tpf *trackingPersisterFactory) create(path string) (storage.Persister, error) {
+	tpf.mut.Lock()
+	defer tpf.mut.Unlock()
+
+	data, ok := tpf.dataByPath[path]
+	if !ok {
+		data = database.NewMemDB()
+		tpf.dataByPath[path] = data
+	}
+	tpf.numCreates[path]++
+	persister := &trackingPersister{Persister: data}
+	tpf.lastCreated[path] = persister
+
+	return persister, nil
+}
+
+func (tpf *trackingPersisterFactory) getNumCreates(path string) int {
+	tpf.mut.Lock()
+	defer tpf.mut.Unlock()
+
+	return tpf.numCreates[path]
+}
+
+func (tpf *trackingPersisterFactory) isLastCreatedClosed(path string) bool {
+	tpf.mut.Lock()
+	defer tpf.mut.Unlock()
+
+	persister := tpf.lastCreated[path]
+	persister.mut.Lock()
+	defer persister.mut.Unlock()
+
+	return persister.isClosed
+}
+
+func createPruningStorerWithTrackingPersisters(t *testing.T, numEpochsToKeep uint32) (*pruning.PruningStorer, *trackingPersisterFactory) {
+	tpf := newTrackingPersisterFactory()
+	args := getDefaultArgs()
+	args.DbPath = "Epoch_0"
+	args.PersisterFactory = &mock.PersisterFactoryStub{CreateCalled: tpf.create}
+	args.EpochsData = pruning.EpochArgs{
+		NumOfEpochsToKeep:     numEpochsToKeep,
+		NumOfActivePersisters: 1,
+	}
+	args.PersistersTracker = pruning.NewPersistersTracker(args.EpochsData)
+	ps, err := pruning.NewPruningStorer(args)
+	require.Nil(t, err)
+
+	return ps, tpf
+}
+
+func TestPruningStorer_GetFromEpochShouldNotReopenClosedPersisterForEachKey(t *testing.T) {
+	t.Parallel()
+
+	ps, tpf := createPruningStorerWithTrackingPersisters(t, 5)
+
+	numKeys := 20
+	for i := 0; i < numKeys; i++ {
+		require.Nil(t, ps.PutInEpoch([]byte(fmt.Sprintf("key%d", i)), []byte(fmt.Sprintf("val%d", i)), 0))
+	}
+	require.Nil(t, ps.ChangeEpochSimple(1))
+	ps.ClearCache()
+
+	pathEpoch0 := ps.PersistersMapByEpoch()[0].GetPath()
+	numCreatesBefore := tpf.getNumCreates(pathEpoch0)
+	for i := 0; i < numKeys; i++ {
+		val, err := ps.GetFromEpoch([]byte(fmt.Sprintf("key%d", i)), 0)
+		require.Nil(t, err)
+		require.Equal(t, []byte(fmt.Sprintf("val%d", i)), val)
+	}
+	res, err := ps.GetBulkFromEpoch([][]byte{[]byte("key0"), []byte("key1")}, 0)
+	require.Nil(t, err)
+	require.Len(t, res, 2)
+
+	assert.Equal(t, 1, tpf.getNumCreates(pathEpoch0)-numCreatesBefore)
+	assert.False(t, tpf.isLastCreatedClosed(pathEpoch0))
+
+	require.Nil(t, ps.Close())
+	assert.True(t, tpf.isLastCreatedClosed(pathEpoch0))
+}
+
+func TestPruningStorer_GetFromEpochShouldBoundTheReopenedPersisters(t *testing.T) {
+	t.Parallel()
+
+	ps, tpf := createPruningStorerWithTrackingPersisters(t, 6)
+
+	for epoch := uint32(0); epoch < 4; epoch++ {
+		if epoch > 0 {
+			require.Nil(t, ps.ChangeEpochSimple(epoch))
+		}
+		require.Nil(t, ps.PutInEpoch([]byte(fmt.Sprintf("key%d", epoch)), []byte("val"), epoch))
+	}
+	ps.ClearCache()
+
+	paths := make(map[uint32]string)
+	numCreates := make(map[uint32]int)
+	for epoch := uint32(0); epoch < 3; epoch++ {
+		paths[epoch] = ps.PersistersMapByEpoch()[epoch].GetPath()
+		numCreates[epoch] = tpf.getNumCreates(paths[epoch])
+	}
+
+	read := func(epoch uint32) {
+		_, err := ps.GetFromEpoch([]byte(fmt.Sprintf("key%d", epoch)), epoch)
+		require.Nil(t, err)
+	}
+
+	// epochs 0, 1 and 2 are closed: reading all three keeps only the last 2 open
+	read(0)
+	read(1)
+	read(2)
+	assert.True(t, tpf.isLastCreatedClosed(paths[0]))
+	assert.False(t, tpf.isLastCreatedClosed(paths[1]))
+	assert.False(t, tpf.isLastCreatedClosed(paths[2]))
+
+	// the evicted epoch is reopened again, the most recently used ones are not
+	read(0)
+	read(2)
+	assert.Equal(t, 2, tpf.getNumCreates(paths[0])-numCreates[0])
+	assert.Equal(t, 1, tpf.getNumCreates(paths[1])-numCreates[1])
+	assert.Equal(t, 1, tpf.getNumCreates(paths[2])-numCreates[2])
+	assert.True(t, tpf.isLastCreatedClosed(paths[1]))
+}
+
+func TestPruningStorer_ReopenedPersisterShouldBeClosedBeforeDestroy(t *testing.T) {
+	t.Parallel()
+
+	tpf := newTrackingPersisterFactory()
+	args := getDefaultArgs()
+	args.DbPath = "Epoch_0"
+	args.PersisterFactory = &mock.PersisterFactoryStub{CreateCalled: tpf.create}
+	args.EpochsData = pruning.EpochArgs{
+		NumOfEpochsToKeep:     2,
+		NumOfActivePersisters: 1,
+	}
+	args.PersistersTracker = pruning.NewPersistersTracker(args.EpochsData)
+	args.CustomDatabaseRemover = &testscommon.CustomDatabaseRemoverStub{
+		ShouldRemoveCalled: func(_ string, _ uint32) bool {
+			return true
+		},
+	}
+	ps, err := pruning.NewPruningStorer(args)
+	require.Nil(t, err)
+
+	require.Nil(t, ps.PutInEpoch([]byte("key"), []byte("val"), 0))
+	require.Nil(t, ps.ChangeEpochSimple(1))
+	ps.ClearCache()
+
+	val, err := ps.GetFromEpoch([]byte("key"), 0)
+	require.Nil(t, err)
+	require.Equal(t, []byte("val"), val)
+
+	// epoch 0 gets destroyed now, its reopened persister has to be closed first
+	require.Nil(t, ps.ChangeEpochSimple(2))
+	_, exists := ps.PersistersMapByEpoch()[0]
+	assert.False(t, exists)
+}
+
 func TestNewPruningStorer_ChangeEpochDbsShouldNotBeDeletedIfPruningIsDisabled(t *testing.T) {
 	t.Parallel()
 

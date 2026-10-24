@@ -561,11 +561,12 @@ func createShardVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBl
 }
 
 func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.ChainHandler) (state.AccountsAdapterAPI, common.StorageManager, error) {
+	// API accounts must never report to the live state accesses collector used by block processing
 	argsAccCreator := factoryState.ArgsAccountCreator{
 		Hasher:                 args.coreComponents.Hasher(),
 		Marshaller:             args.coreComponents.InternalMarshalizer(),
 		EnableEpochsHandler:    args.coreComponents.EnableEpochsHandler(),
-		StateAccessesCollector: args.stateComponents.StateAccessesCollector(),
+		StateAccessesCollector: disabledState.NewDisabledStateAccessesCollector(),
 	}
 	accountFactory, err := factoryState.NewAccountCreator(argsAccCreator)
 	if err != nil {

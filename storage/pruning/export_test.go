@@ -14,6 +14,11 @@ func (pd *persisterData) GetIsClosed() bool {
 	return pd.getIsClosed()
 }
 
+// GetPath -
+func (pd *persisterData) GetPath() string {
+	return pd.path
+}
+
 // NewEmptyPruningStorer -
 func NewEmptyPruningStorer() *PruningStorer {
 	return &PruningStorer{
