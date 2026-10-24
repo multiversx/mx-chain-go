@@ -115,6 +115,16 @@ func (cache *invalidSignersCache) CheckKnownInvalidSigners(headerHash []byte, se
 	return true
 }
 
+// IsKnownInvalidSigner returns true if the provided public key was already confirmed as invalid signer for the header hash
+func (cache *invalidSignersCache) IsKnownInvalidSigner(headerHash []byte, pubKey string) bool {
+	cache.RLock()
+	defer cache.RUnlock()
+
+	_, isKnownInvalidSigner := cache.invalidSignersForHeaderMap[string(headerHash)][pubKey]
+
+	return isKnownInvalidSigner
+}
+
 // Reset clears the internal maps
 func (cache *invalidSignersCache) Reset() {
 	cache.Lock()
