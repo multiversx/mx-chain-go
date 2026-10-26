@@ -142,6 +142,7 @@ type EnableEpochs struct {
 	AttributeExtraGasUsageEnableEpoch                        uint32
 	FixCorrectSmallIntAndGasLimitsEnableEpoch                uint32
 	OutputRollbackOnDestContextEnableEpoch                   uint32
+	FixRawHooksCopyGasLimitsEnableEpoch                      uint32
 	KeepReturnDataOnAsyncTransferCallbackEnableEpoch         uint32
 	BLSMultiSignerEnableEpoch                                []MultiSignerConfig
 }

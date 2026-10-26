@@ -1327,11 +1327,14 @@ func TestEnableEpochConfig(t *testing.T) {
     # OutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
     OutputRollbackOnDestContextEnableEpoch = 117
 
+    # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
+    FixRawHooksCopyGasLimitsEnableEpoch = 118
+
     # SupernovaEnableEpoch represents the epoch when sub-second finality will be enabled
-    SupernovaEnableEpoch = 118
+    SupernovaEnableEpoch = 119
 
     # FixEpochChangeProposedCurrentEpochEnableEpoch represents the epoch when epoch change proposed blocks expose the prepared epoch
-    FixEpochChangeProposedCurrentEpochEnableEpoch = 119
+    FixEpochChangeProposedCurrentEpochEnableEpoch = 120
 
     # MaxNodesChangeEnableEpoch holds configuration for changing the maximum number of nodes and the enabling epoch
     MaxNodesChangeEnableEpoch = [
@@ -1469,8 +1472,9 @@ func TestEnableEpochConfig(t *testing.T) {
 			AttributeExtraGasUsageEnableEpoch:                        115,
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                116,
 			OutputRollbackOnDestContextEnableEpoch:                   117,
-			SupernovaEnableEpoch:                                     118,
-			FixEpochChangeProposedCurrentEpochEnableEpoch:            119,
+			FixRawHooksCopyGasLimitsEnableEpoch:                      118,
+			SupernovaEnableEpoch:                                     119,
+			FixEpochChangeProposedCurrentEpochEnableEpoch:            120,
 			MaxNodesChangeEnableEpoch: []MaxNodesChangeConfig{
 				{
 					EpochEnable:            44,

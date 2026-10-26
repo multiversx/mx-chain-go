@@ -1051,6 +1051,13 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.OutputRollbackOnDestContextEnableEpoch,
 			activationEpochName: "OutputRollbackOnDestContextEnableEpoch",
 		},
+		common.FixRawHooksCopyGasLimitsFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixRawHooksCopyGasLimitsEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixRawHooksCopyGasLimitsEnableEpoch,
+			activationEpochName: "FixRawHooksCopyGasLimitsEnableEpoch",
+		},
 		common.KeepReturnDataOnAsyncTransferCallbackFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
 				return epoch >= handler.enableEpochsConfig.KeepReturnDataOnAsyncTransferCallbackEnableEpoch

@@ -839,6 +839,9 @@ const (
 	// MetricOutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
 	MetricOutputRollbackOnDestContextEnableEpoch = "erd_output_rollback_on_dest_context_enable_epoch"
 
+	// MetricFixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
+	MetricFixRawHooksCopyGasLimitsEnableEpoch = "erd_fix_raw_hooks_copy_gas_limits_enable_epoch"
+
 	// MetricTailInflationEnableEpoch represents the epoch when tail inflation is enabled
 	MetricTailInflationEnableEpoch = "erd_tail_inflation_enable_epoch"
 
@@ -1368,6 +1371,7 @@ const (
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
+	FixRawHooksCopyGasLimitsFlag                        core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag           core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
