@@ -5745,3 +5745,188 @@ func TestDelegationSystemSC_ChangeOwner_EmitsUnDelegateLogsForPendingUnstakedFun
 	}
 	assert.Equal(t, 2, unDelegateLogsCount)
 }
+
+func TestDelegation_AddNodes_ResourceLimits(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = []byte("owner")
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+	d, _ := NewDelegationSystemSC(args)
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	status := &DelegationContractStatus{
+		NotStakedKeys: make([]*NodesData, 1999),
+	}
+	for i := 0; i < 1999; i++ {
+		status.NotStakedKeys[i] = &NodesData{
+			BLSKey:    []byte(fmt.Sprintf("blsKey_%d", i)),
+			SignedMsg: []byte("sig"),
+		}
+	}
+	_ = d.saveDelegationStatus(status)
+
+	// 1. With flag enabled, adding 1 node brings total to 2000 (allowed)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	vmInput := getDefaultVmInputForFunc("addNodes", [][]byte{[]byte("newBlsKey_2000"), []byte("sig")})
+	eei.gasRemaining = 100000000
+	output := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+
+	// 2. With flag enabled, adding 1 more node brings total to 2001 (exceeds 2000 -> rejected)
+	vmInput = getDefaultVmInputForFunc("addNodes", [][]byte{[]byte("newBlsKey_2001"), []byte("sig")})
+	eei.gasRemaining = 100000000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, output)
+	assert.Equal(t, vm.ErrMaxNodesLimitReached.Error(), eei.returnMessage)
+
+	// 3. With flag disabled, adding 1 more node is allowed
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+}
+
+func TestDelegation_CorrectNodesStatus_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	d, eei := createDelegationContractAndEEI()
+	enableEpochsHandler, _ := d.enableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.AddTokensToDelegationFlag)
+
+	numNodes := 150
+	stakedKeys := make([]*NodesData, numNodes)
+	for i := 0; i < numNodes; i++ {
+		blsKey := []byte(fmt.Sprintf("node_%d", i))
+		stakedKeys[i] = &NodesData{BLSKey: blsKey}
+
+		stakedData := &StakedDataV2_0{Staked: true}
+		marshaledStakedData, _ := d.marshalizer.Marshal(stakedData)
+		eei.SetStorageForAddress(d.stakingSCAddr, blsKey, marshaledStakedData)
+	}
+	_ = d.saveDelegationStatus(&DelegationContractStatus{
+		StakedKeys: stakedKeys,
+	})
+
+	vmInput := getDefaultVmInputForFunc("correctNodesStatus", nil)
+	vmInput.CallValue.SetUint64(0)
+
+	validatorData := &ValidatorDataV2{BlsPubKeys: [][]byte{}}
+	marshaledValData, _ := d.marshalizer.Marshal(validatorData)
+	eei.SetStorageForAddress(d.validatorSCAddr, vmInput.RecipientAddr, marshaledValData)
+
+	d.gasCost.MetaChainSystemSCsCost.GetAllNodeStates = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// 150 nodes: GetAllNodeStates (1000) + (150 - 100) * 100 = 6000
+	eei.gasRemaining = 5999
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	eei.gasRemaining = 6000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only 1000
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegation_GetAllNodeStates_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	args.Eei = eei
+	d, _ := NewDelegationSystemSC(args)
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	numNodes := 150
+	nodes := make([]*NodesData, numNodes)
+	for i := 0; i < numNodes; i++ {
+		nodes[i] = &NodesData{BLSKey: []byte(fmt.Sprintf("bls_%d", i))}
+	}
+	_ = d.saveDelegationStatus(&DelegationContractStatus{
+		StakedKeys: nodes,
+	})
+
+	d.gasCost.MetaChainSystemSCsCost.DelegationOps = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// Base gas: 1000. Extra gas: 50 * 100 = 5000. Total = 6000.
+	vmInput := getDefaultVmInputForFunc("getAllNodeStates", [][]byte{})
+	eei.gasRemaining = 5999
+	output := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, output)
+
+	eei.gasRemaining = 6000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only charges 1000
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegation_ComputeRewards_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	d, eei := createDelegationContractAndEEI()
+	enableEpochsHandler, _ := d.enableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	delegatorAddr := bytes.Repeat([]byte("d"), 32)
+	fundKey := []byte{1}
+	_ = d.saveFund(fundKey, &Fund{Value: big.NewInt(1000)})
+
+	// 150 elapsed epochs (0..149)
+	eei.blockChainHook = &mock.BlockChainHookStub{
+		CurrentEpochCalled: func() uint32 {
+			return 149
+		},
+	}
+
+	_ = d.saveDelegatorData(delegatorAddr, &DelegatorData{
+		ActiveFund:        fundKey,
+		RewardsCheckpoint: 0,
+		UnClaimedRewards:  big.NewInt(0),
+	})
+
+	d.gasCost.MetaChainSystemSCsCost.DelegationOps = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getClaimableRewards", [][]byte{delegatorAddr})
+
+	// Insufficient gas: 5999 -> OutOfGas
+	eei.gasRemaining = 5999
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	// Sufficient gas: 6000 -> Ok
+	eei.gasRemaining = 6000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only charges DelegationOps (1000)
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}

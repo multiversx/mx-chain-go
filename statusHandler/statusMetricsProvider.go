@@ -411,6 +411,7 @@ func (sm *statusMetrics) EnableEpochsMetrics() (map[string]interface{}, error) {
 	enableEpochsMetrics[common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch]
 	enableEpochsMetrics[common.MetricOutputRollbackOnDestContextEnableEpoch] = sm.uint64Metrics[common.MetricOutputRollbackOnDestContextEnableEpoch]
 	enableEpochsMetrics[common.MetricFixRawHooksCopyGasLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixRawHooksCopyGasLimitsEnableEpoch]
+	enableEpochsMetrics[common.MetricFixSystemSCsResourceLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixSystemSCsResourceLimitsEnableEpoch]
 
 	numNodesChangeConfig := sm.uint64Metrics[common.MetricMaxNodesChangeEnableEpoch+"_count"]
 

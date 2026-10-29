@@ -232,6 +232,7 @@ func TestInitConfigMetrics(t *testing.T) {
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                123,
 			OutputRollbackOnDestContextEnableEpoch:                   124,
 			FixRawHooksCopyGasLimitsEnableEpoch:                      125,
+			FixSystemSCsResourceLimitsEnableEpoch:                    126,
 			MaxNodesChangeEnableEpoch: []config.MaxNodesChangeConfig{
 				{
 					EpochEnable:            0,
@@ -368,6 +369,7 @@ func TestInitConfigMetrics(t *testing.T) {
 		"erd_fix_correct_small_int_and_gas_limits_enable_epoch":                uint32(123),
 		"erd_output_rollback_on_dest_context_enable_epoch":                   uint32(124),
 		"erd_fix_raw_hooks_copy_gas_limits_enable_epoch":                      uint32(125),
+		"erd_fix_system_scs_resource_limits_enable_epoch":                    uint32(126),
 		"erd_unbond_period":                                                    uint32(119),
 		"erd_unbond_period_supernova":                                          uint32(120),
 		"erd_unbond_period_in_epochs":                                          uint32(121),

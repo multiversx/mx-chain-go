@@ -842,6 +842,9 @@ const (
 	// MetricFixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
 	MetricFixRawHooksCopyGasLimitsEnableEpoch = "erd_fix_raw_hooks_copy_gas_limits_enable_epoch"
 
+	// MetricFixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
+	MetricFixSystemSCsResourceLimitsEnableEpoch = "erd_fix_system_scs_resource_limits_enable_epoch"
+
 	// MetricTailInflationEnableEpoch represents the epoch when tail inflation is enabled
 	MetricTailInflationEnableEpoch = "erd_tail_inflation_enable_epoch"
 
@@ -1372,6 +1375,7 @@ const (
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
 	FixRawHooksCopyGasLimitsFlag                        core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+	FixSystemSCsResourceLimitsFlag                      core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag           core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )

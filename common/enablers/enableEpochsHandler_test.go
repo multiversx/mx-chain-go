@@ -142,8 +142,9 @@ func createEnableEpochsConfig() config.EnableEpochs {
 		FixCorrectSmallIntAndGasLimitsEnableEpoch:                122,
 		OutputRollbackOnDestContextEnableEpoch:                   123,
 		FixRawHooksCopyGasLimitsEnableEpoch:                      124,
-		SupernovaEnableEpoch:                                     125,
-		FixEpochChangeProposedCurrentEpochEnableEpoch:            126,
+		FixSystemSCsResourceLimitsEnableEpoch:                    125,
+		SupernovaEnableEpoch:                                     126,
+		FixEpochChangeProposedCurrentEpochEnableEpoch:            127,
 	}
 }
 
@@ -519,6 +520,7 @@ func TestEnableEpochsHandler_GetActivationEpoch(t *testing.T) {
 	require.Equal(t, cfg.FixCorrectSmallIntAndGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixCorrectSmallIntAndGasLimitsFlag))
 	require.Equal(t, cfg.OutputRollbackOnDestContextEnableEpoch, handler.GetActivationEpoch(common.OutputRollbackOnDestContextFlag))
 	require.Equal(t, cfg.FixRawHooksCopyGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixRawHooksCopyGasLimitsFlag))
+	require.Equal(t, cfg.FixSystemSCsResourceLimitsEnableEpoch, handler.GetActivationEpoch(common.FixSystemSCsResourceLimitsFlag))
 	require.Equal(t, cfg.SupernovaEnableEpoch, handler.GetActivationEpoch(common.SupernovaFlag))
 	require.Equal(t, cfg.FixEpochChangeProposedCurrentEpochEnableEpoch, handler.GetActivationEpoch(common.FixEpochChangeProposedCurrentEpochFlag))
 }

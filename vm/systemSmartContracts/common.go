@@ -11,6 +11,26 @@ import (
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
 
+const (
+	// MaxFreeNodesForCorrectStatus represents the threshold up to which correctNodesStatus charges base gas
+	MaxFreeNodesForCorrectStatus = 100
+
+	// MaxFreeNodesForGetAllNodeStates represents the threshold up to which getAllNodeStates charges base gas
+	MaxFreeNodesForGetAllNodeStates = 100
+
+	// MaxTotalNodesPerDelegationContract represents the maximum number of nodes allowed in a delegation contract
+	MaxTotalNodesPerDelegationContract = 2000
+
+	// MaxFreeEpochsForRewards represents the threshold of elapsed epochs in computeRewards before charging extra gas per epoch
+	MaxFreeEpochsForRewards = 100
+
+	// MaxFreeSpecialRoles represents the threshold up to which ESDT special role queries charge base gas
+	MaxFreeSpecialRoles = 100
+
+	// MaxSpecialRolesAddressesPerToken represents the maximum number of addresses that can hold special roles for a token
+	MaxSpecialRolesAddressesPerToken = 1000
+)
+
 // CheckIfNil verifies if contract call input is not nil
 func CheckIfNil(args *vmcommon.ContractCallInput) error {
 	if args == nil {

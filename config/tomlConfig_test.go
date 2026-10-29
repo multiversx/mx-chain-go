@@ -1330,11 +1330,14 @@ func TestEnableEpochConfig(t *testing.T) {
     # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
     FixRawHooksCopyGasLimitsEnableEpoch = 118
 
+    # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
+    FixSystemSCsResourceLimitsEnableEpoch = 119
+
     # SupernovaEnableEpoch represents the epoch when sub-second finality will be enabled
-    SupernovaEnableEpoch = 119
+    SupernovaEnableEpoch = 120
 
     # FixEpochChangeProposedCurrentEpochEnableEpoch represents the epoch when epoch change proposed blocks expose the prepared epoch
-    FixEpochChangeProposedCurrentEpochEnableEpoch = 120
+    FixEpochChangeProposedCurrentEpochEnableEpoch = 121
 
     # MaxNodesChangeEnableEpoch holds configuration for changing the maximum number of nodes and the enabling epoch
     MaxNodesChangeEnableEpoch = [
@@ -1473,8 +1476,9 @@ func TestEnableEpochConfig(t *testing.T) {
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                116,
 			OutputRollbackOnDestContextEnableEpoch:                   117,
 			FixRawHooksCopyGasLimitsEnableEpoch:                      118,
-			SupernovaEnableEpoch:                                     119,
-			FixEpochChangeProposedCurrentEpochEnableEpoch:            120,
+			FixSystemSCsResourceLimitsEnableEpoch:                    119,
+			SupernovaEnableEpoch:                                     120,
+			FixEpochChangeProposedCurrentEpochEnableEpoch:            121,
 			MaxNodesChangeEnableEpoch: []MaxNodesChangeConfig{
 				{
 					EpochEnable:            44,

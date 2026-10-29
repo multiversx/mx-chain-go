@@ -4949,3 +4949,161 @@ func TestESDT_DecimalsNarrowingValidation(t *testing.T) {
 		assert.Equal(t, "invalid number of decimals, minimum: 0, maximum: 18, provided: 1701149285", eei.returnMessage)
 	})
 }
+
+func TestEsdt_GetAllAddressesAndRoles_ResourceLimitsAndGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	token := &ESDTDataV2{
+		OwnerAddress: []byte("owner"),
+		SpecialRoles: make([]*ESDTRoles, 150),
+	}
+	for i := 0; i < 150; i++ {
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: []byte(fmt.Sprintf("addr_%d", i)),
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	e.gasCost.MetaChainSystemSCsCost.ESDTOperations = 1000
+	e.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getAllAddressesAndRoles", [][]byte{tokenName})
+
+	// 1. With flag disabled: 0 gas is consumed
+	eei.gasRemaining = 0
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// 2. With flag enabled: charges ESDTOperations (1000) + (150 - 100) * 100 = 6000
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// Insufficient base gas (999) -> OutOfGas
+	eei.gasRemaining = 999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	// Insufficient extra gas (5999) -> OutOfGas
+	eei.gasRemaining = 5999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	// Sufficient gas (6000) -> Ok
+	eei.gasRemaining = 6000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestEsdt_GetSpecialRoles_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	token := &ESDTDataV2{
+		OwnerAddress: []byte("owner"),
+		SpecialRoles: make([]*ESDTRoles, 120),
+	}
+	for i := 0; i < 120; i++ {
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: bytes.Repeat([]byte{byte(i + 1)}, 32),
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	e.gasCost.MetaChainSystemSCsCost.ESDTOperations = 1000
+	e.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getSpecialRoles", [][]byte{tokenName})
+
+	// 1. With flag disabled: only charges flat ESDTOperations (1000)
+	eei.gasRemaining = 1000
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// 2. With flag enabled: charges 1000 + (120 - 100) * 100 = 3000
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	eei.gasRemaining = 2999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	eei.gasRemaining = 3000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestEsdt_SetSpecialRole_MaxAddressesLimit(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	owner := bytes.Repeat([]byte{1}, 32)
+	token := &ESDTDataV2{
+		OwnerAddress:       owner,
+		CanAddSpecialRoles: true,
+		SpecialRoles:       make([]*ESDTRoles, 1000),
+	}
+	for i := 0; i < 1000; i++ {
+		addr := make([]byte, 32)
+		big.NewInt(int64(i + 1)).FillBytes(addr)
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: addr,
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	// Address 1001 (new address)
+	newAddr := make([]byte, 32)
+	big.NewInt(1001).FillBytes(newAddr)
+
+	// 1. With flag enabled, adding 1001st address fails
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	vmInput := getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, newAddr, []byte(core.ESDTRoleLocalMint)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Equal(t, vm.ErrMaxSpecialRolesLimitReached.Error(), eei.returnMessage)
+
+	// 2. With flag enabled, adding another role to an EXISTING address (e.g. address 1) succeeds
+	existingAddr := make([]byte, 32)
+	big.NewInt(1).FillBytes(existingAddr)
+	eei.returnMessage = ""
+	vmInput = getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, existingAddr, []byte(core.ESDTRoleLocalBurn)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+
+	// 3. With flag disabled, adding 1001st address succeeds
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	vmInput = getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, newAddr, []byte(core.ESDTRoleLocalMint)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+}

@@ -397,6 +397,9 @@
     # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
     FixRawHooksCopyGasLimitsEnableEpoch = 2
 
+    # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
+    FixSystemSCsResourceLimitsEnableEpoch = 2
+
     # KeepReturnDataOnAsyncTransferCallbackEnableEpoch represents the epoch when return data is preserved in async transfer callbacks
     KeepReturnDataOnAsyncTransferCallbackEnableEpoch = 2
 
