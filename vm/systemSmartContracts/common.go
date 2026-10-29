@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/multiversx/mx-chain-core-go/marshal"
 	"github.com/multiversx/mx-chain-go/vm"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
@@ -29,6 +30,9 @@ const (
 
 	// MaxSpecialRolesAddressesPerToken represents the maximum number of addresses that can hold special roles for a token
 	MaxSpecialRolesAddressesPerToken = 1000
+
+	// MaxBLSKeysPerCall represents the maximum number of BLS keys that can be processed in a single call
+	MaxBLSKeysPerCall = 100
 )
 
 // CheckIfNil verifies if contract call input is not nil
@@ -85,4 +89,94 @@ func isNumArgsCorrectToStake(args [][]byte) bool {
 	areEnoughArgs := uint64(len(args)) >= 2*maxNodesToRun+1       // NumNodes + LIST(BLS_KEY+SignedMessage)
 	areNotTooManyArgs := uint64(len(args)) <= 2*maxNodesToRun+1+2 // +2 are the optionals - reward address, maxStakePerNode
 	return areEnoughArgs && areNotTooManyArgs
+}
+
+func hasActiveGovernanceVote(
+	eei vm.SystemEI,
+	marshalizer marshal.Marshalizer,
+	governanceSCAddress []byte,
+	address []byte,
+) (bool, error) {
+	if len(governanceSCAddress) == 0 {
+		return false, nil
+	}
+
+	marshaledData := eei.GetStorageFromAddress(governanceSCAddress, address)
+	if len(marshaledData) == 0 {
+		return false, nil
+	}
+
+	onGoingListV2 := &OngoingVotedListV2{}
+	err := marshalizer.Unmarshal(onGoingListV2, marshaledData)
+	if err != nil {
+		return false, err
+	}
+
+	checkedNonces := make(map[uint64]struct{})
+	currentEpoch := uint64(eei.BlockChainHook().CurrentEpoch())
+
+	for i := len(onGoingListV2.Direct) - 1; i >= 0; i-- {
+		nonce := onGoingListV2.Direct[i]
+		if _, checked := checkedNonces[nonce]; checked {
+			continue
+		}
+		checkedNonces[nonce] = struct{}{}
+
+		isActive, errIsActive := isProposalActive(eei, marshalizer, governanceSCAddress, nonce, currentEpoch)
+		if errIsActive != nil {
+			return false, errIsActive
+		}
+		if isActive {
+			return true, nil
+		}
+	}
+
+	for i := len(onGoingListV2.DelegatedWithAddress) - 1; i >= 0; i-- {
+		delegated := onGoingListV2.DelegatedWithAddress[i]
+		if delegated == nil {
+			continue
+		}
+		if _, checked := checkedNonces[delegated.Nonce]; checked {
+			continue
+		}
+		checkedNonces[delegated.Nonce] = struct{}{}
+
+		isActive, errIsActive := isProposalActive(eei, marshalizer, governanceSCAddress, delegated.Nonce, currentEpoch)
+		if errIsActive != nil {
+			return false, errIsActive
+		}
+		if isActive {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+func isProposalActive(
+	eei vm.SystemEI,
+	marshalizer marshal.Marshalizer,
+	governanceSCAddress []byte,
+	nonce uint64,
+	currentEpoch uint64,
+) (bool, error) {
+	nonceKey := append([]byte(noncePrefix), big.NewInt(0).SetUint64(nonce).Bytes()...)
+	commitHash := eei.GetStorageFromAddress(governanceSCAddress, nonceKey)
+	if len(commitHash) == 0 {
+		return false, nil
+	}
+
+	propKey := append([]byte(proposalPrefix), commitHash...)
+	propData := eei.GetStorageFromAddress(governanceSCAddress, propKey)
+	if len(propData) == 0 {
+		return false, nil
+	}
+
+	proposal := &GeneralProposal{}
+	err := marshalizer.Unmarshal(proposal, propData)
+	if err != nil {
+		return false, err
+	}
+
+	return !proposal.Closed && currentEpoch <= proposal.EndVoteEpoch, nil
 }

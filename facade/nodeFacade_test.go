@@ -1438,6 +1438,24 @@ func TestNodeFacade_ExecuteSCQuery(t *testing.T) {
 		require.Equal(t, expectedBalance, outputAccount.Balance)
 		require.Equal(t, hex.EncodeToString(expectedAddress), outputAccount.Address)
 	})
+	t.Run("too many arguments should error", func(t *testing.T) {
+		t.Parallel()
+
+		arg := createMockArguments()
+		arg.WsAntifloodConfig.VMQueryMaxNumArgs = 5
+		nf, _ := NewNodeFacade(arg)
+
+		args := make([][]byte, 6)
+		for i := range args {
+			args[i] = []byte(fmt.Sprintf("arg%d", i))
+		}
+		query := &process.SCQuery{
+			Arguments: args,
+		}
+
+		_, _, err := nf.ExecuteSCQuery(query)
+		require.ErrorIs(t, err, ErrTooManyArguments)
+	})
 }
 
 func TestNodeFacade_GetBlockByRoundShouldWork(t *testing.T) {

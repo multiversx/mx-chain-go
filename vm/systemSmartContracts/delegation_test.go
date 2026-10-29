@@ -5659,7 +5659,8 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	govVotesData, _ := args.Marshalizer.Marshal(onGoingList)
 	eei.SetStorageForAddress(govAddr, ownerAddress, govVotesData)
 
-	hasActive := d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err := d.hasActiveGovernanceVote(ownerAddress)
+	assert.Nil(t, err)
 	assert.False(t, hasActive)
 
 	// Now add an active proposal for the last nonce (150)
@@ -5673,7 +5674,8 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	})
 	eei.SetStorageForAddress(govAddr, propKey, propData)
 
-	hasActive = d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err = d.hasActiveGovernanceVote(ownerAddress)
+	assert.Nil(t, err)
 	assert.True(t, hasActive)
 }
 
@@ -5930,4 +5932,70 @@ func TestDelegation_ComputeRewards_DynamicGas(t *testing.T) {
 	ret = d.Execute(vmInput)
 	assert.Equal(t, vmcommon.Ok, ret)
 	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegationSystemSC_AddNodes_BLSKeysLimitsAndFailFast(t *testing.T) {
+	t.Parallel()
+
+	ownerAddress := []byte("ownerAddr")
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = ownerAddress
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	verifyCallCount := 0
+	sigVerifier := &mock.MessageSignVerifierMock{}
+	sigVerifier.VerifyCalled = func(message []byte, signedMessage []byte, pubKey []byte) error {
+		verifyCallCount++
+		if string(pubKey) == "badKey" {
+			return errors.New("bad sig")
+		}
+		return nil
+	}
+	args.SigVerifier = sigVerifier
+
+	d, _ := NewDelegationSystemSC(args)
+
+	// 1. More than MaxBLSKeysPerCall (101 keys = 202 args) should be rejected
+	tooManyArgs := make([][]byte, 0, 2*(MaxBLSKeysPerCall+1))
+	for i := 0; i <= MaxBLSKeysPerCall; i++ {
+		tooManyArgs = append(tooManyArgs, []byte(fmt.Sprintf("key_%d", i)), []byte(fmt.Sprintf("sig_%d", i)))
+	}
+	vmInput := getDefaultVmInputForFunc("addNodes", tooManyArgs)
+	vmInput.CallerAddr = ownerAddress
+	eei.gasRemaining = 1000000000
+
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Contains(t, eei.returnMessage, "too many BLS keys in a single call")
+
+	// 2. Fail-fast verification: 3 keys where 1st is badKey
+	// Under FixSystemSCsResourceLimitsFlag, verification should stop after the first failed verification
+	verifyCallCount = 0
+	argsFailFast := [][]byte{
+		[]byte("badKey"), []byte("sig0"),
+		[]byte("goodKey1"), []byte("sig1"),
+		[]byte("goodKey2"), []byte("sig2"),
+	}
+	vmInput = getDefaultVmInputForFunc("addNodes", argsFailFast)
+	vmInput.CallerAddr = ownerAddress
+	eei.returnMessage = ""
+
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Contains(t, eei.returnMessage, vm.ErrInvalidBLSKeys.Error())
+	assert.Equal(t, 1, verifyCallCount)
+
+	// 3. With flag disabled: does not fail fast, checks all keys
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	verifyCallCount = 0
+	eei.returnMessage = ""
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Equal(t, 3, verifyCallCount)
 }

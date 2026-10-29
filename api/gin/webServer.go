@@ -268,6 +268,10 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		}
 
 		middlewares = append(middlewares, globalLimiter)
+
+		if ws.antiFloodConfig.MaxRequestBodySizeInBytes > 0 {
+			middlewares = append(middlewares, middleware.NewRequestBodySizeLimiter(ws.antiFloodConfig.MaxRequestBodySizeInBytes))
+		}
 	}
 
 	middlewares = append(middlewares, middleware.NewTrieOperationsThrottler(ws.trieOperations))

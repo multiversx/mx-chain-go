@@ -5535,3 +5535,218 @@ func callFunctionAndCheckResult(
 	retCode := asc.Execute(arguments)
 	assert.Equal(t, expectedCode, retCode)
 }
+
+func TestValidatorSC_Stake_MaxBLSKeysPerCall(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForValidatorSC()
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.StakingV2Flag, common.FixSystemSCsResourceLimitsFlag)
+
+	eei := createDefaultEei()
+	args.Eei = eei
+
+	sc, err := NewValidatorSmartContract(args)
+	require.Nil(t, err)
+
+	// Call stake with maxNodesToRun = MaxBLSKeysPerCall + 1 (101)
+	numNodes := uint64(MaxBLSKeysPerCall + 1)
+	stakeArgs := make([][]byte, 0, 1+2*numNodes)
+	stakeArgs = append(stakeArgs, big.NewInt(0).SetUint64(numNodes).Bytes())
+	for i := uint64(0); i < numNodes; i++ {
+		stakeArgs = append(stakeArgs, []byte(fmt.Sprintf("key_%d", i)), []byte(fmt.Sprintf("sig_%d", i)))
+	}
+
+	vmInput := CreateVmContractCallInput()
+	vmInput.Function = "stake"
+	vmInput.CallerAddr = []byte("validator_caller")
+	vmInput.Arguments = stakeArgs
+	vmInput.CallValue = big.NewInt(10000000)
+
+	retCode := sc.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, retCode)
+	assert.Contains(t, eei.returnMessage, "too many BLS keys in a single call")
+
+	// When flag is disabled, it does not fail with "too many BLS keys in a single call"
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	retCode = sc.Execute(vmInput)
+	assert.NotEqual(t, "too many BLS keys in a single call", eei.returnMessage)
+}
+
+func TestValidatorSC_GetVerifiedBLSKeysFromArgs_FailFast(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForValidatorSC()
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.StakingV2Flag, common.FixSystemSCsResourceLimitsFlag)
+
+	verifyCallCount := 0
+	sigVerifier := &mock.MessageSignVerifierMock{}
+	sigVerifier.VerifyCalled = func(message []byte, signedMessage []byte, pubKey []byte) error {
+		verifyCallCount++
+		if string(pubKey) == "badKey" {
+			return errors.New("bad sig")
+		}
+		return nil
+	}
+	args.SigVerifier = sigVerifier
+	eei := createDefaultEei()
+	args.Eei = eei
+
+	sc, err := NewValidatorSmartContract(args)
+	require.Nil(t, err)
+
+	testArgs := [][]byte{
+		big.NewInt(3).Bytes(), // 3 nodes
+		[]byte("badKey"), []byte("sig0"),
+		[]byte("goodKey1"), []byte("sig1"),
+		[]byte("goodKey2"), []byte("sig2"),
+	}
+
+	// Under FixSystemSCsResourceLimitsFlag, verification stops at the first invalid key
+	keys := sc.getVerifiedBLSKeysFromArgs([]byte("txPubKey"), testArgs)
+	assert.Equal(t, 1, verifyCallCount)
+	assert.Empty(t, keys)
+
+	// With flag disabled, verification checks all 3 keys
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	verifyCallCount = 0
+	keys = sc.getVerifiedBLSKeysFromArgs([]byte("txPubKey"), testArgs)
+	assert.Equal(t, 3, verifyCallCount)
+	assert.Equal(t, 2, len(keys))
+}
+
+func TestValidatorSC_UnStakeTokens_ActiveGovernanceVote(t *testing.T) {
+	t.Parallel()
+
+	currentEpoch := uint32(11)
+	blockChainHook := &mock.BlockChainHookStub{
+		CurrentNonceCalled: func() uint64 { return 100000 },
+		CurrentEpochCalled: func() uint32 { return currentEpoch },
+	}
+	atArgParser := parsers.NewCallArgsParser()
+	eei := createDefaultEei()
+	eei.blockChainHook = blockChainHook
+	eei.inputParser = atArgParser
+
+	argsStaking := createMockStakingScArguments()
+	argsStaking.StakingSCConfig.GenesisNodePrice = "10000000"
+	argsStaking.Eei = eei
+	argsStaking.StakingSCConfig.UnBondPeriod = 100000
+	argsStaking.StakingSCConfig.UnBondPeriodInEpochs = 10
+	stubStaking, _ := argsStaking.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	stubStaking.AddActiveFlags(common.StakingV2Flag)
+	argsStaking.StakingSCConfig.MaxNumberOfNodesForStake = 1
+	stakingSc, _ := NewStakingSmartContract(argsStaking)
+	eei.SetSCAddress(vm.ValidatorSCAddress)
+	_ = eei.SetSystemSCContainer(&mock.SystemSCContainerStub{GetCalled: func(key []byte) (contract vm.SystemSmartContract, err error) {
+		return stakingSc, nil
+	}})
+
+	args := createMockArgumentsForValidatorSCWithRealAddresses()
+	args.StakingSCConfig = argsStaking.StakingSCConfig
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.StakingV2Flag, common.FixSystemSCsResourceLimitsFlag)
+	args.Eei = eei
+
+	sc, err := NewValidatorSmartContract(args)
+	require.Nil(t, err)
+
+	setValidatorData := func(addr []byte) {
+		vData := &ValidatorDataV2{
+			TotalStakeValue: big.NewInt(10000000),
+			TotalUnstaked:   big.NewInt(0),
+			RewardAddress:   addr,
+			NumRegistered:   0,
+		}
+		data, _ := args.Marshalizer.Marshal(vData)
+		eei.SetStorageForAddress(args.ValidatorSCAddress, addr, data)
+	}
+
+	callerAddr := []byte("validator_voter")
+	setValidatorData(callerAddr)
+
+	// Record an active governance vote for callerAddr
+	govAddr := args.GovernanceSCAddress
+	onGoingList := &OngoingVotedListV2{
+		Direct: []uint64{1},
+	}
+	govVotesData, _ := args.Marshalizer.Marshal(onGoingList)
+	eei.SetStorageForAddress(govAddr, callerAddr, govVotesData)
+
+	nonceKey := append([]byte(noncePrefix), big.NewInt(1).Bytes()...)
+	commitHash := []byte("active-prop-hash")
+	eei.SetStorageForAddress(govAddr, nonceKey, commitHash)
+	propKey := append([]byte(proposalPrefix), commitHash...)
+	propData, _ := args.Marshalizer.Marshal(&GeneralProposal{
+		Closed:       false,
+		EndVoteEpoch: 20,
+	})
+	eei.SetStorageForAddress(govAddr, propKey, propData)
+
+	// Call unStakeTokens
+	unStakeInput := CreateVmContractCallInput()
+	unStakeInput.CallerAddr = callerAddr
+	unStakeInput.Function = "unStakeTokens"
+	unStakeInput.Arguments = [][]byte{big.NewInt(10000000).Bytes()}
+	unStakeInput.CallValue = big.NewInt(0)
+	retCode := sc.Execute(unStakeInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	// Immediate unBondTokens should FAIL because unStakedEpoch was stamped as currentEpoch (11),
+	// requiring 10 epochs cooldown (unBondPeriodInEpochs)!
+	unBondInput := CreateVmContractCallInput()
+	unBondInput.CallerAddr = callerAddr
+	unBondInput.Function = "unBondTokens"
+	unBondInput.Arguments = [][]byte{big.NewInt(10000000).Bytes()}
+	unBondInput.CallValue = big.NewInt(0)
+	eei.returnMessage = ""
+	retCode = sc.Execute(unBondInput)
+	assert.Equal(t, vmcommon.UserError, retCode)
+	assert.Contains(t, eei.returnMessage, "no tokens that can be unbond at this time")
+
+	// Advance epoch beyond cooldown (epoch 21 >= 11 + 10): unBondTokens now succeeds!
+	currentEpoch = 21
+	eei.returnMessage = ""
+	retCode = sc.Execute(unBondInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	// Test without active governance vote: unStakedEpoch is 0 -> immediate unBond succeeds at epoch 11!
+	currentEpoch = 11
+	nonVoterAddr := []byte("non_voter_addr")
+	setValidatorData(nonVoterAddr)
+
+	unStakeInput.CallerAddr = nonVoterAddr
+	retCode = sc.Execute(unStakeInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	unBondInput.CallerAddr = nonVoterAddr
+	retCode = sc.Execute(unBondInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	// Test with flag disabled: even with active vote, legacy unStakedEpoch is 0 -> immediate unBond succeeds!
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	voterLegacyAddr := []byte("voter_legacy")
+	setValidatorData(voterLegacyAddr)
+	eei.SetStorageForAddress(govAddr, voterLegacyAddr, govVotesData)
+
+	unStakeInput.CallerAddr = voterLegacyAddr
+	retCode = sc.Execute(unStakeInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	unBondInput.CallerAddr = voterLegacyAddr
+	retCode = sc.Execute(unBondInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+
+	// Test unmarshal error in governance data returns UserError under flag
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	corruptAddr := []byte("corrupt_addr")
+	setValidatorData(corruptAddr)
+	eei.SetStorageForAddress(govAddr, corruptAddr, []byte("invalid-corrupt-data"))
+
+	unStakeInput.CallerAddr = corruptAddr
+	eei.returnMessage = ""
+	retCode = sc.Execute(unStakeInput)
+	assert.Equal(t, vmcommon.UserError, retCode)
+}

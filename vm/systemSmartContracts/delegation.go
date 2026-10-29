@@ -956,7 +956,12 @@ func (d *delegation) changeOwner(args *vmcommon.ContractCallInput) vmcommon.Retu
 	}
 
 	if d.enableEpochsHandler.IsFlagEnabled(common.FixCorrectSmallIntAndGasLimitsFlag) && len(d.governanceSCAddr) > 0 {
-		if d.hasActiveGovernanceVote(args.CallerAddr) {
+		hasActive, errHasActive := d.hasActiveGovernanceVote(args.CallerAddr)
+		if errHasActive != nil {
+			d.eei.AddReturnMessage(errHasActive.Error())
+			return vmcommon.UserError
+		}
+		if hasActive {
 			d.eei.AddReturnMessage("cannot change owner while stake has active governance vote")
 			return vmcommon.UserError
 		}
@@ -1012,69 +1017,8 @@ func (d *delegation) saveOwnerToAccount(newOwner []byte) error {
 	return d.eei.SetOwnerOperatingOnAccount(newOwner)
 }
 
-func (d *delegation) hasActiveGovernanceVote(address []byte) bool {
-	marshaledData := d.eei.GetStorageFromAddress(d.governanceSCAddr, address)
-	if len(marshaledData) == 0 {
-		return false
-	}
-
-	onGoingListV2 := &OngoingVotedListV2{}
-	err := d.marshalizer.Unmarshal(onGoingListV2, marshaledData)
-	if err != nil {
-		return false
-	}
-
-	checkedNonces := make(map[uint64]struct{})
-	currentEpoch := uint64(d.eei.BlockChainHook().CurrentEpoch())
-
-	for i := len(onGoingListV2.Direct) - 1; i >= 0; i-- {
-		nonce := onGoingListV2.Direct[i]
-		if _, checked := checkedNonces[nonce]; checked {
-			continue
-		}
-		checkedNonces[nonce] = struct{}{}
-		if d.isProposalActive(nonce, currentEpoch) {
-			return true
-		}
-	}
-
-	for i := len(onGoingListV2.DelegatedWithAddress) - 1; i >= 0; i-- {
-		delegated := onGoingListV2.DelegatedWithAddress[i]
-		if delegated == nil {
-			continue
-		}
-		if _, checked := checkedNonces[delegated.Nonce]; checked {
-			continue
-		}
-		checkedNonces[delegated.Nonce] = struct{}{}
-		if d.isProposalActive(delegated.Nonce, currentEpoch) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (d *delegation) isProposalActive(nonce uint64, currentEpoch uint64) bool {
-	nonceKey := append([]byte(noncePrefix), big.NewInt(0).SetUint64(nonce).Bytes()...)
-	commitHash := d.eei.GetStorageFromAddress(d.governanceSCAddr, nonceKey)
-	if len(commitHash) == 0 {
-		return false
-	}
-
-	propKey := append([]byte(proposalPrefix), commitHash...)
-	propData := d.eei.GetStorageFromAddress(d.governanceSCAddr, propKey)
-	if len(propData) == 0 {
-		return false
-	}
-
-	proposal := &GeneralProposal{}
-	err := d.marshalizer.Unmarshal(proposal, propData)
-	if err != nil {
-		return false
-	}
-
-	return !proposal.Closed && currentEpoch <= proposal.EndVoteEpoch
+func (d *delegation) hasActiveGovernanceVote(address []byte) (bool, error) {
+	return hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, address)
 }
 
 func (d *delegation) synchronizeOwner(args *vmcommon.ContractCallInput) vmcommon.ReturnCode {
@@ -1124,6 +1068,11 @@ func (d *delegation) addNodes(args *vmcommon.ContractCallInput) vmcommon.ReturnC
 	}
 
 	numBlsKeys := uint64(len(args.Arguments) / 2)
+	if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && numBlsKeys > MaxBLSKeysPerCall {
+		d.eei.AddReturnMessage("too many BLS keys in a single call")
+		return vmcommon.UserError
+	}
+
 	err := d.eei.UseGas(numBlsKeys * d.gasCost.MetaChainSystemSCsCost.DelegationOps)
 	if err != nil {
 		d.eei.AddReturnMessage(err.Error())
@@ -1179,7 +1128,7 @@ func (d *delegation) addNodes(args *vmcommon.ContractCallInput) vmcommon.ReturnC
 }
 
 func (d *delegation) verifyBLSKeysAndSignature(txPubKey []byte, args [][]byte) ([][]byte, error) {
-	blsKeys := make([][]byte, 0)
+	blsKeys := make([][]byte, 0, len(args)/2)
 
 	foundInvalid := false
 	for i := 0; i < len(args); i += 2 {
@@ -1187,9 +1136,12 @@ func (d *delegation) verifyBLSKeysAndSignature(txPubKey []byte, args [][]byte) (
 		signedMessage := args[i+1]
 		err := d.sigVerifier.Verify(txPubKey, signedMessage, blsKey)
 		if err != nil {
-			foundInvalid = true
 			d.eei.Finish(blsKey)
 			d.eei.Finish([]byte{invalidKey})
+			if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+				return nil, vm.ErrInvalidBLSKeys
+			}
+			foundInvalid = true
 			continue
 		}
 
