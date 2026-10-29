@@ -8,6 +8,8 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-core-go/marshal"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+
+	"github.com/multiversx/mx-chain-go/common"
 )
 
 type journalEntryCode struct {
@@ -119,27 +121,37 @@ func (jea *journalEntryAccount) IsInterfaceNil() bool {
 
 // journalEntryAccountCreation represents a journal entry for account creation
 type journalEntryAccountCreation struct {
-	address []byte
-	updater Updater
+	address   []byte
+	updater   Updater
+	dataTries common.TriesHolder
 }
 
 // NewJournalEntryAccountCreation creates a new instance of JournalEntryAccountCreation
-func NewJournalEntryAccountCreation(address []byte, updater Updater) (*journalEntryAccountCreation, error) {
+func NewJournalEntryAccountCreation(address []byte, updater Updater, dataTries common.TriesHolder) (*journalEntryAccountCreation, error) {
 	if check.IfNil(updater) {
 		return nil, ErrNilUpdater
+	}
+	if check.IfNil(dataTries) {
+		return nil, ErrNilTriesHolder
 	}
 	if len(address) == 0 {
 		return nil, ErrInvalidAddressLength
 	}
 
 	return &journalEntryAccountCreation{
-		address: address,
-		updater: updater,
+		address:   address,
+		updater:   updater,
+		dataTries: dataTries,
 	}, nil
 }
 
 // Revert applies undo operation
 func (jea *journalEntryAccountCreation) Revert() (vmcommon.AccountHandler, error) {
+	// the account did not exist before this entry, so any data trie cached for its address was created along with
+	// the account. Once the creation is reverted, nothing references that trie: it must not be reused by a later
+	// re-creation of the account (which would leave the re-created account's own trie uncommitted) nor committed
+	jea.dataTries.Remove(jea.address)
+
 	return nil, jea.updater.Update(jea.address, nil)
 }
 

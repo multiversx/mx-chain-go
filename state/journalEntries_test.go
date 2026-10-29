@@ -114,7 +114,7 @@ func TestJournalEntryAccount_Revert(t *testing.T) {
 func TestNewJournalEntryAccountCreation_InvalidAddressShouldErr(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte{}, &trieMock.TrieStub{})
+	entry, err := state.NewJournalEntryAccountCreation([]byte{}, &trieMock.TrieStub{}, state.NewDataTriesHolder())
 	assert.True(t, check.IfNil(entry))
 	assert.Equal(t, state.ErrInvalidAddressLength, err)
 }
@@ -122,7 +122,7 @@ func TestNewJournalEntryAccountCreation_InvalidAddressShouldErr(t *testing.T) {
 func TestNewJournalEntryAccountCreation_NilUpdaterShouldErr(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), nil)
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), nil, state.NewDataTriesHolder())
 	assert.True(t, check.IfNil(entry))
 	assert.Equal(t, state.ErrNilUpdater, err)
 }
@@ -130,9 +130,40 @@ func TestNewJournalEntryAccountCreation_NilUpdaterShouldErr(t *testing.T) {
 func TestNewJournalEntryAccountCreation_OkParams(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{})
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{}, state.NewDataTriesHolder())
 	assert.Nil(t, err)
 	assert.False(t, check.IfNil(entry))
+}
+
+func TestNewJournalEntryAccountCreation_NilTriesHolderShouldErr(t *testing.T) {
+	t.Parallel()
+
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{}, nil)
+	assert.True(t, check.IfNil(entry))
+	assert.Equal(t, state.ErrNilTriesHolder, err)
+}
+
+func TestJournalEntryAccountCreation_RevertEvictsDataTrieFromHolder(t *testing.T) {
+	t.Parallel()
+
+	address := []byte("address")
+	otherAddress := []byte("other address")
+	holder := state.NewDataTriesHolder()
+	holder.Put(address, &trieMock.TrieStub{})
+	otherTrie := &trieMock.TrieStub{}
+	holder.Put(otherAddress, otherTrie)
+
+	ts := &trieMock.TrieStub{
+		UpdateCalled: func(key, value []byte) error {
+			return nil
+		},
+	}
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, holder)
+	acc, err := entry.Revert()
+	assert.Nil(t, err)
+	assert.Nil(t, acc)
+	assert.Nil(t, holder.Get(address))
+	assert.True(t, holder.Get(otherAddress) == otherTrie)
 }
 
 func TestJournalEntryAccountCreation_RevertErr(t *testing.T) {
@@ -145,7 +176,7 @@ func TestJournalEntryAccountCreation_RevertErr(t *testing.T) {
 			return updateErr
 		},
 	}
-	entry, _ := state.NewJournalEntryAccountCreation(address, ts)
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, state.NewDataTriesHolder())
 
 	acc, err := entry.Revert()
 	assert.Equal(t, updateErr, err)
@@ -165,7 +196,7 @@ func TestJournalEntryAccountCreation_RevertUpdatesTheTrie(t *testing.T) {
 			return nil
 		},
 	}
-	entry, _ := state.NewJournalEntryAccountCreation(address, ts)
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, state.NewDataTriesHolder())
 
 	acc, err := entry.Revert()
 	assert.Nil(t, err)
