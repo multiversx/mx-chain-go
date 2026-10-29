@@ -740,7 +740,7 @@ func TestAccountsDB_RemoveAccountShouldWork(t *testing.T) {
 	err := adb.RemoveAccount(adr)
 	assert.Nil(t, err)
 	assert.True(t, wasCalled)
-	assert.Equal(t, 3, adb.JournalLen())
+	assert.Equal(t, 2, adb.JournalLen())
 }
 
 // ------- LoadAccount
@@ -3335,6 +3335,61 @@ func TestAccountsDB_RemoveAccountEvictsDataTrieFromHolder(t *testing.T) {
 	require.Nil(t, adb.RemoveAccount(addr))
 	require.Nil(t, adb.GetDataTrieFromHolder(addr), "removed account's data trie is still in the holder")
 	require.Empty(t, adb.GetAllDataTriesFromHolder())
+}
+
+func TestAccountsDB_RemoveAccountSnapshotRevertsCollectedWrites(t *testing.T) {
+	t.Parallel()
+
+	for _, cached := range []bool{false, true} {
+		name := "uncached"
+		if cached {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, adb := getDefaultTrieAndAccountsDb()
+			x := bytes.Repeat([]byte{1}, 32)
+			y := bytes.Repeat([]byte{2}, 32)
+			account, err := adb.LoadAccount(x)
+			require.NoError(t, err)
+			require.NoError(t, account.(state.UserAccountHandler).SaveKeyValue([]byte("key"), []byte("value")))
+			require.NoError(t, adb.SaveAccount(account))
+			adb.SetTxHashForLatestStateAccesses([]byte("setup"))
+			_, err = adb.Commit()
+			require.NoError(t, err)
+			adb.ResetStateAccessesCollector()
+			if cached {
+				_, err = adb.LoadAccount(x)
+				require.NoError(t, err)
+				require.NotNil(t, adb.GetDataTrieFromHolder(x))
+			} else {
+				require.Nil(t, adb.GetDataTrieFromHolder(x))
+			}
+
+			require.NoError(t, adb.RemoveAccount(x))
+			adb.SetTxHashForLatestStateAccesses([]byte("remove-x"))
+			snapshot := adb.JournalLen()
+			account, err = adb.LoadAccount(y)
+			require.NoError(t, err)
+			require.NoError(t, account.(state.UserAccountHandler).SaveKeyValue([]byte("key"), []byte("reverted")))
+			require.NoError(t, adb.SaveAccount(account))
+			adb.SetTxHashForLatestStateAccesses([]byte("reverted-y"))
+			require.NoError(t, adb.RevertToSnapshot(snapshot))
+			_, err = adb.GetExistingAccount(y)
+			require.ErrorIs(t, err, state.ErrAccNotFound)
+
+			header := []byte("removal-snapshot-header")
+			root, err := adb.CommitWithStateAccessesForHeader(header)
+			require.NoError(t, err)
+			accesses, err := adb.TakeStateAccessesForHeader(header, root)
+			require.NoError(t, err)
+			require.Nil(t, accesses["reverted-y"], "a reverted write must not survive in the collected accesses")
+			require.NotNil(t, accesses["remove-x"])
+			require.Len(t, accesses["remove-x"].StateAccess, 1)
+			require.Equal(t, int32(snapshot), accesses["remove-x"].StateAccess[0].Index)
+		})
+	}
 }
 
 func TestAccountsDB_RemoveAccountRevertRestoresUncommittedDataTrie(t *testing.T) {
