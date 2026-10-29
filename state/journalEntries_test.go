@@ -227,11 +227,16 @@ func TestJournalEntryAccountCreation_RevertErr(t *testing.T) {
 			return updateErr
 		},
 	}
-	entry, _ := state.NewJournalEntryAccountCreation(address, ts, state.NewDataTriesHolder())
+	holder := state.NewDataTriesHolder()
+	cachedTrie := &trieMock.TrieStub{}
+	holder.Put(address, cachedTrie)
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, holder)
 
 	acc, err := entry.Revert()
 	assert.Equal(t, updateErr, err)
 	assert.Nil(t, acc)
+	// the leaf is still in the main trie, so its data trie must still be in the holder
+	assert.True(t, holder.Get(address) == cachedTrie)
 }
 
 func TestJournalEntryAccountCreation_RevertUpdatesTheTrie(t *testing.T) {

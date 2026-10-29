@@ -147,12 +147,17 @@ func NewJournalEntryAccountCreation(address []byte, updater Updater, dataTries c
 
 // Revert applies undo operation
 func (jea *journalEntryAccountCreation) Revert() (vmcommon.AccountHandler, error) {
+	err := jea.updater.Update(jea.address, nil)
+	if err != nil {
+		return nil, err
+	}
+
 	// the account did not exist before this entry, so any data trie cached for its address was created along with
 	// the account. Once the creation is reverted, nothing references that trie: it must not be reused by a later
 	// re-creation of the account (which would leave the re-created account's own trie uncommitted) nor committed
 	jea.dataTries.Remove(jea.address)
 
-	return nil, jea.updater.Update(jea.address, nil)
+	return nil, nil
 }
 
 // IsInterfaceNil returns true if there is no value under the interface

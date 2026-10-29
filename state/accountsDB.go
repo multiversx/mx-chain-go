@@ -613,8 +613,19 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 		return err
 	}
 
-	// Earlier journal entries may restore uncommitted nodes on this trie, even when its current root is empty
-	// or committed. Preserve the cached pointer so rollback restores the trie needed by loads and commit.
+	log.Trace("accountsDB.RemoveAccount",
+		"address", hex.EncodeToString(address),
+	)
+
+	err = adb.mainTrie.Delete(address)
+	if err != nil {
+		return err
+	}
+
+	// the removed account's data trie must not be reused by a re-created account (which would leave the re-created
+	// account's own trie uncommitted) nor committed. The eviction is journalized: earlier journal entries may restore
+	// uncommitted nodes on this trie (even when its current root is empty or committed), so a rollback must bring
+	// the cached pointer back for the loads and the commit that follow
 	evictionEntry, err := NewJournalEntryDataTrieEviction(address, adb.dataTries)
 	if err != nil {
 		return err
@@ -622,11 +633,7 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 	adb.journalize(evictionEntry)
 	adb.dataTries.Remove(address)
 
-	log.Trace("accountsDB.RemoveAccount",
-		"address", hex.EncodeToString(address),
-	)
-
-	return adb.mainTrie.Delete(address)
+	return nil
 }
 
 func (adb *AccountsDB) removeCodeAndDataTrie(acnt vmcommon.AccountHandler) error {
