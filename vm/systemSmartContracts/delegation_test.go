@@ -5912,10 +5912,11 @@ func TestDelegation_ComputeRewards_DynamicGas(t *testing.T) {
 
 	vmInput := getDefaultVmInputForFunc("getClaimableRewards", [][]byte{delegatorAddr})
 
-	// Insufficient gas: 5999 -> OutOfGas
+	// Insufficient gas: 5999 -> UserError (with not enough gas error message)
 	eei.gasRemaining = 5999
 	ret := d.Execute(vmInput)
-	assert.Equal(t, vmcommon.OutOfGas, ret)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.True(t, strings.Contains(eei.returnMessage, vm.ErrNotEnoughGas.Error()))
 
 	// Sufficient gas: 6000 -> Ok
 	eei.gasRemaining = 6000
