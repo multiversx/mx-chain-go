@@ -219,6 +219,45 @@ func (jedtu *journalEntryDataTrieUpdates) IsInterfaceNil() bool {
 	return jedtu == nil
 }
 
+// journalEntryDataTrieEviction restores the cached trie pointer evicted during account removal.
+type journalEntryDataTrieEviction struct {
+	address      []byte
+	dataTries    common.TriesHolder
+	previousTrie common.Trie
+}
+
+// NewJournalEntryDataTrieEviction captures the holder entry before it is evicted.
+func NewJournalEntryDataTrieEviction(address []byte, dataTries common.TriesHolder) (*journalEntryDataTrieEviction, error) {
+	if check.IfNil(dataTries) {
+		return nil, ErrNilTriesHolder
+	}
+	if len(address) == 0 {
+		return nil, ErrInvalidAddressLength
+	}
+
+	return &journalEntryDataTrieEviction{
+		address:      bytes.Clone(address),
+		dataTries:    dataTries,
+		previousTrie: dataTries.Get(address),
+	}, nil
+}
+
+// Revert restores holder membership without changing the trie or adding journal entries.
+func (entry *journalEntryDataTrieEviction) Revert() (vmcommon.AccountHandler, error) {
+	if check.IfNil(entry.previousTrie) {
+		entry.dataTries.Remove(entry.address)
+	} else {
+		entry.dataTries.Put(entry.address, entry.previousTrie)
+	}
+
+	return nil, nil
+}
+
+// IsInterfaceNil returns true if the underlying pointer is nil.
+func (entry *journalEntryDataTrieEviction) IsInterfaceNil() bool {
+	return entry == nil
+}
+
 // journalEntryDataTrieRemove cancels the eviction of the hashes from the data trie with the given root hash
 type journalEntryDataTrieRemove struct {
 	rootHash               []byte

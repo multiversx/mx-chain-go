@@ -740,7 +740,7 @@ func TestAccountsDB_RemoveAccountShouldWork(t *testing.T) {
 	err := adb.RemoveAccount(adr)
 	assert.Nil(t, err)
 	assert.True(t, wasCalled)
-	assert.Equal(t, 2, adb.JournalLen())
+	assert.Equal(t, 3, adb.JournalLen())
 }
 
 // ------- LoadAccount
@@ -3335,6 +3335,79 @@ func TestAccountsDB_RemoveAccountEvictsDataTrieFromHolder(t *testing.T) {
 	require.Nil(t, adb.RemoveAccount(addr))
 	require.Nil(t, adb.GetDataTrieFromHolder(addr), "removed account's data trie is still in the holder")
 	require.Empty(t, adb.GetAllDataTriesFromHolder())
+}
+
+func TestAccountsDB_RemoveAccountRevertRestoresUncommittedDataTrie(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"load", "commit-before-load", "recreate", "nested-recreation-revert"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			mainTrie, adb := getDefaultTrieAndAccountsDb()
+			addr := bytes.Repeat([]byte{3}, 32)
+			acc, err := adb.LoadAccount(addr)
+			require.NoError(t, err)
+			require.NoError(t, adb.SaveAccount(acc))
+			_, err = adb.Commit()
+			require.NoError(t, err)
+
+			acc, err = adb.LoadAccount(addr)
+			require.NoError(t, err)
+			userAcc := acc.(state.UserAccountHandler)
+			require.NoError(t, userAcc.SaveKeyValue([]byte("key"), []byte("uncommitted")))
+			require.NoError(t, adb.SaveAccount(acc))
+			originalTrie := userAcc.DataTrie()
+			originalRoot := bytes.Clone(userAcc.GetRootHash())
+			_, err = mainTrie.Recreate(holders.NewDefaultRootHashesHolder(originalRoot))
+			require.Error(t, err, "the snapshot root must not already exist in storage")
+			snapshot := adb.JournalLen()
+			require.Positive(t, snapshot)
+
+			// Emptying the trie permits removal even though an earlier snapshot needs its uncommitted nodes.
+			require.NoError(t, userAcc.SaveKeyValue([]byte("key"), nil))
+			require.NoError(t, adb.SaveAccount(acc))
+			require.True(t, common.IsEmptyTrie(userAcc.GetRootHash()))
+			require.NoError(t, adb.RemoveAccount(addr))
+			require.Nil(t, adb.GetDataTrieFromHolder(addr))
+
+			if mode == "recreate" || mode == "nested-recreation-revert" {
+				innerSnapshot := adb.JournalLen()
+				replacement, loadErr := adb.LoadAccount(addr)
+				require.NoError(t, loadErr)
+				require.NoError(t, replacement.(state.UserAccountHandler).SaveKeyValue([]byte("replacement"), []byte("discarded")))
+				require.NoError(t, adb.SaveAccount(replacement))
+				if mode == "nested-recreation-revert" {
+					require.NoError(t, adb.RevertToSnapshot(innerSnapshot))
+				}
+			}
+
+			require.NoError(t, adb.RevertToSnapshot(snapshot))
+			require.NotNil(t, adb.GetDataTrieFromHolder(addr), "rollback must restore the evicted trie")
+			require.Same(t, originalTrie, adb.GetDataTrieFromHolder(addr))
+			if mode != "commit-before-load" {
+				acc, err = adb.LoadAccount(addr)
+				require.NoError(t, err)
+				value, _, getErr := acc.(state.UserAccountHandler).RetrieveValue([]byte("key"))
+				require.NoError(t, getErr)
+				require.Equal(t, []byte("uncommitted"), value)
+			}
+
+			root, err := adb.Commit()
+			require.NoError(t, err)
+			require.NoError(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(root)))
+			acc, err = adb.LoadAccount(addr)
+			require.NoError(t, err, "commit must persist the trie restored by rollback")
+			userAcc = acc.(state.UserAccountHandler)
+			require.Equal(t, originalRoot, userAcc.GetRootHash())
+			value, _, err := userAcc.RetrieveValue([]byte("key"))
+			require.NoError(t, err)
+			require.Equal(t, []byte("uncommitted"), value)
+			value, _, err = userAcc.RetrieveValue([]byte("replacement"))
+			require.NoError(t, err)
+			require.Empty(t, value)
+		})
+	}
 }
 
 func TestAccountsDB_RecreateAccountAfterRemoveAccountCommitsNewDataTrie(t *testing.T) {

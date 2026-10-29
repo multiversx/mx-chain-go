@@ -613,9 +613,13 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 		return err
 	}
 
-	// the removed account's data trie must not be reused by a re-created account (which would leave the re-created
-	// account's own trie uncommitted) nor committed. No journal entry is needed: removeDataTrie recreates the trie
-	// from storage, so the removed root is always a committed one and a load after a revert recreates it from storage
+	// Earlier journal entries may restore uncommitted nodes on this trie, even when its current root is empty
+	// or committed. Preserve the cached pointer so rollback restores the trie needed by loads and commit.
+	evictionEntry, err := NewJournalEntryDataTrieEviction(address, adb.dataTries)
+	if err != nil {
+		return err
+	}
+	adb.journalize(evictionEntry)
 	adb.dataTries.Remove(address)
 
 	log.Trace("accountsDB.RemoveAccount",

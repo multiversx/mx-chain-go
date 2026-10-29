@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -12,7 +13,57 @@ import (
 	stateMock "github.com/multiversx/mx-chain-go/testscommon/state"
 	trieMock "github.com/multiversx/mx-chain-go/testscommon/trie"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestNewJournalEntryDataTrieEviction_InvalidArguments(t *testing.T) {
+	t.Parallel()
+
+	_, err := state.NewJournalEntryDataTrieEviction([]byte("address"), nil)
+	require.ErrorIs(t, err, state.ErrNilTriesHolder)
+	_, err = state.NewJournalEntryDataTrieEviction(nil, state.NewDataTriesHolder())
+	require.ErrorIs(t, err, state.ErrInvalidAddressLength)
+}
+
+func TestJournalEntryDataTrieEviction_Revert(t *testing.T) {
+	t.Parallel()
+
+	for _, hadPreviousTrie := range []bool{false, true} {
+		name := "absent"
+		if hadPreviousTrie {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			address := []byte("address")
+			originalAddress := bytes.Clone(address)
+			holder := state.NewDataTriesHolder()
+			previousTrie := &trieMock.TrieStub{}
+			if hadPreviousTrie {
+				holder.Put(address, previousTrie)
+			}
+			entry, err := state.NewJournalEntryDataTrieEviction(address, holder)
+			require.NoError(t, err)
+			require.False(t, check.IfNil(entry))
+			holder.Remove(address)
+			holder.Put(address, &trieMock.TrieStub{})
+			address[0]++ // Undo information must not retain the caller's mutable address slice.
+
+			for range 2 {
+				account, revertErr := entry.Revert()
+				require.NoError(t, revertErr)
+				require.Nil(t, account)
+				if hadPreviousTrie {
+					require.Same(t, previousTrie, holder.Get(originalAddress))
+				} else {
+					require.Nil(t, holder.Get(originalAddress))
+					require.Empty(t, holder.GetAll())
+				}
+			}
+		})
+	}
+}
 
 func TestNewJournalEntryCode_NilUpdaterShouldErr(t *testing.T) {
 	t.Parallel()
