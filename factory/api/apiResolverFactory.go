@@ -561,11 +561,12 @@ func createShardVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBl
 }
 
 func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.ChainHandler) (state.AccountsAdapterAPI, common.StorageManager, error) {
+	stateAccessesCollector := disabledState.NewDisabledStateAccessesCollector()
 	argsAccCreator := factoryState.ArgsAccountCreator{
 		Hasher:                 args.coreComponents.Hasher(),
 		Marshaller:             args.coreComponents.InternalMarshalizer(),
 		EnableEpochsHandler:    args.coreComponents.EnableEpochsHandler(),
-		StateAccessesCollector: args.stateComponents.StateAccessesCollector(),
+		StateAccessesCollector: stateAccessesCollector,
 	}
 	accountFactory, err := factoryState.NewAccountCreator(argsAccCreator)
 	if err != nil {
@@ -616,7 +617,7 @@ func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.Chai
 		StoragePruningManager:  storagePruning,
 		AddressConverter:       args.coreComponents.AddressPubKeyConverter(),
 		SnapshotsManager:       disabledState.NewDisabledSnapshotsManager(),
-		StateAccessesCollector: disabledState.NewDisabledStateAccessesCollector(),
+		StateAccessesCollector: stateAccessesCollector,
 	}
 
 	provider, err := blockInfoProviders.NewCurrentBlockInfo(chainHandler)
