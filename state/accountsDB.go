@@ -97,6 +97,7 @@ type AccountsDB struct {
 	loadCodeMeasurements   *loadingMeasurements
 	addressConverter       core.PubkeyConverter
 	pruningEnabled         bool
+	readOnly               bool
 
 	stackDebug []byte
 }
@@ -114,6 +115,7 @@ type ArgsAccountsDB struct {
 	SnapshotsManager       SnapshotsManager
 	StateAccessesCollector StateAccessesCollector
 	PruningEnabled         bool
+	ReadOnly               bool
 }
 
 // NewAccountsDB creates a new account manager
@@ -144,6 +146,7 @@ func createAccountsDb(args ArgsAccountsDB) *AccountsDB {
 		snapshotsManger:        args.SnapshotsManager,
 		stateAccessesCollector: args.StateAccessesCollector,
 		pruningEnabled:         args.PruningEnabled,
+		readOnly:               args.ReadOnly,
 	}
 }
 
@@ -534,14 +537,7 @@ func (adb *AccountsDB) loadDataTrieConcurrentSafe(accountHandler baseAccountHand
 			return nil
 		}
 
-		// expected on the read-only instances (API, SC query): a historical read and a current read of the same
-		// address alternate, or a LoadAccount interleaves with RecreateTrie. On a processing instance the holder is
-		// reset on every RecreateTrie and Commit, so a mismatch there would be an invariant breach
-		log.Debug("WARN: loadDataTrieConcurrentSafe: cached data trie does not match the account root hash, recreating it",
-			"address", address,
-			"cached root hash", cachedRootHash,
-			"account root hash", accountRootHash,
-		)
+		adb.logDataTrieMismatch(address, cachedRootHash, accountRootHash)
 	}
 
 	// only a zero-length root hash means "no data trie". An account whose root hash is common.EmptyTrieHash
@@ -562,6 +558,20 @@ func (adb *AccountsDB) loadDataTrieConcurrentSafe(accountHandler baseAccountHand
 	accountHandler.SetDataTrie(dataTrie)
 	adb.dataTries.Replace(address, dataTrie)
 	return nil
+}
+
+// logDataTrieMismatch logs a cached data trie that does not match the account root hash.
+func (adb *AccountsDB) logDataTrieMismatch(address []byte, cachedRootHash []byte, accountRootHash []byte) {
+	logLevel := log.Warn
+	if adb.readOnly {
+		logLevel = log.Debug
+	}
+
+	logLevel("loadDataTrieConcurrentSafe: cached data trie does not match the account root hash, recreating it",
+		"address", address,
+		"cached root hash", cachedRootHash,
+		"account root hash", accountRootHash,
+	)
 }
 
 // isSameDataTrieRootHash treats a nil root hash and the empty trie hash as the same root: after reverting the

@@ -618,6 +618,7 @@ func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.Chai
 		AddressConverter:       args.coreComponents.AddressPubKeyConverter(),
 		SnapshotsManager:       disabledState.NewDisabledSnapshotsManager(),
 		StateAccessesCollector: stateAccessesCollector,
+		ReadOnly:               true,
 	}
 
 	provider, err := blockInfoProviders.NewCurrentBlockInfo(chainHandler)
