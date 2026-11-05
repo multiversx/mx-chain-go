@@ -534,14 +534,19 @@ func (adb *AccountsDB) loadDataTrieConcurrentSafe(accountHandler baseAccountHand
 			return nil
 		}
 
-		log.Warn("loadDataTrieConcurrentSafe: cached data trie does not match the account root hash, recreating it",
+		// expected on the read-only instances (API, SC query): a historical read and a current read of the same
+		// address alternate, or a LoadAccount interleaves with RecreateTrie. On a processing instance the holder is
+		// reset on every RecreateTrie and Commit, so a mismatch there would be an invariant breach
+		log.Debug("WARN: loadDataTrieConcurrentSafe: cached data trie does not match the account root hash, recreating it",
 			"address", address,
 			"cached root hash", cachedRootHash,
 			"account root hash", accountRootHash,
 		)
 	}
 
-	if common.IsEmptyTrie(accountRootHash) {
+	// only a zero-length root hash means "no data trie". An account whose root hash is common.EmptyTrieHash
+	// (its last key was deleted and committed) must still get an empty data trie attached, as on any other root hash
+	if len(accountRootHash) == 0 {
 		if cachedDataTrie != nil {
 			adb.dataTries.Remove(address)
 		}

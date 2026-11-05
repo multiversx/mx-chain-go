@@ -4626,3 +4626,143 @@ func TestAccountsDB_LoadAccountAfterRevertedMigrationReusesCachedDataTrie(t *tes
 	require.Nil(t, err)
 	require.Equal(t, []byte("value2"), val)
 }
+
+func TestAccountsDB_LoadAccountWithCommittedEmptyTrieHashRootAttachesEmptyDataTrie(t *testing.T) {
+	t.Parallel()
+
+	_, adb := getDefaultTrieAndAccountsDb()
+	addr := generateRandomByteArray(32)
+	key := []byte("key")
+
+	// block 1: the account gets a data trie
+	acc, _ := adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, []byte("v1")))
+	require.Nil(t, adb.SaveAccount(acc))
+	_, err := adb.Commit()
+	require.Nil(t, err)
+
+	// block 2: the last key is deleted, so the committed root hash is the empty trie hash, not nil
+	acc, _ = adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, nil))
+	require.Nil(t, adb.SaveAccount(acc))
+	require.Equal(t, common.EmptyTrieHash, acc.(state.UserAccountHandler).GetRootHash())
+	rootHash2, err := adb.Commit()
+	require.Nil(t, err)
+	require.Nil(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(rootHash2)))
+	require.Empty(t, adb.GetAllDataTriesFromHolder())
+
+	// a cold load must attach an empty data trie, as it did before the root hash check was added
+	acc, err = adb.LoadAccount(addr)
+	require.Nil(t, err)
+	userAcc := acc.(state.UserAccountHandler)
+	require.Equal(t, common.EmptyTrieHash, userAcc.GetRootHash())
+	require.NotNil(t, userAcc.DataTrie(), "an account with the empty trie hash as root hash must have a data trie")
+	dataTrieRootHash, err := userAcc.DataTrie().RootHash()
+	require.Nil(t, err)
+	require.Equal(t, common.EmptyTrieHash, dataTrieRootHash)
+	require.Same(t, userAcc.DataTrie(), adb.GetDataTrieFromHolder(addr))
+
+	// the MigrateDataTrie builtin function and the API rely on the data trie being attached
+	isMigrated, err := userAcc.(interface{ IsDataTrieMigrated() (bool, error) }).IsDataTrieMigrated()
+	require.Nil(t, err)
+	require.True(t, isMigrated)
+
+	// the same holds for an account loaded from its bytes (historical reads)
+	mainTrie, err := adb.GetTrie(rootHash2)
+	require.Nil(t, err)
+	accountBytes, _, err := mainTrie.Get(addr)
+	require.Nil(t, err)
+	acc, err = adb.GetAccountFromBytes(addr, accountBytes)
+	require.Nil(t, err)
+	require.NotNil(t, acc.(state.UserAccountHandler).DataTrie())
+}
+
+func TestAccountsDB_LoadAccountWithEmptyTrieHashRootReplacesStaleCachedDataTrie(t *testing.T) {
+	t.Parallel()
+
+	tr, adb := getDefaultTrieAndAccountsDb()
+	addr := generateRandomByteArray(32)
+	key := []byte("key")
+
+	// block 1: the account has a non-empty data trie
+	acc, _ := adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, []byte("v1")))
+	require.Nil(t, adb.SaveAccount(acc))
+	rootHash1, err := adb.Commit()
+	require.Nil(t, err)
+
+	// block 2: the last key is deleted, the account root hash becomes the empty trie hash
+	acc, _ = adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, nil))
+	require.Nil(t, adb.SaveAccount(acc))
+	rootHash2, err := adb.Commit()
+	require.Nil(t, err)
+	require.Nil(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(rootHash2)))
+
+	// a historical read caches the block 1 data trie for the address
+	oldMainTrie, err := tr.Recreate(holders.NewDefaultRootHashesHolder(rootHash1))
+	require.Nil(t, err)
+	oldAccountBytes, _, err := oldMainTrie.Get(addr)
+	require.Nil(t, err)
+	oldAcc, err := adb.GetAccountFromBytes(addr, oldAccountBytes)
+	require.Nil(t, err)
+	val, _, err := oldAcc.(state.UserAccountHandler).RetrieveValue(key)
+	require.Nil(t, err)
+	require.Equal(t, []byte("v1"), val)
+	require.NotNil(t, adb.GetDataTrieFromHolder(addr))
+
+	// a current read must replace the stale data trie with an empty one, not drop it and not reuse it
+	acc, err = adb.LoadAccount(addr)
+	require.Nil(t, err)
+	userAcc := acc.(state.UserAccountHandler)
+	require.Equal(t, common.EmptyTrieHash, userAcc.GetRootHash())
+	require.NotNil(t, userAcc.DataTrie())
+	val, _, err = userAcc.RetrieveValue(key)
+	require.Nil(t, err)
+	require.Empty(t, val, "stale cached data trie was reused")
+	cached := adb.GetDataTrieFromHolder(addr)
+	require.Same(t, userAcc.DataTrie(), cached)
+	cachedRootHash, err := cached.RootHash()
+	require.Nil(t, err)
+	require.Equal(t, common.EmptyTrieHash, cachedRootHash)
+
+	// a new write must reach storage through the recreated trie
+	require.Nil(t, userAcc.SaveKeyValue(key, []byte("v3")))
+	require.Nil(t, adb.SaveAccount(userAcc))
+	rootHash3, err := adb.Commit()
+	require.Nil(t, err)
+	require.Nil(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(rootHash3)))
+
+	acc, err = adb.LoadAccount(addr)
+	require.Nil(t, err)
+	val, _, err = acc.(state.UserAccountHandler).RetrieveValue(key)
+	require.Nil(t, err)
+	require.Equal(t, []byte("v3"), val)
+}
+
+func TestAccountsDB_LoadAccountWithEmptyTrieHashRootReusesEmptyCachedDataTrie(t *testing.T) {
+	t.Parallel()
+
+	_, adb := getDefaultTrieAndAccountsDb()
+	addr := generateRandomByteArray(32)
+	key := []byte("key")
+
+	acc, _ := adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, []byte("v1")))
+	require.Nil(t, adb.SaveAccount(acc))
+	_, err := adb.Commit()
+	require.Nil(t, err)
+
+	// delete the last key without committing: the cached data trie is empty and the root hash is the empty trie hash
+	acc, _ = adb.LoadAccount(addr)
+	require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, nil))
+	require.Nil(t, adb.SaveAccount(acc))
+	require.Equal(t, common.EmptyTrieHash, acc.(state.UserAccountHandler).GetRootHash())
+	cached := adb.GetDataTrieFromHolder(addr)
+	require.NotNil(t, cached)
+
+	acc, err = adb.LoadAccount(addr)
+	require.Nil(t, err)
+	require.Same(t, cached, acc.(state.UserAccountHandler).DataTrie(), "the empty cached data trie must be reused")
+	require.Len(t, adb.GetAllDataTriesFromHolder(), 1)
+}
