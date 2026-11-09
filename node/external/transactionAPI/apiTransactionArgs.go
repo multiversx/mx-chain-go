@@ -35,4 +35,5 @@ type ArgAPITransactionProcessor struct {
 	ChainHandler             data.ChainHandler
 	TxProcessor              process.TransactionProcessor
 	RoundExclusionHandler    common.RoundExclusionHandler
+	MaxNumTxsInPoolResponse  uint32
 }

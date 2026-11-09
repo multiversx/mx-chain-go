@@ -594,28 +594,66 @@ func (rrh *resolverRequestHandler) RequestTrieNode(requestHash []byte, topic str
 		"chunk index", chunkIndex,
 	)
 
+	chunkRequester, err := rrh.getTrieChunkRequester(topic)
+	if err != nil {
+		return
+	}
+	go rrh.requestReferenceWithChunkIndex(requestHash, chunkIndex, chunkRequester)
+
+	rrh.addRequestedItems([][]byte{identifier}, uniqueTrieNodesSuffix)
+}
+
+// RequestTrieNodeFromPeer asks the given peer for a chunk of a trie node. The caller paces these requests, so the
+// duplicate request suppression used by RequestTrieNode does not apply
+func (rrh *resolverRequestHandler) RequestTrieNodeFromPeer(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32) {
+	identifier := rrh.CreateTrieNodeIdentifier(requestHash, chunkIndex)
+	rrh.whiteList.Add([][]byte{identifier, requestHash})
+
+	log.Trace("requesting trie node from peer",
+		"topic", topic,
+		"hash", requestHash,
+		"chunk index", chunkIndex,
+		"peer", peer.Pretty(),
+	)
+
+	chunkRequester, err := rrh.getTrieChunkRequester(topic)
+	if err != nil {
+		return
+	}
+	go func() {
+		err := chunkRequester.RequestDataFromReferenceAndChunkFromPeer(requestHash, chunkIndex, peer)
+		if err != nil {
+			log.Debug("RequestTrieNodeFromPeer",
+				"error", err.Error(),
+				"reference", requestHash,
+				"chunk index", chunkIndex,
+				"peer", peer.Pretty(),
+			)
+		}
+	}()
+}
+
+func (rrh *resolverRequestHandler) getTrieChunkRequester(topic string) (ChunkRequester, error) {
 	requester, err := rrh.requestersFinder.MetaChainRequester(topic)
 	if err != nil {
 		log.Error("requestersFinder.MetaChainRequester",
 			"error", err.Error(),
 			"topic", topic,
 		)
-		return
+		return nil, err
 	}
 
 	typedRequester, ok := requester.(trieRequester)
 	if !ok {
 		log.Warn("wrong assertion type when creating a trie chunk requester")
-		return
+		return nil, dataRetriever.ErrWrongTypeAssertion
 	}
 
-	var chunkRequester ChunkRequester = typedRequester
 	if rrh.recoveryTrieRequests.Load() {
-		chunkRequester = &recoveryTrieRequesterAdapter{typedRequester}
+		return &recoveryTrieRequesterAdapter{typedRequester}, nil
 	}
-	go rrh.requestReferenceWithChunkIndex(requestHash, chunkIndex, chunkRequester)
 
-	rrh.addRequestedItems([][]byte{identifier}, uniqueTrieNodesSuffix)
+	return typedRequester, nil
 }
 
 func (rrh *resolverRequestHandler) logTrieHashesFromAccumulator() {

@@ -1139,6 +1139,67 @@ func TestApiTransactionProcessor_GetTransactionsPool(t *testing.T) {
 		},
 	}
 	require.Equal(t, rewardTxs, res.Rewards)
+	require.Equal(t, uint64(2), res.NumRegularTransactions)
+	require.Equal(t, uint64(1), res.NumSmartContractResults)
+	require.Equal(t, uint64(1), res.NumRewards)
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolShouldLimitTheNumberOfReturnedTxs(t *testing.T) {
+	t.Parallel()
+
+	txHashes := [][]byte{[]byte("txHash0"), []byte("txHash1"), []byte("txHash2")}
+	args := createMockArgAPITransactionProcessor()
+	args.MaxNumTxsInPoolResponse = 2
+	args.DataPool = &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return txHashes
+				},
+				SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+					if string(key) == "txHash1" {
+						return nil, false
+					}
+					return createTx(key, "alice", 1).Tx, true
+				},
+			}
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return txHashes
+				},
+				SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+					return &smartContractResult.SmartContractResult{}, true
+				},
+			}
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return [][]byte{}
+				},
+			}
+		},
+	}
+	atp, err := NewAPITransactionProcessor(args)
+	require.NoError(t, err)
+
+	res, err := atp.GetTransactionsPool("")
+	require.NoError(t, err)
+
+	// txHash1 is missing from the pool, so the 2 returned regular txs are txHash0 and txHash2
+	require.Equal(t, []common.Transaction{
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[0])}},
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[2])}},
+	}, res.RegularTransactions)
+	require.Equal(t, uint64(3), res.NumRegularTransactions)
+
+	require.Len(t, res.SmartContractResults, 2)
+	require.Equal(t, uint64(3), res.NumSmartContractResults)
+
+	require.Empty(t, res.Rewards)
+	require.Equal(t, uint64(0), res.NumRewards)
 }
 
 func createTx(hash []byte, sender string, nonce uint64) *txcache.WrappedTransaction {

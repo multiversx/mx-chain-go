@@ -1,5 +1,7 @@
 package requestHandlers
 
+import "github.com/multiversx/mx-chain-core-go/core"
+
 // HashSliceRequester can request multiple hashes at once
 type HashSliceRequester interface {
 	RequestDataFromHashArray(hashes [][]byte, epoch uint32) error
@@ -9,6 +11,7 @@ type HashSliceRequester interface {
 // ChunkRequester can request a chunk of a large data
 type ChunkRequester interface {
 	RequestDataFromReferenceAndChunk(reference []byte, chunkIndex uint32) error
+	RequestDataFromReferenceAndChunkFromPeer(reference []byte, chunkIndex uint32, peer core.PeerID) error
 }
 
 // NonceRequester can request data for a specific nonce

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-go/dataRetriever"
 	"github.com/multiversx/mx-chain-go/dataRetriever/mock"
 	stubs "github.com/multiversx/mx-chain-go/testscommon/dataRetriever"
@@ -32,6 +33,11 @@ func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunk(_ []byte, _ u
 
 func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunkForRecovery(_ []byte, _ uint32) error {
 	s.calls <- "recovery chunk"
+	return nil
+}
+
+func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunkFromPeer(_ []byte, _ uint32, _ core.PeerID) error {
+	s.calls <- "peer chunk"
 	return nil
 }
 

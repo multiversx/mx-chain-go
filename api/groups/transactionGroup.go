@@ -2,9 +2,12 @@ package groups
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +32,10 @@ const (
 	sendMultipleTransactionsEndpoint = "/transaction/send-multiple"
 	getTransactionEndpoint           = "/transaction/:hash"
 	getScrsByTxHashEndpoint          = "/transaction/scrs-by-tx-hash/:txhash"
+	costEndpoint                     = "/transaction/cost"
+	getTransactionsPoolEndpoint      = "/transaction/pool"
+	getSelectedTransactionsEndpoint  = "/transaction/pool/simulate-selection"
+	getVirtualNonceEndpoint          = "/transaction/pool/:address/virtual-nonce"
 	sendTransactionPath              = "/send"
 	simulateTransactionPath          = "/simulate"
 	simulateSCRCostPath              = "/cost-scr"
@@ -39,6 +46,11 @@ const (
 	getTransactionsPool              = "/pool"
 	getSelectedTransactionsPath      = "/pool/simulate-selection"
 	getVirtualNoncePath              = "/pool/:address/virtual-nonce"
+
+	maxNumTxsInSendMultiple  = 1000
+	maxSCRNumericFieldLength = 40
+	scrValueFieldName        = "value"
+	scrRelayedValueFieldName = "relayedValue"
 
 	queryParamWithResults     = "withResults"
 	queryParamCheckSignature  = "checkSignature"
@@ -135,6 +147,14 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Path:    costPath,
 			Method:  http.MethodPost,
 			Handler: tg.computeTransactionGasLimit,
+			AdditionalMiddlewares: []shared.AdditionalMiddleware{
+				{
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(costEndpoint, func() interface{} {
+						return tg.getFacade()
+					}),
+					Position: shared.Before,
+				},
+			},
 		},
 		{
 			Path:    getTransactionsPool,
@@ -142,7 +162,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.getTransactionsPool,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getTransactionPath, func() interface{} {
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(getTransactionsPoolEndpoint, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -155,7 +175,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.simulateTransactionsSelection,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getSelectedTransactionsPath, func() interface{} {
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(getSelectedTransactionsEndpoint, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -168,7 +188,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.getVirtualNonceByAddress,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getVirtualNoncePath, func() interface{} {
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(getVirtualNonceEndpoint, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -232,7 +252,13 @@ type TxResponse struct {
 
 func (tg *transactionGroup) simulateSCR(c *gin.Context) {
 	var scr = smartContractResult.SmartContractResult{}
-	err := c.ShouldBindJSON(&scr)
+	body, err := io.ReadAll(c.Request.Body)
+	if err == nil {
+		err = checkSCRNumericFieldsLength(body)
+	}
+	if err == nil {
+		err = json.Unmarshal(body, &scr)
+	}
 	if err != nil {
 		c.JSON(
 			http.StatusBadRequest,
@@ -427,6 +453,9 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
 	var ftxs []transaction.FrontendTransaction
 	err := c.ShouldBindJSON(&ftxs)
+	if err == nil && len(ftxs) > maxNumTxsInSendMultiple {
+		err = fmt.Errorf("%w, maximum allowed is %d", errors.ErrTooManyTransactions, maxNumTxsInSendMultiple)
+	}
 	if err != nil {
 		c.JSON(
 			http.StatusBadRequest,
@@ -1032,4 +1061,22 @@ func (tg *transactionGroup) UpdateFacade(newFacade interface{}) error {
 // IsInterfaceNil returns true if there is no value under the interface
 func (tg *transactionGroup) IsInterfaceNil() bool {
 	return tg == nil
+}
+
+// checkSCRNumericFieldsLength rejects oversized big.Int literals before they reach the quadratic base-10 parser
+func checkSCRNumericFieldsLength(body []byte) error {
+	rawFields := make(map[string]json.RawMessage)
+	err := json.Unmarshal(body, &rawFields)
+	if err != nil {
+		return err
+	}
+
+	for name, rawValue := range rawFields {
+		isNumericField := strings.EqualFold(name, scrValueFieldName) || strings.EqualFold(name, scrRelayedValueFieldName)
+		if isNumericField && len(rawValue) > maxSCRNumericFieldLength {
+			return fmt.Errorf("%w for field %s, maximum length is %d", errors.ErrValueTooLong, name, maxSCRNumericFieldLength)
+		}
+	}
+
+	return nil
 }

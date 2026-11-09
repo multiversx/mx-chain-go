@@ -3259,3 +3259,51 @@ func TestResolverRequestHandler_RequestEquivalentProofByNonceCoalescing(t *testi
 		require.Equal(t, int32(1), numSends.Load())
 	})
 }
+
+func TestResolverRequestHandler_RequestTrieNodeFromPeerShouldWork(t *testing.T) {
+	t.Parallel()
+
+	expectedPeer := core.PeerID("peer")
+	chRequested := make(chan struct{})
+	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
+		RequestDataFromReferenceAndChunkFromPeerCalled: func(hash []byte, chunkIndex uint32, peer core.PeerID) error {
+			assert.Equal(t, []byte("hash"), hash)
+			assert.Equal(t, uint32(1), chunkIndex)
+			assert.Equal(t, expectedPeer, peer)
+			chRequested <- struct{}{}
+			return nil
+		},
+	}
+	whiteListed := make([][]byte, 0)
+	whiteListHandler := &mock.WhiteListHandlerStub{
+		AddCalled: func(keys [][]byte) {
+			whiteListed = append(whiteListed, keys...)
+		},
+	}
+
+	rrh, _ := NewResolverRequestHandler(
+		&dataRetrieverMocks.RequestersFinderStub{
+			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
+				return requesterMock, nil
+			},
+		},
+		&mock.RequestedItemsHandlerStub{},
+		whiteListHandler,
+		1,
+		0,
+		time.Second,
+		time.Millisecond,
+	)
+
+	// targeted requests are not subject to the duplicate request suppression
+	for i := 0; i < 2; i++ {
+		rrh.RequestTrieNodeFromPeer(expectedPeer, []byte("hash"), "topic", 1)
+		select {
+		case <-chRequested:
+		case <-time.After(timeoutSendRequests):
+			assert.Fail(t, "timeout while waiting to call RequestTrieNodeFromPeer")
+		}
+	}
+	assert.Contains(t, whiteListed, []byte("hash"))
+	assert.Contains(t, whiteListed, rrh.CreateTrieNodeIdentifier([]byte("hash"), 1))
+}

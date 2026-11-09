@@ -56,6 +56,7 @@ type apiTransactionProcessor struct {
 	chainHandler                data.ChainHandler
 	txProcessor                 process.TransactionProcessor
 	roundExclusionHandler       common.RoundExclusionHandler
+	maxNumTxsInPoolResponse     uint32
 }
 
 // NewAPITransactionProcessor will create a new instance of apiTransactionProcessor
@@ -114,6 +115,7 @@ func NewAPITransactionProcessor(args *ArgAPITransactionProcessor) (*apiTransacti
 		chainHandler:                args.ChainHandler,
 		txProcessor:                 args.TxProcessor,
 		roundExclusionHandler:       args.RoundExclusionHandler,
+		maxNumTxsInPoolResponse:     args.MaxNumTxsInPoolResponse,
 	}, nil
 }
 
@@ -204,7 +206,7 @@ func (atp *apiTransactionProcessor) doGetTransaction(hash []byte, withResults bo
 		return txFromPool, nil
 	}
 
-	// no pool entry — just return storage/history result
+	// no pool entry - just return storage/history result
 	return atp.fetchFromStorageOrHistory(hash, withResults)
 }
 
@@ -265,20 +267,44 @@ func (atp *apiTransactionProcessor) GetTransactionsPool(fields string) (*common.
 	transactions := &common.TransactionsPoolAPIResponse{}
 	requestedFieldsHandler := newFieldsHandler(fields)
 
-	var err error
-	transactions.RegularTransactions, err = atp.getRegularTransactionsFromPool(requestedFieldsHandler)
-	if err != nil {
-		return nil, err
-	}
-
-	transactions.Rewards, err = atp.getRewardTransactionsFromPool(requestedFieldsHandler)
-	if err != nil {
-		return nil, err
-	}
-
-	transactions.SmartContractResults = atp.getUnsignedTransactionsFromPool(requestedFieldsHandler)
+	transactions.RegularTransactions, transactions.NumRegularTransactions = atp.getTxsFromPool(
+		atp.dataPool.Transactions(), transaction.TxTypeNormal, requestedFieldsHandler)
+	transactions.Rewards, transactions.NumRewards = atp.getTxsFromPool(
+		atp.dataPool.RewardTransactions(), transaction.TxTypeReward, requestedFieldsHandler)
+	transactions.SmartContractResults, transactions.NumSmartContractResults = atp.getTxsFromPool(
+		atp.dataPool.UnsignedTransactions(), transaction.TxTypeUnsigned, requestedFieldsHandler)
 
 	return transactions, nil
+}
+
+// getTxsFromPool returns at most maxNumTxsInPoolResponse transactions (all of them when the limit is 0) and the
+// total number of transactions in the given pool
+func (atp *apiTransactionProcessor) getTxsFromPool(
+	pool dataRetriever.ShardedDataCacherNotifier,
+	txType transaction.TxType,
+	requestedFieldsHandler fieldsHandler,
+) ([]common.Transaction, uint64) {
+	txKeys := pool.Keys()
+	numTxsToReturn := len(txKeys)
+	if atp.maxNumTxsInPoolResponse > 0 && numTxsToReturn > int(atp.maxNumTxsInPoolResponse) {
+		numTxsToReturn = int(atp.maxNumTxsInPoolResponse)
+	}
+
+	txs := make([]common.Transaction, 0, numTxsToReturn)
+	for _, key := range txKeys {
+		if len(txs) == numTxsToReturn {
+			break
+		}
+
+		txObj, found := pool.SearchFirstData(key)
+		if !found {
+			continue
+		}
+
+		txs = append(txs, atp.extractRequestedTxInfoFromObj(txObj, txType, key, requestedFieldsHandler))
+	}
+
+	return txs, uint64(len(txKeys))
 }
 
 // GetTransactionsPoolForSender will return a structure containing the transactions for sender that is to be returned on API calls
@@ -391,57 +417,6 @@ func (atp *apiTransactionProcessor) extractRequestedTxInfoFromObj(txObj interfac
 	requestedTxInfo := atp.extractRequestedTxInfo(wrappedTx, requestedFieldsHandler, txType)
 
 	return requestedTxInfo
-}
-
-func (atp *apiTransactionProcessor) getRegularTransactionsFromPool(requestedFieldsHandler fieldsHandler) ([]common.Transaction, error) {
-	regularTxKeys := atp.dataPool.Transactions().Keys()
-	regularTxs := make([]common.Transaction, len(regularTxKeys))
-	for idx, key := range regularTxKeys {
-		txObj, found := atp.getRegularTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeNormal, key, requestedFieldsHandler)
-
-		regularTxs[idx] = tx
-	}
-
-	return regularTxs, nil
-}
-
-func (atp *apiTransactionProcessor) getRewardTransactionsFromPool(requestedFieldsHandler fieldsHandler) ([]common.Transaction, error) {
-	rewardTxKeys := atp.dataPool.RewardTransactions().Keys()
-	rewardTxs := make([]common.Transaction, len(rewardTxKeys))
-	for idx, key := range rewardTxKeys {
-		txObj, found := atp.getRewardTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeReward, key, requestedFieldsHandler)
-
-		rewardTxs[idx] = tx
-	}
-
-	return rewardTxs, nil
-}
-
-func (atp *apiTransactionProcessor) getUnsignedTransactionsFromPool(requestedFieldsHandler fieldsHandler) []common.Transaction {
-	unsignedTxKeys := atp.dataPool.UnsignedTransactions().Keys()
-	unsignedTxs := make([]common.Transaction, len(unsignedTxKeys))
-	for idx, key := range unsignedTxKeys {
-		txObj, found := atp.getUnsignedTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeUnsigned, key, requestedFieldsHandler)
-
-		unsignedTxs[idx] = tx
-	}
-
-	return unsignedTxs
 }
 
 func (atp *apiTransactionProcessor) extractRequestedTxInfo(
