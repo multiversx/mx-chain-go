@@ -201,7 +201,11 @@ func (ws *webServer) createGroups() error {
 	}
 	groupsMap["proof"] = proofGroup
 
-	transactionGroup, err := groups.NewTransactionGroup(ws.facade)
+	transactionGroup, err := groups.NewTransactionGroup(
+		ws.facade,
+		ws.antiFloodConfig.MaxTransactionsPerSendMultiple,
+		ws.antiFloodConfig.MaxSendMultipleBodyBytes,
+	)
 	if err != nil {
 		return err
 	}

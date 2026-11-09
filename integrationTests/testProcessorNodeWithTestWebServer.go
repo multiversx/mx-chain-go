@@ -360,7 +360,7 @@ func createGroups(facade Facade) map[string]shared.GroupHandler {
 		groupsMap["proof"] = proofGroup
 	}
 
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
 	if err == nil {
 		groupsMap["transaction"] = transactionGroup
 	}
