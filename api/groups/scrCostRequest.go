@@ -5,13 +5,10 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/gin-gonic/gin"
 	"github.com/multiversx/mx-chain-core-go/data/smartContractResult"
 	apiErrors "github.com/multiversx/mx-chain-go/api/errors"
 )
-
-// maxSCRNumericDigits is the maximum number of decimal digits of the value and relayedValue fields. EGLD amounts
-// have at most 27 digits (the genesis supply has 26), so longer literals are rejected before any big.Int conversion
-const maxSCRNumericDigits = 40
 
 // scrCostRequest is the body of the SCR cost request. Value and RelayedValue are decoded as json.Number, which keeps
 // the literal as text, so their length can be checked before it is converted to a big.Int. The outer fields shadow
@@ -20,6 +17,17 @@ type scrCostRequest struct {
 	smartContractResult.SmartContractResult
 	Value        json.Number `json:"value"`
 	RelayedValue json.Number `json:"relayedValue"`
+}
+
+// decodeSCRCostRequest binds the request body and converts it into a smart contract result
+func decodeSCRCostRequest(c *gin.Context) (*smartContractResult.SmartContractResult, error) {
+	var request scrCostRequest
+	err := c.ShouldBindJSON(&request)
+	if err != nil {
+		return nil, err
+	}
+
+	return request.toSmartContractResult()
 }
 
 // toSmartContractResult converts the request into a smart contract result, parsing the numeric fields only after
@@ -47,7 +55,7 @@ func parseSCRNumericField(num json.Number) (*big.Int, error) {
 	if num == "" {
 		return nil, nil
 	}
-	if len(num) > maxSCRNumericDigits {
+	if len(num) > maxNumericValueLength {
 		return nil, apiErrors.ErrNumericValueTooLong
 	}
 

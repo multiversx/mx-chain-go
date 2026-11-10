@@ -30,13 +30,13 @@ func TestNewTransactionGroup(t *testing.T) {
 	t.Parallel()
 
 	t.Run("nil facade", func(t *testing.T) {
-		hg, err := groups.NewTransactionGroup(nil, 0, 0)
+		hg, err := groups.NewTransactionGroup(nil, groups.SendMultipleLimits{})
 		require.True(t, errors.Is(err, apiErrors.ErrNilFacadeHandler))
 		require.Nil(t, hg)
 	})
 
 	t.Run("should work", func(t *testing.T) {
-		hg, err := groups.NewTransactionGroup(&mock.FacadeStub{}, 0, 0)
+		hg, err := groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 		require.NotNil(t, hg)
 	})
@@ -164,7 +164,7 @@ func TestTransactionsGroup_getTransaction(t *testing.T) {
 			},
 		}
 
-		transactionGroup, err := groups.NewTransactionGroup(&facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -188,7 +188,7 @@ func TestTransactionsGroup_getTransaction(t *testing.T) {
 			},
 		}
 
-		transactionGroup, err := groups.NewTransactionGroup(&facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -348,7 +348,7 @@ func TestTransactionsGroup_getSCRsByTxHash(t *testing.T) {
 	t.Run("get SCRsByTxHash empty scr hash should error", func(t *testing.T) {
 		facade := &mock.FacadeStub{}
 
-		transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -372,7 +372,7 @@ func TestTransactionsGroup_getSCRsByTxHash(t *testing.T) {
 			},
 		}
 
-		transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -395,7 +395,7 @@ func TestTransactionsGroup_getSCRsByTxHash(t *testing.T) {
 			},
 		}
 
-		transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -986,7 +986,7 @@ func testTxPoolWithInvalidQuery(query string, expectedErr error) func(t *testing
 	return func(t *testing.T) {
 		t.Parallel()
 
-		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -1117,7 +1117,7 @@ func TestTransactionsGroup_UpdateFacade(t *testing.T) {
 	t.Run("nil facade should error", func(t *testing.T) {
 		t.Parallel()
 
-		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		err = transactionGroup.UpdateFacade(nil)
@@ -1126,7 +1126,7 @@ func TestTransactionsGroup_UpdateFacade(t *testing.T) {
 	t.Run("cast failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		err = transactionGroup.UpdateFacade("this is not a facade handler")
@@ -1150,7 +1150,7 @@ func TestTransactionsGroup_UpdateFacade(t *testing.T) {
 			},
 		}
 
-		transactionGroup, err := groups.NewTransactionGroup(&facade, 0, 0)
+		transactionGroup, err := groups.NewTransactionGroup(&facade, groups.SendMultipleLimits{})
 		require.NoError(t, err)
 
 		ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -1187,10 +1187,10 @@ func TestTransactionsGroup_UpdateFacade(t *testing.T) {
 func TestTransactionsGroup_IsInterfaceNil(t *testing.T) {
 	t.Parallel()
 
-	transactionGroup, _ := groups.NewTransactionGroup(nil, 0, 0)
+	transactionGroup, _ := groups.NewTransactionGroup(nil, groups.SendMultipleLimits{})
 	require.True(t, transactionGroup.IsInterfaceNil())
 
-	transactionGroup, _ = groups.NewTransactionGroup(&mock.FacadeStub{}, 0, 0)
+	transactionGroup, _ = groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 	require.False(t, transactionGroup.IsInterfaceNil())
 }
 
@@ -1202,7 +1202,7 @@ func loadTransactionGroupResponse(
 	body io.Reader,
 	destination interface{},
 ) {
-	transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 
 	ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
@@ -1268,7 +1268,7 @@ func testTransactionsGroup(
 	expectedRespCode int,
 	expectedRespError error,
 ) {
-	transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 
 	ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())

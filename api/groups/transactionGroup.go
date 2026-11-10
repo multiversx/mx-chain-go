@@ -76,24 +76,27 @@ type transactionFacadeHandler interface {
 
 type transactionGroup struct {
 	*baseGroup
-	facade          transactionFacadeHandler
-	mutFacade       sync.RWMutex
-	maxTransactions uint32
-	maxBodyBytes    uint32
+	facade             transactionFacadeHandler
+	mutFacade          sync.RWMutex
+	sendMultipleLimits SendMultipleLimits
 }
 
-// NewTransactionGroup returns a new instance of transactionGroup. maxTransactions and maxBodyBytes limit a single
-// send-multiple request; 0 means unlimited
-func NewTransactionGroup(facade transactionFacadeHandler, maxTransactions uint32, maxBodyBytes uint32) (*transactionGroup, error) {
+// SendMultipleLimits holds the limits applied to a single send-multiple request; 0 means unlimited
+type SendMultipleLimits struct {
+	MaxTransactions uint32
+	MaxBodyBytes    uint32
+}
+
+// NewTransactionGroup returns a new instance of transactionGroup
+func NewTransactionGroup(facade transactionFacadeHandler, sendMultipleLimits SendMultipleLimits) (*transactionGroup, error) {
 	if check.IfNil(facade) {
 		return nil, fmt.Errorf("%w for transaction group", errors.ErrNilFacadeHandler)
 	}
 
 	tg := &transactionGroup{
-		facade:          facade,
-		baseGroup:       &baseGroup{},
-		maxTransactions: maxTransactions,
-		maxBodyBytes:    maxBodyBytes,
+		facade:             facade,
+		baseGroup:          &baseGroup{},
+		sendMultipleLimits: sendMultipleLimits,
 	}
 
 	endpoints := []*shared.EndpointHandlerData{
@@ -236,21 +239,7 @@ type TxResponse struct {
 }
 
 func (tg *transactionGroup) simulateSCR(c *gin.Context) {
-	var request scrCostRequest
-	err := c.ShouldBindJSON(&request)
-	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
-		return
-	}
-
-	scr, err := request.toSmartContractResult()
+	scr, err := decodeSCRCostRequest(c)
 	if err != nil {
 		c.JSON(
 			http.StatusBadRequest,
@@ -443,13 +432,13 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 
 // sendMultipleTransactions will receive a number of transactions and will propagate them for processing
 func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
-	if tg.maxBodyBytes > 0 {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, int64(tg.maxBodyBytes))
+	if tg.sendMultipleLimits.MaxBodyBytes > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, int64(tg.sendMultipleLimits.MaxBodyBytes))
 	}
-	ftxs, statusCode, err := decodeSendMultipleTransactions(c.Request.Body, tg.maxTransactions)
+	ftxs, err := decodeSendMultipleTransactions(c.Request.Body, tg.sendMultipleLimits.MaxTransactions)
 	if err != nil {
 		c.JSON(
-			statusCode,
+			statusForDecodeError(err),
 			shared.GenericAPIResponse{
 				Data:  nil,
 				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),

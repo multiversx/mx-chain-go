@@ -203,8 +203,10 @@ func (ws *webServer) createGroups() error {
 
 	transactionGroup, err := groups.NewTransactionGroup(
 		ws.facade,
-		ws.antiFloodConfig.MaxTransactionsPerSendMultiple,
-		ws.antiFloodConfig.MaxSendMultipleBodyBytes,
+		groups.SendMultipleLimits{
+			MaxTransactions: ws.antiFloodConfig.MaxTransactionsPerSendMultiple,
+			MaxBodyBytes:    ws.antiFloodConfig.MaxSendMultipleBodyBytes,
+		},
 	)
 	if err != nil {
 		return err

@@ -26,7 +26,7 @@ func postSCRCost(t *testing.T, body string) (*httptest.ResponseRecorder, *smartC
 		},
 	}
 
-	transactionGroup, err := groups.NewTransactionGroup(facade, 0, 0)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 
 	routesConfig := getTransactionRoutesConfig()

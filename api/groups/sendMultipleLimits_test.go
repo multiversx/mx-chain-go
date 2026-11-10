@@ -36,7 +36,10 @@ func postSendMultiple(t *testing.T, body string) (*httptest.ResponseRecorder, in
 		},
 	}
 
-	transactionGroup, err := groups.NewTransactionGroup(facade, maxSendMultipleTransactions, maxSendMultipleBodyBytes)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{
+		MaxTransactions: maxSendMultipleTransactions,
+		MaxBodyBytes:    maxSendMultipleBodyBytes,
+	})
 	require.NoError(t, err)
 
 	ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
