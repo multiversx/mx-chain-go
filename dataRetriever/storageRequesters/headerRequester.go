@@ -1,6 +1,7 @@
 package storagerequesters
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-core-go/data/endProcess"
 	"github.com/multiversx/mx-chain-core-go/data/typeConverters"
+	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/dataRetriever"
 	"github.com/multiversx/mx-chain-go/dataRetriever/resolvers/epochproviders/disabled"
 	"github.com/multiversx/mx-chain-go/storage"
@@ -37,6 +39,11 @@ type headerRequester struct {
 	epochHandler     dataRetriever.EpochHandler
 	hdrStorage       storage.Storer
 	hdrNoncesStorage storage.Storer
+
+	// nonceMissTimer closes the node after a nonce->hash index miss, unless a higher nonce gets found in the meantime
+	mutNonceMiss   sync.Mutex
+	nonceMissTimer *time.Timer
+	missedNonce    uint64
 }
 
 // NewHeaderRequester creates a new storage header resolver
@@ -103,11 +110,66 @@ func (hdrReq *headerRequester) RequestDataFromNonce(nonce uint64, epoch uint32) 
 	nonceKey := hdrReq.nonceConverter.ToByteSlice(nonce)
 	hash, err := hdrReq.hdrNoncesStorage.SearchFirst(nonceKey)
 	if err != nil {
-		hdrReq.signalGracefullyClose()
+		hdrReq.scheduleCloseOnNonceMiss(nonce, err)
 		return err
 	}
+	hdrReq.cancelCloseOnHigherNonce(nonce)
 
 	return hdrReq.RequestDataFromHash(hash, epoch)
+}
+
+// scheduleCloseOnNonceMiss starts the graceful close timer on a nonce->hash index miss, unless it is already running.
+// A hit for a higher nonce cancels it, as the index did not end at the missed nonce
+func (hdrReq *headerRequester) scheduleCloseOnNonceMiss(nonce uint64, err error) {
+	hdrReq.mutNonceMiss.Lock()
+	defer hdrReq.mutNonceMiss.Unlock()
+
+	if hdrReq.nonceMissTimer != nil {
+		return
+	}
+
+	log.Warn("import source: header nonce-to-hash lookup failed, scheduling graceful close",
+		"topic", hdrReq.responseTopicName,
+		"nonce", nonce,
+		"delay", hdrReq.delayBeforeGracefulClose,
+		"error", err)
+
+	hdrReq.missedNonce = nonce
+	hdrReq.nonceMissTimer = time.AfterFunc(hdrReq.delayBeforeGracefulClose, func() {
+		hdrReq.signalImportCompleteOnNonceMiss(nonce)
+	})
+}
+
+// cancelCloseOnHigherNonce stops the pending graceful close when the index answers a nonce above the missed one
+func (hdrReq *headerRequester) cancelCloseOnHigherNonce(nonce uint64) {
+	hdrReq.mutNonceMiss.Lock()
+	defer hdrReq.mutNonceMiss.Unlock()
+
+	if hdrReq.nonceMissTimer == nil || nonce <= hdrReq.missedNonce {
+		return
+	}
+
+	if hdrReq.nonceMissTimer.Stop() {
+		log.Debug("import source: higher nonce found after a nonce-to-hash miss, graceful close cancelled",
+			"topic", hdrReq.responseTopicName,
+			"missed nonce", hdrReq.missedNonce,
+			"found nonce", nonce)
+	}
+	hdrReq.nonceMissTimer = nil
+}
+
+func (hdrReq *headerRequester) signalImportCompleteOnNonceMiss(missedNonce uint64) {
+	argEndProcess := endProcess.ArgEndProcess{
+		Reason: common.ImportComplete,
+		Description: fmt.Sprintf("import ended: no header found for nonce %d on topic %s and no higher nonce was found within %s",
+			missedNonce, hdrReq.responseTopicName, hdrReq.delayBeforeGracefulClose),
+	}
+
+	select {
+	case hdrReq.chanGracefullyClose <- argEndProcess:
+	default:
+		log.Debug("headerRequester.signalImportCompleteOnNonceMiss: could not write on the end chan")
+	}
 }
 
 // RequestDataFromEpoch requests the epoch start block
