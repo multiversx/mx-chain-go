@@ -44,6 +44,9 @@ type persisterData struct {
 	epoch     uint32
 	isClosed  bool
 	sync.RWMutex
+
+	numReaders      int
+	closeWhenUnused bool
 }
 
 func (pd *persisterData) getIsClosed() bool {
@@ -486,23 +489,50 @@ func (ps *PruningStorer) createAndInitPersister(pd *persisterData) (storage.Pers
 // getPersisterForRead returns the persister of the provided epoch data, reopening it if it is closed.
 // A reopened persister is kept open (up to maxNumReopenedPersisters) so that consecutive reads from the
 // same old epoch do not open and close the database for each key.
-func (ps *PruningStorer) getPersisterForRead(pd *persisterData) (storage.Persister, error) {
+// The returned release function must be called once the read is done.
+func (ps *PruningStorer) getPersisterForRead(pd *persisterData) (storage.Persister, func(), error) {
 	ps.lock.Lock()
 	defer ps.lock.Unlock()
 
 	if !pd.getIsClosed() {
-		ps.markReopenedPersisterAsUsedUnprotected(pd)
-		return pd.getPersister(), nil
+		if pd.closeWhenUnused {
+			pd.closeWhenUnused = false
+			ps.addReopenedPersisterUnprotected(pd)
+		} else {
+			ps.markReopenedPersisterAsUsedUnprotected(pd)
+		}
+
+		return pd.getPersister(), ps.acquireReaderUnprotected(pd), nil
 	}
 
 	persister, _, err := ps.createAndInitPersister(pd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	ps.addReopenedPersisterUnprotected(pd)
 
-	return persister, nil
+	return persister, ps.acquireReaderUnprotected(pd), nil
+}
+
+func (ps *PruningStorer) acquireReaderUnprotected(pd *persisterData) func() {
+	pd.numReaders++
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			ps.lock.Lock()
+			defer ps.lock.Unlock()
+
+			pd.numReaders--
+			if pd.numReaders > 0 || !pd.closeWhenUnused {
+				return
+			}
+
+			pd.closeWhenUnused = false
+			ps.closeReopenedPersister(pd)
+		})
+	}
 }
 
 func (ps *PruningStorer) markReopenedPersisterAsUsedUnprotected(pd *persisterData) {
@@ -524,12 +554,16 @@ func (ps *PruningStorer) addReopenedPersisterUnprotected(pd *persisterData) {
 	evicted := ps.reopenedPersisters[maxNumReopenedPersisters:]
 	ps.reopenedPersisters = ps.reopenedPersisters[:maxNumReopenedPersisters]
 	for _, evictedPd := range evicted {
-		ps.closeReopenedPersister(evictedPd)
+		ps.closeReopenedPersisterWhenUnusedUnprotected(evictedPd)
 	}
 }
 
 // releaseReopenedPersisterUnprotected stops tracking the provided persister as reopened, closing it if requested
 func (ps *PruningStorer) releaseReopenedPersisterUnprotected(pd *persisterData, shouldClose bool) {
+	if !shouldClose {
+		pd.closeWhenUnused = false
+	}
+
 	idx := ps.indexOfReopenedPersisterUnprotected(pd)
 	if idx < 0 {
 		return
@@ -537,7 +571,7 @@ func (ps *PruningStorer) releaseReopenedPersisterUnprotected(pd *persisterData, 
 
 	ps.reopenedPersisters = append(ps.reopenedPersisters[:idx], ps.reopenedPersisters[idx+1:]...)
 	if shouldClose {
-		ps.closeReopenedPersister(pd)
+		ps.closeReopenedPersisterWhenUnusedUnprotected(pd)
 	}
 }
 
@@ -549,6 +583,16 @@ func (ps *PruningStorer) indexOfReopenedPersisterUnprotected(pd *persisterData) 
 	}
 
 	return -1
+}
+
+// closeReopenedPersisterWhenUnusedUnprotected closes the provided persister, or defers the close to its last reader
+func (ps *PruningStorer) closeReopenedPersisterWhenUnusedUnprotected(pd *persisterData) {
+	if pd.numReaders > 0 {
+		pd.closeWhenUnused = true
+		return
+	}
+
+	ps.closeReopenedPersister(pd)
 }
 
 func (ps *PruningStorer) closeReopenedPersister(pd *persisterData) {
@@ -657,10 +701,11 @@ func (ps *PruningStorer) GetFromEpoch(key []byte, epoch uint32) ([]byte, error) 
 			hex.EncodeToString(key), ps.identifier)
 	}
 
-	persister, err := ps.getPersisterForRead(pd)
+	persister, release, err := ps.getPersisterForRead(pd)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	ps.stateStatsHandler.IncrPersister(pd.epoch)
 
@@ -691,10 +736,11 @@ func (ps *PruningStorer) GetBulkFromEpoch(keys [][]byte, epoch uint32) ([]data.K
 		return nil, errors.New("persister does not exist")
 	}
 
-	persisterToRead, err := ps.getPersisterForRead(pd)
+	persisterToRead, release, err := ps.getPersisterForRead(pd)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
 	results := make([]data.KeyValuePair, 0, len(keys))
 	for _, key := range keys {
@@ -1180,6 +1226,10 @@ func (ps *PruningStorer) closeAndDestroyPersisters(epoch uint32) error {
 		persisterToRemove := ps.persistersMapByEpoch[epochToRemove]
 		// a persister reopened for reads must be closed before it is destroyed or dropped from the map
 		ps.releaseReopenedPersisterUnprotected(persisterToRemove, true)
+		if persisterToRemove.numReaders > 0 {
+			log.Debug("persister still in use, postponing its removal", "id", ps.identifier, "epoch", epochToRemove)
+			continue
+		}
 		if ps.customDatabaseRemover.ShouldRemove(persisterToRemove.path, epochToRemove) {
 			log.Debug("destroying persister", "path", persisterToRemove.path)
 			err := persisterToRemove.getPersister().DestroyClosed()

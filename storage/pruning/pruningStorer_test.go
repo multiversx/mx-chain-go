@@ -556,9 +556,14 @@ type trackingPersister struct {
 	storage.Persister
 	mut      sync.Mutex
 	isClosed bool
+	onGet    func()
 }
 
 func (tp *trackingPersister) Get(key []byte) ([]byte, error) {
+	if tp.onGet != nil {
+		tp.onGet()
+	}
+
 	tp.mut.Lock()
 	defer tp.mut.Unlock()
 	if tp.isClosed {
@@ -591,6 +596,7 @@ type trackingPersisterFactory struct {
 	dataByPath  map[string]storage.Persister
 	numCreates  map[string]int
 	lastCreated map[string]*trackingPersister
+	onGet       func(path string)
 }
 
 func newTrackingPersisterFactory() *trackingPersisterFactory {
@@ -612,6 +618,10 @@ func (tpf *trackingPersisterFactory) create(path string) (storage.Persister, err
 	}
 	tpf.numCreates[path]++
 	persister := &trackingPersister{Persister: data}
+	if tpf.onGet != nil {
+		onGet := tpf.onGet
+		persister.onGet = func() { onGet(path) }
+	}
 	tpf.lastCreated[path] = persister
 
 	return persister, nil
@@ -754,6 +764,117 @@ func TestPruningStorer_ReopenedPersisterShouldBeClosedBeforeDestroy(t *testing.T
 	// epoch 0 gets destroyed now, its reopened persister has to be closed first
 	require.Nil(t, ps.ChangeEpochSimple(2))
 	_, exists := ps.PersistersMapByEpoch()[0]
+	assert.False(t, exists)
+}
+
+func blockReadsOnPath(tpf *trackingPersisterFactory, blockedPath string) (chan struct{}, func()) {
+	readStarted := make(chan struct{}, 1)
+	unblock := make(chan struct{})
+	tpf.mut.Lock()
+	tpf.onGet = func(path string) {
+		if path != blockedPath {
+			return
+		}
+
+		select {
+		case readStarted <- struct{}{}:
+		default:
+		}
+		<-unblock
+	}
+	tpf.mut.Unlock()
+
+	return readStarted, func() { close(unblock) }
+}
+
+func TestPruningStorer_ReopenedPersisterEvictedWhileReadShouldBeClosedAfterTheRead(t *testing.T) {
+	t.Parallel()
+
+	ps, tpf := createPruningStorerWithTrackingPersisters(t, 6)
+
+	for epoch := uint32(0); epoch < 4; epoch++ {
+		if epoch > 0 {
+			require.Nil(t, ps.ChangeEpochSimple(epoch))
+		}
+		require.Nil(t, ps.PutInEpoch([]byte(fmt.Sprintf("key%d", epoch)), []byte("val"), epoch))
+	}
+	ps.ClearCache()
+
+	pathEpoch0 := ps.PersistersMapByEpoch()[0].GetPath()
+	readStarted, unblock := blockReadsOnPath(tpf, pathEpoch0)
+
+	errRead := make(chan error, 1)
+	go func() {
+		_, err := ps.GetFromEpoch([]byte("key0"), 0)
+		errRead <- err
+	}()
+	<-readStarted
+
+	// reading two other old epochs evicts epoch 0, which is still being read
+	for epoch := uint32(1); epoch < 3; epoch++ {
+		_, err := ps.GetFromEpoch([]byte(fmt.Sprintf("key%d", epoch)), epoch)
+		require.Nil(t, err)
+	}
+	assert.False(t, tpf.isLastCreatedClosed(pathEpoch0))
+
+	unblock()
+	require.Nil(t, <-errRead)
+	assert.True(t, tpf.isLastCreatedClosed(pathEpoch0))
+}
+
+func TestPruningStorer_ReopenedPersisterShouldNotBeDestroyedWhileRead(t *testing.T) {
+	t.Parallel()
+
+	tpf := newTrackingPersisterFactory()
+	args := getDefaultArgs()
+	args.DbPath = "Epoch_0"
+	args.PersisterFactory = &mock.PersisterFactoryStub{CreateCalled: tpf.create}
+	args.EpochsData = pruning.EpochArgs{
+		NumOfEpochsToKeep:     2,
+		NumOfActivePersisters: 1,
+	}
+	args.PersistersTracker = pruning.NewPersistersTracker(args.EpochsData)
+	args.CustomDatabaseRemover = &testscommon.CustomDatabaseRemoverStub{
+		ShouldRemoveCalled: func(_ string, _ uint32) bool {
+			return true
+		},
+	}
+	ps, err := pruning.NewPruningStorer(args)
+	require.Nil(t, err)
+
+	require.Nil(t, ps.PutInEpoch([]byte("key"), []byte("val"), 0))
+	require.Nil(t, ps.ChangeEpochSimple(1))
+	ps.ClearCache()
+
+	pathEpoch0 := ps.PersistersMapByEpoch()[0].GetPath()
+	readStarted, unblock := blockReadsOnPath(tpf, pathEpoch0)
+
+	type readResult struct {
+		val []byte
+		err error
+	}
+	resRead := make(chan readResult, 1)
+	go func() {
+		val, errGet := ps.GetFromEpoch([]byte("key"), 0)
+		resRead <- readResult{val: val, err: errGet}
+	}()
+	<-readStarted
+
+	// epoch 0 should be destroyed now, but it is postponed as it is still being read
+	require.Nil(t, ps.ChangeEpochSimple(2))
+	_, exists := ps.PersistersMapByEpoch()[0]
+	assert.True(t, exists)
+	assert.False(t, tpf.isLastCreatedClosed(pathEpoch0))
+
+	unblock()
+	res := <-resRead
+	require.Nil(t, res.err)
+	assert.Equal(t, []byte("val"), res.val)
+	assert.True(t, tpf.isLastCreatedClosed(pathEpoch0))
+
+	// the postponed removal happens on the next epoch change
+	require.Nil(t, ps.ChangeEpochSimple(3))
+	_, exists = ps.PersistersMapByEpoch()[0]
 	assert.False(t, exists)
 }
 
