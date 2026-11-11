@@ -1,10 +1,14 @@
 package processMocks
 
-import "github.com/multiversx/mx-chain-core-go/data"
+import (
+	"context"
+
+	"github.com/multiversx/mx-chain-core-go/data"
+)
 
 // BlockProcessorStub -
 type BlockProcessorStub struct {
-	ProcessBlockProposalCalled     func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
+	ProcessBlockProposalCalled     func(ctx context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
 	CommitBlockProposalStateCalled func(headerHandler data.HeaderHandler, headerHash []byte) error
 	DiscardStateAccessesCalled     func(headerHash []byte)
 	RevertBlockProposalStateCalled func()
@@ -12,9 +16,9 @@ type BlockProcessorStub struct {
 }
 
 // ProcessBlockProposal -
-func (bp *BlockProcessorStub) ProcessBlockProposal(header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+func (bp *BlockProcessorStub) ProcessBlockProposal(ctx context.Context, header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 	if bp.ProcessBlockProposalCalled != nil {
-		return bp.ProcessBlockProposalCalled(header, headerHash, body)
+		return bp.ProcessBlockProposalCalled(ctx, header, headerHash, body)
 	}
 
 	return nil, nil

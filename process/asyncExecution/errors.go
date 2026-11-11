@@ -16,3 +16,6 @@ var ErrNilExecutionResult = errors.New("nil execution result")
 
 // ErrContextMismatch signals that a block context does not match the current execution state
 var ErrContextMismatch = errors.New("block context mismatch with current execution state")
+
+// errExecutionCanceled signals that a block execution was canceled by a pause or close; it is not a block failure
+var errExecutionCanceled = errors.New("block execution canceled")

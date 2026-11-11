@@ -199,8 +199,9 @@ const numAccountsForBenchmark = 1_000
 type testTxListFunc func(txCache *TxCache, list *txListForSender, numNoncesPerAccount uint64)
 type createTxsFunc func(size int, senderIdx int) []*WrappedTransaction
 
-func funcRemoveTransactionsWithHigherOrEqualNonce(_ *TxCache, list *txListForSender, _ uint64) {
-	list.removeTransactionsWithHigherOrEqualNonce(0)
+func funcRemoveTransactions(_ *TxCache, list *txListForSender, _ uint64) {
+	txs := list.getTxs()
+	list.removeTransactions(txs[len(txs)/2:])
 }
 
 func funcRemoveTransactionsWithLowerOrEqualNonceReturnHashes(_ *TxCache, list *txListForSender, numNoncesPerAccount uint64) {
@@ -250,8 +251,8 @@ func createTxsRandom(size int, senderIdx int) []*WrappedTransaction {
 	return txs
 }
 
-func BenchmarkTxList_removeTransactionsWithHigherOrEqualNonce(b *testing.B) {
-	benchmarkTxList(b, funcRemoveTransactionsWithHigherOrEqualNonce)
+func BenchmarkTxList_removeTransactions(b *testing.B) {
+	benchmarkTxList(b, funcRemoveTransactions)
 }
 
 func BenchmarkTxList_removeTransactionsWithLowerOrEqualNonceReturnHashes(b *testing.B) {
@@ -508,6 +509,46 @@ func TestListForSender_OffsetAdjustsOnRemove(t *testing.T) {
 	list.removeTransactionsWithLowerOrEqualNonceReturnHashes(20)
 	// Offset should be decremented to 0
 	require.Equal(t, 0, list.getSelectionOffset())
+}
+
+func TestListForSender_AddTx_SameNonceVariantsOfTrackedTxAreNotProtected(t *testing.T) {
+	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	list := newListToTest(math.MaxUint32, 2)
+
+	tracked := createTx([]byte("tracked"), ".", 1)
+	list.AddTx(tracked, txCache.tracker)
+	tracked.trackedCount.Add(1)
+
+	for i := 0; i < 10; i++ {
+		variant := createTx([]byte(fmt.Sprintf("variant-%d", i)), ".", 1).withGasPrice(2 * oneBillion)
+		list.AddTx(variant, txCache.tracker)
+		require.LessOrEqual(t, list.countTxWithLock(), uint64(2))
+	}
+
+	require.Contains(t, list.getTxHashesAsStrings(), "tracked")
+}
+
+func TestListForSender_removeTransactions(t *testing.T) {
+	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	list := newUnconstrainedListToTest()
+
+	tx10 := createTx([]byte("tx-10"), ".", 10)
+	tx20 := createTx([]byte("tx-20"), ".", 20)
+	tx30 := createTx([]byte("tx-30"), ".", 30)
+	tx40 := createTx([]byte("tx-40"), ".", 40)
+	for _, tx := range []*WrappedTransaction{tx10, tx20, tx30, tx40} {
+		list.AddTx(tx, txCache.tracker)
+	}
+	list.mutex.Lock()
+	list.incrementSelectionOffset(2)
+	list.mutex.Unlock()
+
+	list.removeTransactions([]*WrappedTransaction{tx10, tx40})
+
+	require.Equal(t, []string{"tx-20", "tx-30"}, list.getTxHashesAsStrings())
+	require.Equal(t, 1, list.getSelectionOffset())
+	require.Equal(t, tx30, list.getTxsForSelection()[0])
+	require.Equal(t, tx20.Size+tx30.Size, list.totalBytes.Get())
 }
 
 func newUnconstrainedListToTest() *txListForSender {

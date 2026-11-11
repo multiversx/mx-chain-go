@@ -17,6 +17,7 @@ func TestNewFullHistoryTriePruningStorer(t *testing.T) {
 	fhArgs := pruning.FullHistoryStorerArgs{
 		StorerArgs:               args,
 		NumOfOldActivePersisters: 10,
+		ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 	}
 	fhps, err := pruning.NewFullHistoryTriePruningStorer(fhArgs)
 	assert.Nil(t, err)
@@ -33,6 +34,7 @@ func TestFullHistoryTriePruningStorer_CallsMethodsFromUndelyingFHPS(t *testing.T
 		fhArgs := pruning.FullHistoryStorerArgs{
 			StorerArgs:               args,
 			NumOfOldActivePersisters: 10,
+			ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 		}
 		fhps, _ := pruning.NewFullHistoryTriePruningStorer(fhArgs)
 
@@ -56,6 +58,7 @@ func TestFullHistoryTriePruningStorer_CallsMethodsFromUndelyingFHPS(t *testing.T
 		fhArgs := pruning.FullHistoryStorerArgs{
 			StorerArgs:               args,
 			NumOfOldActivePersisters: 10,
+			ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 		}
 		fhps, _ := pruning.NewFullHistoryTriePruningStorer(fhArgs)
 
@@ -79,6 +82,7 @@ func TestFullHistoryTriePruningStorer_CallsMethodsFromUndelyingFHPS(t *testing.T
 		fhArgs := pruning.FullHistoryStorerArgs{
 			StorerArgs:               args,
 			NumOfOldActivePersisters: 10,
+			ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 		}
 		fhps, _ := pruning.NewFullHistoryTriePruningStorer(fhArgs)
 
@@ -102,6 +106,7 @@ func TestFullHistoryTriePruningStorer_CallsMethodsFromUndelyingFHPS(t *testing.T
 		fhArgs := pruning.FullHistoryStorerArgs{
 			StorerArgs:               args,
 			NumOfOldActivePersisters: 10,
+			ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 		}
 		fhps, _ := pruning.NewFullHistoryTriePruningStorer(fhArgs)
 
@@ -129,6 +134,7 @@ func TestFullHistoryTriePruningStorer_IsInterfaceNil(t *testing.T) {
 	fhArgs := pruning.FullHistoryStorerArgs{
 		StorerArgs:               args,
 		NumOfOldActivePersisters: 10,
+		ColdOpenLimiter:          unlimitedColdOpenLimiter(),
 	}
 	fhtps, _ = pruning.NewFullHistoryTriePruningStorer(fhArgs)
 	require.False(t, fhtps.IsInterfaceNil())

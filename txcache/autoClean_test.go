@@ -108,6 +108,38 @@ func Test_RemoveSweepableTransactionsReturnHashes_Dummy(t *testing.T) {
 		expectedEvicted := 3 // nonce 1, 2, 3
 		require.Equal(t, len(hashesBeforeEviction), expectedEvicted+len(hashesAfterEviction))
 	})
+
+	t.Run("keeps the selection offset on the same transaction", func(t *testing.T) {
+		txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+		list := newUnconstrainedListToTest()
+		for nonce := uint64(1); nonce <= 5; nonce++ {
+			list.AddTx(createTx([]byte(fmt.Sprintf("tx%d", nonce)), ".", nonce), txCache.tracker)
+		}
+		list.mutex.Lock()
+		list.incrementSelectionOffset(3)
+		list.mutex.Unlock()
+
+		evicted := list.removeSweepableTransactionsReturnHashes(uint64(2), txCache.tracker)
+
+		require.Equal(t, []string{"tx1", "tx2"}, hashesAsStrings(evicted))
+		require.Equal(t, 1, list.getSelectionOffset())
+		selectable := list.getTxsForSelection()
+		require.Len(t, selectable, 2)
+		require.Equal(t, []byte("tx4"), selectable[0].TxHash)
+	})
+
+	t.Run("keeps tracked transactions", func(t *testing.T) {
+		txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+		list := newUnconstrainedListToTest()
+		for nonce := uint64(1); nonce <= 4; nonce++ {
+			list.AddTx(createTx([]byte(fmt.Sprintf("tx%d", nonce)), ".", nonce), txCache.tracker)
+		}
+		list.list.get(1).trackedCount.Add(1)
+
+		list.removeSweepableTransactionsReturnHashes(uint64(3), txCache.tracker)
+
+		require.Equal(t, []string{"tx2", "tx4"}, list.getTxHashesAsStrings())
+	})
 }
 
 func TestTxCache_Cleanup(t *testing.T) {

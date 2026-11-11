@@ -154,6 +154,48 @@ func TestTxCache_DoEviction_WithTrackedTxs(t *testing.T) {
 	require.True(t, cache.areInternalMapsConsistent())
 }
 
+func TestTxCache_DoEviction_KeepsTrackedTxButEvictsItsSameNonceVariants(t *testing.T) {
+	config := ConfigSourceMe{
+		Name:                        "untitled",
+		NumChunks:                   16,
+		NumBytesThreshold:           maxNumBytesUpperBound,
+		NumBytesPerSenderThreshold:  maxNumBytesPerSenderUpperBoundTest,
+		CountThreshold:              4,
+		CountPerSenderThreshold:     math.MaxUint32,
+		EvictionEnabled:             false,
+		NumItemsToPreemptivelyEvict: 1,
+		TxCacheBoundsConfig:         createMockTxBoundsConfig(),
+	}
+
+	cache, err := NewTxCache(config, mempool.NewMempoolHostMock(), 0)
+	require.Nil(t, err)
+
+	accountsProvider := mempool.NewAccountNonceAndBalanceProviderMock()
+	accountsProvider.SetNonce([]byte("alice"), 1)
+
+	cache.AddTx(createTx([]byte("hash-alice"), "alice", 1).withGasPrice(2 * oneBillion))
+	err = cache.OnProposedBlock(
+		[]byte("blockHash1"),
+		&block.Body{MiniBlocks: []*block.MiniBlock{{TxHashes: [][]byte{[]byte("hash-alice")}}}},
+		&block.Header{Nonce: 1, PrevHash: []byte("blockHash0")},
+		accountsProvider,
+		[]byte("blockHash0"),
+	)
+	require.Nil(t, err)
+
+	for i := 0; i < 5; i++ {
+		cache.AddTx(createTx([]byte(fmt.Sprintf("hash-alice-variant-%d", i)), "alice", 1).withGasPrice(1 * oneBillion))
+	}
+
+	journal := cache.doEviction()
+
+	require.Equal(t, 2, journal.numEvicted)
+	require.Equal(t, uint64(4), cache.CountTx())
+	_, ok := cache.GetByTxHash([]byte("hash-alice"))
+	require.True(t, ok)
+	require.True(t, cache.areInternalMapsConsistent())
+}
+
 func TestTxCache_DoEviction_DoesNothingWhenAlreadyInProgress(t *testing.T) {
 	config := ConfigSourceMe{
 		Name:                        "untitled",

@@ -116,15 +116,10 @@ func (cache *TxCache) evictLeastLikelyToSelectTransactions() *evictionJournal {
 		transactionsToEvict := make(bunchOfTransactions, 0, cache.config.NumItemsToPreemptivelyEvict)
 		transactionsToEvictHashes := make([][]byte, 0, cache.config.NumItemsToPreemptivelyEvict)
 
-		// Select transactions (sorted).
-		for transactionsHeap.Len() > 0 {
+		// Select transactions (sorted), until we have enough for this pass.
+		for transactionsHeap.Len() > 0 && len(transactionsToEvict) < int(cache.config.NumItemsToPreemptivelyEvict) {
 			// Always pick the "worst" transaction.
 			item := heap.Pop(transactionsHeap).(*transactionsHeapItem)
-
-			if len(transactionsToEvict) >= int(cache.config.NumItemsToPreemptivelyEvict) {
-				// We have enough transactions to evict in this pass.
-				break
-			}
 
 			if !cache.tracker.IsTransactionTracked(item.currentTransaction) {
 				transactionsToEvict = append(transactionsToEvict, item.currentTransaction)
@@ -144,18 +139,15 @@ func (cache *TxCache) evictLeastLikelyToSelectTransactions() *evictionJournal {
 			break
 		}
 
-		// For each sender, find the "lowest" (in nonce) transaction to evict,
-		// so that we can remove all transactions with higher or equal nonces (of a sender) in one go (see below).
-		lowestToEvictBySender := make(map[string]uint64)
-
+		toEvictBySender := make(map[string][]*WrappedTransaction)
 		for _, tx := range transactionsToEvict {
 			sender := string(tx.Tx.GetSndAddr())
-			lowestToEvictBySender[sender] = tx.Tx.GetNonce()
+			toEvictBySender[sender] = append(toEvictBySender[sender], tx)
 		}
 
-		// Remove those transactions from "txListBySender".
-		for sender, nonce := range lowestToEvictBySender {
-			cache.txListBySender.removeTransactionsWithHigherOrEqualNonce([]byte(sender), nonce)
+		// Remove exactly those transactions from "txListBySender" (tracked ones with the same nonce are kept).
+		for sender, txs := range toEvictBySender {
+			cache.txListBySender.removeTransactions(sender, txs)
 		}
 
 		// Remove those transactions from "txByHash".

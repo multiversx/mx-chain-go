@@ -2,6 +2,7 @@ package executionManager_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -256,7 +257,7 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 
 		pauseCalled := false
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				pauseCalled = true
 			},
 		}
@@ -308,7 +309,8 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 		require.NoError(t, err)
 		pauseCalled := false
 		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(fromNonce uint64) {
+				require.Equal(t, uint64(1), fromNonce)
 				pauseCalled = true
 			},
 		}))
@@ -369,7 +371,8 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(fromNonce uint64) {
+				require.Equal(t, incomingNonce, fromNonce)
 				events = append(events, "pause")
 			},
 			ResumeExecutionCalled: func() {
@@ -415,7 +418,7 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				events = append(events, "pause")
 			},
 			ResumeExecutionCalled: func() {
@@ -452,7 +455,7 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		executor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				require.Fail(t, "executor should not be paused")
 			},
 		}
@@ -927,11 +930,12 @@ func TestExecutionManager_AddPairForExecutionCursorCrossing(t *testing.T) {
 	require.NoError(t, err)
 
 	executor, err := asyncExecution.NewHeadersExecutor(asyncExecution.ArgsHeadersExecutor{
-		BlocksCache:      blockingCache,
-		ExecutionTracker: tracker,
-		BlockChain:       chain,
+		BlocksCache:           blockingCache,
+		ExecutionTracker:      tracker,
+		BlockChain:            chain,
+		ProcessConfigsHandler: &testscommon.ProcessConfigsHandlerStub{},
 		BlockProcessor: &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(header data.HeaderHandler, headerHash []byte, _ data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, header data.HeaderHandler, headerHash []byte, _ data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				if bytes.Equal(headerHash, firstHash) {
 					firstProcessingOnce.Do(func() {
 						close(firstProcessing)
@@ -1242,8 +1246,9 @@ func TestExecutionManager_RemoveAtNonceAndHigher(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(fromNonce uint64) {
 				pauseCalled = true
+				require.Equal(t, uint64(11), fromNonce)
 			},
 			ResumeExecutionCalled: func() {
 				resumeCalled = true
@@ -1310,7 +1315,7 @@ func TestExecutionManager_RemoveAtNonceAndHigher(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				pauseCalled = true
 			},
 			ResumeExecutionCalled: func() {
@@ -1381,7 +1386,7 @@ func TestExecutionManager_RemoveAtNonceAndHigher(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				pauseCalled = true
 			},
 			ResumeExecutionCalled: func() {
@@ -1465,7 +1470,7 @@ func TestExecutionManager_RemoveAtNonceAndHigher(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		mockExecutor := &processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				pauseCalled = true
 			},
 			ResumeExecutionCalled: func() {
@@ -1678,7 +1683,7 @@ func TestExecutionManager_RemoveAtNonceAndHigher(t *testing.T) {
 		wasPauseExecutionCalled := false
 		wasResumeExecutionCalled := false
 		err := em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(_ uint64) {
 				wasPauseExecutionCalled = true
 			},
 			ResumeExecutionCalled: func() {
@@ -1795,7 +1800,8 @@ func TestExecutionManager_RewindExecutionStateToTip(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		_ = em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(fromNonce uint64) {
+				require.Equal(t, uint64(0), fromNonce, "the whole queue is dropped")
 				pauseCalled = true
 			},
 			ResumeExecutionCalled: func() {
@@ -2526,7 +2532,8 @@ func TestExecutionManager_RewindExecutionStateToTip(t *testing.T) {
 
 		em, _ := executionManager.NewExecutionManager(args)
 		_ = em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
-			PauseExecutionCalled: func() {
+			PauseExecutionCalled: func(fromNonce uint64) {
+				require.Equal(t, uint64(0), fromNonce, "the whole queue is dropped")
 				pauseCalled = true
 			},
 			ResumeExecutionCalled: func() {

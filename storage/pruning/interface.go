@@ -28,6 +28,13 @@ type PersistersTracker interface {
 	IsInterfaceNil() bool
 }
 
+// ColdOpenLimiter bounds the old epoch databases opened on behalf of untrusted reads
+type ColdOpenLimiter interface {
+	TryAcquire() bool
+	Release()
+	IsInterfaceNil() bool
+}
+
 type storerWithEpochOperations interface {
 	GetFromEpoch(key []byte, epoch uint32) ([]byte, error)
 	GetBulkFromEpoch(keys [][]byte, epoch uint32) ([]data.KeyValuePair, error)

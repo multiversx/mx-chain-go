@@ -157,7 +157,7 @@ func (em *executionManager) AddPairForExecution(pair cache.HeaderBodyPair) error
 		return nil
 	}
 
-	em.headersExecutor.PauseExecution()
+	em.headersExecutor.PauseExecution(pair.Header.GetNonce())
 	defer em.headersExecutor.ResumeExecution()
 
 	pairWasExecuted, err := em.wasPairExecuted(pair)
@@ -179,7 +179,7 @@ func (em *executionManager) AddPairForExecution(pair cache.HeaderBodyPair) error
 }
 
 func (em *executionManager) addReplacementPair(pair cache.HeaderBodyPair) error {
-	em.headersExecutor.PauseExecution()
+	em.headersExecutor.PauseExecution(pair.Header.GetNonce())
 	defer em.headersExecutor.ResumeExecution()
 
 	err := em.updateContextForReplacedHeader(pair.Header)
@@ -304,9 +304,9 @@ func (em *executionManager) RemoveAtNonceAndHigher(nonce uint64) error {
 		)
 	}
 
-	// first pause the headers executor which will block it from popping new headers
-	// but allow it to finish anything currently processing
-	em.headersExecutor.PauseExecution()
+	// first pause the headers executor which will block it from popping new headers;
+	// an in-flight block that is being removed is canceled, a lower one is allowed to finish
+	em.headersExecutor.PauseExecution(nonceToRemove)
 	defer em.headersExecutor.ResumeExecution()
 
 	// remove from queue
@@ -358,7 +358,8 @@ func (em *executionManager) RewindExecutionStateToTip(newTip data.HeaderHandler,
 		return process.ErrProcessClosed
 	}
 
-	em.headersExecutor.PauseExecution()
+	// the whole queue is dropped, so any in-flight block is stale
+	em.headersExecutor.PauseExecution(0)
 	defer em.headersExecutor.ResumeExecution()
 
 	// the tracker reset empties the pending results, so the tip's own result is the last executed one

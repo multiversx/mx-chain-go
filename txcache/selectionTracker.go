@@ -394,6 +394,7 @@ func (st *selectionTracker) addNewTrackedBlockNoLock(blockToBeAddedHash []byte, 
 
 	// add the new block
 	st.blocks[string(blockToBeAddedHash)] = blockToBeAdded
+	blockToBeAdded.markTransactionsAsTracked()
 	st.globalBreadcrumbsCompiler.updateOnAddedBlock(blockToBeAdded)
 
 	return nil
@@ -453,6 +454,7 @@ func (st *selectionTracker) removeUpToBlockNoLock(searchedBlock *trackedBlock) e
 	for _, mb := range matchingBlocks {
 		// first delete, then update the global breadcrumbs
 		delete(st.blocks, mb.hash)
+		mb.block.unmarkTransactionsAsTracked()
 
 		err := st.globalBreadcrumbsCompiler.updateOnRemovedBlockWithSameNonceOrBelow(mb.block)
 		if err != nil {
@@ -525,6 +527,9 @@ func (st *selectionTracker) ResetTrackedBlocks() {
 	st.latestRootHash = nil
 	st.latestNonce = 0
 
+	for _, tb := range st.blocks {
+		tb.unmarkTransactionsAsTracked()
+	}
 	st.blocks = make(map[string]*trackedBlock)
 	st.globalBreadcrumbsCompiler.cleanGlobalBreadcrumbs()
 
@@ -643,6 +648,7 @@ func (st *selectionTracker) deleteMatchedBlocksWithSameNonceOrAboveNoLock(matchi
 
 		// first delete, then update the global breadcrumbs
 		delete(st.blocks, mb.hash)
+		mb.block.unmarkTransactionsAsTracked()
 
 		err := st.globalBreadcrumbsCompiler.updateOnRemovedBlockWithSameNonceOrAbove(mb.block)
 		if err != nil {
@@ -745,35 +751,10 @@ func (st *selectionTracker) getVirtualNonceOfAccountWithRootHash(
 	return breadcrumb.lastNonce.Value + 1, st.latestRootHash, nil
 }
 
-// IsTransactionTracked checks if a transaction is still in the tracked blocks of the SelectionTracker.
-// However, in the case of forks, IsTransactionTracked might return inaccurate results.
+// IsTransactionTracked checks if this exact transaction (not just its nonce) is in a tracked block.
+// It is lock-free, so it is safe to call from the cache critical sections.
 func (st *selectionTracker) IsTransactionTracked(transaction *WrappedTransaction) bool {
-	if transaction == nil || transaction.Tx == nil {
-		return false
-	}
-
-	sender := transaction.Tx.GetSndAddr()
-	txNonce := transaction.Tx.GetNonce()
-
-	senderGlobalBreadcrumb, err := st.globalBreadcrumbsCompiler.getGlobalBreadcrumbByAddress(string(sender))
-	if err != nil {
-		return false
-	}
-
-	minNonce := senderGlobalBreadcrumb.firstNonce
-	maxNonce := senderGlobalBreadcrumb.lastNonce
-
-	if !minNonce.HasValue || !maxNonce.HasValue {
-		// we consider the transaction as not tracked because the account is tracked only as a relayer
-		return false
-	}
-
-	if txNonce < minNonce.Value || txNonce > maxNonce.Value {
-		// we consider the transaction as not tracked because it's outside the tracked range
-		return false
-	}
-
-	return true
+	return transaction != nil && transaction.isTracked()
 }
 
 // should be called under mutex protection

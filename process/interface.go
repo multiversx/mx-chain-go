@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"math/big"
 	"time"
 
@@ -284,7 +285,7 @@ type PreProcessor interface {
 // BlockProcessor is the main interface for block execution engine
 type BlockProcessor interface {
 	ProcessBlock(header data.HeaderHandler, body data.BodyHandler, haveTime func() time.Duration) error
-	ProcessBlockProposal(header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
+	ProcessBlockProposal(ctx context.Context, header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
 	CommitBlockProposalState(headerHandler data.HeaderHandler, headerHash []byte) error
 	DiscardStateAccessesForHeader(headerHash []byte)
 	RevertBlockProposalState()
@@ -339,7 +340,7 @@ type BlocksCache interface {
 // HeadersExecutor defines what a headers executor should be able to do
 type HeadersExecutor interface {
 	StartExecution()
-	PauseExecution()
+	PauseExecution(fromNonce uint64)
 	ResumeExecution()
 	GetSignalProcessCompletionChan() chan uint64
 	Close() error

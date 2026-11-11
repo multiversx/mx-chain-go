@@ -152,17 +152,49 @@ func (listForSender *txListForSender) removeTransactionsWithLowerOrEqualNonceRet
 	return evictedTxHashes
 }
 
-func (listForSender *txListForSender) removeTransactionsWithHigherOrEqualNonce(givenNonce uint64) {
+// removeTransactions removes exactly the given transactions, keeping the order of the others.
+// Used by eviction, which must not remove tracked transactions sharing a nonce with evicted ones.
+func (listForSender *txListForSender) removeTransactions(txs []*WrappedTransaction) {
+	toRemove := make(map[*WrappedTransaction]struct{}, len(txs))
+	for _, tx := range txs {
+		toRemove[tx] = struct{}{}
+	}
+
 	listForSender.mutex.Lock()
 	defer listForSender.mutex.Unlock()
 
-	removed := listForSender.list.removeAfterNonce(givenNonce)
-	for _, tx := range removed {
-		listForSender.onRemovedTransaction(tx)
+	listForSender.removeWhereNoLock(listForSender.list.len(), func(tx *WrappedTransaction) bool {
+		_, ok := toRemove[tx]
+		return ok
+	})
+}
+
+// removeWhereNoLock removes the transactions in [0, end) matching shouldRemove, keeping the order of the others,
+// and keeps the selection offset pointing to the same transaction.
+// This function should only be used in critical section (listForSender.mutex)
+func (listForSender *txListForSender) removeWhereNoLock(end int, shouldRemove func(tx *WrappedTransaction) bool) []*WrappedTransaction {
+	items := listForSender.list.items
+	kept := items[:0]
+	var removed []*WrappedTransaction
+	numRemovedBeforeOffset := 0
+
+	for i, tx := range items {
+		if i < end && shouldRemove(tx) {
+			removed = append(removed, tx)
+			listForSender.onRemovedTransaction(tx)
+			if i < listForSender.selectionOffset {
+				numRemovedBeforeOffset++
+			}
+			continue
+		}
+		kept = append(kept, tx)
 	}
-	if listForSender.selectionOffset > listForSender.list.len() {
-		listForSender.selectionOffset = listForSender.list.len()
-	}
+
+	clear(items[len(kept):])
+	listForSender.list.items = kept
+	listForSender.decrementSelectionOffset(numRemovedBeforeOffset)
+
+	return removed
 }
 
 // getTxsForSelection returns the transactions of the sender starting from the selection offset.

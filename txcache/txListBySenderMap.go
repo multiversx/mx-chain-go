@@ -123,16 +123,14 @@ func (txMap *txListBySenderMap) RemoveSendersBulk(senders []string) uint32 {
 	return numRemoved
 }
 
-// removeTransactionsWithHigherOrEqualNonce removes transactions with nonces higher or equal to the given nonce.
-// Useful for the eviction flow.
-func (txMap *txListBySenderMap) removeTransactionsWithHigherOrEqualNonce(accountKey []byte, nonce uint64) {
-	sender := string(accountKey)
+// removeTransactions removes the given transactions of a sender
+func (txMap *txListBySenderMap) removeTransactions(sender string, txs []*WrappedTransaction) {
 	listForSender, ok := txMap.getListForSender(sender)
 	if !ok {
 		return
 	}
 
-	listForSender.removeTransactionsWithHigherOrEqualNonce(nonce)
+	listForSender.removeTransactions(txs)
 	txMap.removeSenderIfEmpty(listForSender)
 }
 

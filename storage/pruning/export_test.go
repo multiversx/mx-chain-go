@@ -2,6 +2,7 @@ package pruning
 
 import (
 	"sort"
+	"strconv"
 
 	"github.com/multiversx/mx-chain-core-go/data"
 	"github.com/multiversx/mx-chain-core-go/data/block"
@@ -168,9 +169,56 @@ func (ps *PruningStorer) ClosePersisters(epoch uint32) error {
 	return ps.closeAndDestroyPersisters(epoch)
 }
 
+// OldEpochsView -
+type OldEpochsView struct {
+	pool *oldEpochPersisters
+}
+
+// Has returns whether the persister of the epoch is held and not evicted
+func (v OldEpochsView) Has(epoch []byte) bool {
+	e, _ := strconv.ParseUint(string(epoch), 10, 32)
+	v.pool.mut.Lock()
+	defer v.pool.mut.Unlock()
+
+	entry, ok := v.pool.byEpoch[uint32(e)]
+	return ok && !entry.evicted
+}
+
+// Len returns the number of held, not evicted, persisters
+func (v OldEpochsView) Len() int {
+	v.pool.mut.Lock()
+	defer v.pool.mut.Unlock()
+
+	return len(v.pool.recency)
+}
+
+// IsOpening returns whether an open of the epoch is in progress
+func (v OldEpochsView) IsOpening(epoch uint32) bool {
+	v.pool.mut.Lock()
+	defer v.pool.mut.Unlock()
+
+	_, ok := v.pool.opening[epoch]
+	return ok
+}
+
 // GetOldEpochsActivePersisters -
-func (fhps *FullHistoryPruningStorer) GetOldEpochsActivePersisters() storage.Cacher {
-	return fhps.oldEpochsActivePersistersCache
+func (fhps *FullHistoryPruningStorer) GetOldEpochsActivePersisters() OldEpochsView {
+	return OldEpochsView{pool: fhps.oldEpochs}
+}
+
+// GetPersisterForRead -
+func (fhps *FullHistoryPruningStorer) GetPersisterForRead(epoch uint32) (storage.Persister, func(), error) {
+	return fhps.getPersisterForRead(epoch)
+}
+
+// OpenOldEpochPersisterAsOpener takes the opener role for the epoch, then opens it like a read does
+func (fhps *FullHistoryPruningStorer) OpenOldEpochPersisterAsOpener(epoch uint32) (storage.Persister, func(), error) {
+	_, _, _, err := fhps.oldEpochs.acquire(epoch)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return fhps.openOldEpochPersister(epoch, true)
 }
 
 // IsEpochActive -
