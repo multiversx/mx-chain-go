@@ -92,9 +92,6 @@ func (r *RequestHandler) GetNumPeersToQuery(_ string) (int, int, error) {
 	return 0, 0, nil
 }
 
-// RequestTrieNode does nothing
-func (r *RequestHandler) RequestTrieNode(_ []byte, _ string, _ uint32) {}
-
 // RequestTrieNodeFromPeer does nothing
 func (r *RequestHandler) RequestTrieNodeFromPeer(_ core.PeerID, _ []byte, _ string, _ uint32) {}
 

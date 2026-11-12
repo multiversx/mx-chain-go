@@ -543,6 +543,7 @@ type WebServerAntifloodConfig struct {
 	TrieOperationsDeadlineMilliseconds uint32
 	GetAddressesBulkMaxSize            uint32
 	MaxNumTxsInPoolResponse            uint32
+	MaxBytesInPoolResponse             uint64
 	VmQueryDelayAfterStartInSec        uint32
 	EndpointsThrottlers                []EndpointsThrottlersConfig
 }

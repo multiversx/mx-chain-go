@@ -1555,72 +1555,7 @@ func TestResolverRequestHandler_RequestStartOfEpochMetaBlock(t *testing.T) {
 	})
 }
 
-func TestResolverRequestHandler_RequestTrieNodeRequestFails(t *testing.T) {
-	chTxRequested := make(chan struct{})
-	localErr := errors.New("local error")
-	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
-		RequestDataFromReferenceAndChunkCalled: func(hash []byte, chunkIndex uint32) error {
-			chTxRequested <- struct{}{}
-			return localErr
-		},
-	}
-
-	rrh, _ := NewResolverRequestHandler(
-		&dataRetrieverMocks.RequestersFinderStub{
-			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
-				return requesterMock, nil
-			},
-		},
-		&mock.RequestedItemsHandlerStub{},
-		&mock.WhiteListHandlerStub{},
-		1,
-		0,
-		time.Second,
-		time.Millisecond,
-	)
-
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
-	select {
-	case <-chTxRequested:
-	case <-time.After(timeoutSendRequests):
-		assert.Fail(t, "timeout while waiting to call RequestTrieNode")
-	}
-
-	time.Sleep(time.Second)
-}
-
-func TestResolverRequestHandler_RequestTrieNodeShouldWork(t *testing.T) {
-	chTxRequested := make(chan struct{})
-	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
-		RequestDataFromReferenceAndChunkCalled: func(hash []byte, chunkIndex uint32) error {
-			chTxRequested <- struct{}{}
-			return nil
-		},
-	}
-
-	rrh, _ := NewResolverRequestHandler(
-		&dataRetrieverMocks.RequestersFinderStub{
-			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
-				return requesterMock, nil
-			},
-		},
-		&mock.RequestedItemsHandlerStub{},
-		&mock.WhiteListHandlerStub{},
-		1,
-		0,
-		time.Second,
-		time.Millisecond,
-	)
-
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
-	select {
-	case <-chTxRequested:
-	case <-time.After(timeoutSendRequests):
-		assert.Fail(t, "timeout while waiting to call RequestTrieNode")
-	}
-}
-
-func TestResolverRequestHandler_RequestTrieNodeNilResolver(t *testing.T) {
+func TestResolverRequestHandler_RequestTrieNodeFromPeerNilResolver(t *testing.T) {
 	t.Parallel()
 
 	localError := errors.New("test error")
@@ -1640,11 +1575,11 @@ func TestResolverRequestHandler_RequestTrieNodeNilResolver(t *testing.T) {
 		time.Millisecond,
 	)
 
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
+	rrh.RequestTrieNodeFromPeer("peer", []byte("hash"), "topic", 1)
 	assert.True(t, called)
 }
 
-func TestResolverRequestHandler_RequestTrieNodeNotAValidResolver(t *testing.T) {
+func TestResolverRequestHandler_RequestTrieNodeFromPeerNotAValidResolver(t *testing.T) {
 	t.Parallel()
 
 	called := false
@@ -1663,7 +1598,7 @@ func TestResolverRequestHandler_RequestTrieNodeNotAValidResolver(t *testing.T) {
 		time.Millisecond,
 	)
 
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
+	rrh.RequestTrieNodeFromPeer("peer", []byte("hash"), "topic", 1)
 	assert.True(t, called)
 }
 

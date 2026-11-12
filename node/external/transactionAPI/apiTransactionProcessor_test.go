@@ -8,7 +8,9 @@ import (
 	"math"
 	"math/big"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/pubkeyConverter"
@@ -1200,6 +1202,179 @@ func TestApiTransactionProcessor_GetTransactionsPoolShouldLimitTheNumberOfReturn
 
 	require.Empty(t, res.Rewards)
 	require.Equal(t, uint64(0), res.NumRewards)
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolShouldLimitTheSizeOfReturnedTxs(t *testing.T) {
+	t.Parallel()
+
+	txHashes := [][]byte{[]byte("txHash0"), []byte("txHash1"), []byte("txHash2")}
+	txs := make(map[string]*transaction.Transaction)
+	for i, hash := range txHashes {
+		tx := createTx(hash, "alice", uint64(i)).Tx.(*transaction.Transaction)
+		tx.Data = bytes.Repeat([]byte{'a'}, 100*(i+1))
+		txs[string(hash)] = tx
+	}
+	scr := &smartContractResult.SmartContractResult{Data: bytes.Repeat([]byte{'b'}, 150)}
+	reward := &rewardTx.RewardTx{Value: big.NewInt(10), RcvAddr: []byte("bob")}
+	poolOf := func(obj func(key []byte) interface{}) dataRetriever.ShardedDataCacherNotifier {
+		return &testscommon.ShardedDataStub{
+			KeysCalled: func() [][]byte {
+				return txHashes
+			},
+			SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+				return obj(key), true
+			},
+		}
+	}
+
+	args := createMockArgAPITransactionProcessor()
+	args.MaxBytesInPoolResponse = uint64(txs["txHash0"].Size() + txs["txHash1"].Size())
+	args.DataPool = &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(key []byte) interface{} { return txs[string(key)] })
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(_ []byte) interface{} { return scr })
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(_ []byte) interface{} { return reward })
+		},
+	}
+	atp, err := NewAPITransactionProcessor(args)
+	require.NoError(t, err)
+
+	res, err := atp.GetTransactionsPool("")
+	require.NoError(t, err)
+	require.Equal(t, []common.Transaction{
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[0])}},
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[1])}},
+	}, res.RegularTransactions)
+	require.Equal(t, uint64(3), res.NumRegularTransactions)
+	require.Len(t, res.SmartContractResults, int(args.MaxBytesInPoolResponse)/scr.Size())
+	require.Less(t, len(res.SmartContractResults), len(txHashes))
+	require.Equal(t, uint64(3), res.NumSmartContractResults)
+	require.Len(t, res.Rewards, 3)
+	require.Equal(t, uint64(3), res.NumRewards)
+}
+
+type poolForSnapshotTests struct {
+	numWalks atomic.Int32
+	keys     map[transaction.TxType][][]byte
+	objs     map[string]interface{}
+}
+
+func newPoolForSnapshotTests() *poolForSnapshotTests {
+	guardedTx := &transaction.Transaction{Nonce: 1, SndAddr: []byte("alice"), RcvAddr: []byte("bob"), Value: big.NewInt(1),
+		Data: []byte("data"), Signature: []byte("sig"), GuardianAddr: []byte("guardian"), GuardianSignature: []byte("gsig")}
+	relayedTx := &transaction.Transaction{Nonce: 2, SndAddr: []byte("alice"), RcvAddr: []byte("carol"), Value: big.NewInt(2),
+		Signature: []byte("sig"), RelayerAddr: []byte("relayer"), RelayerSignature: []byte("rsig")}
+
+	return &poolForSnapshotTests{
+		keys: map[transaction.TxType][][]byte{
+			transaction.TxTypeNormal:   {[]byte("tx0"), []byte("tx1")},
+			transaction.TxTypeUnsigned: {[]byte("scr0")},
+			transaction.TxTypeReward:   {[]byte("reward0")},
+		},
+		objs: map[string]interface{}{
+			"tx0":     guardedTx,
+			"tx1":     relayedTx,
+			"scr0":    &smartContractResult.SmartContractResult{Nonce: 3, SndAddr: []byte("dave"), RcvAddr: []byte("erin"), Value: big.NewInt(3)},
+			"reward0": &rewardTx.RewardTx{Value: big.NewInt(4), RcvAddr: []byte("frank")},
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) category(txType transaction.TxType) dataRetriever.ShardedDataCacherNotifier {
+	return &testscommon.ShardedDataStub{
+		KeysCalled: func() [][]byte {
+			pool.numWalks.Add(1)
+			return pool.keys[txType]
+		},
+		SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+			obj, found := pool.objs[string(key)]
+			return obj, found
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) holder() dataRetriever.PoolsHolder {
+	return &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeNormal)
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeUnsigned)
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeReward)
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) args() *ArgAPITransactionProcessor {
+	args := createMockArgAPITransactionProcessor()
+	args.DataPool = pool.holder()
+	args.ShardCoordinator = &processMocks.ShardCoordinatorStub{}
+
+	return args
+}
+
+func (pool *poolForSnapshotTests) extract(atp *apiTransactionProcessor, txType transaction.TxType, fields string) []common.Transaction {
+	txs := make([]common.Transaction, 0, len(pool.keys[txType]))
+	for _, key := range pool.keys[txType] {
+		wrappedTx := &txcache.WrappedTransaction{Tx: atp.getApiResultFromObj(pool.objs[string(key)], txType).Tx, TxHash: key}
+		txs = append(txs, atp.extractRequestedTxInfo(wrappedTx, newFieldsHandler(fields), txType))
+	}
+
+	return txs
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolWalksThePoolOncePerSnapshot(t *testing.T) {
+	t.Parallel()
+
+	pool := newPoolForSnapshotTests()
+	atp, err := NewAPITransactionProcessor(pool.args())
+	require.NoError(t, err)
+	atp.poolSnapshotTTL = time.Hour
+
+	for _, fields := range []string{"", "sender", "*", "hash,guardian,relayer,data", "SENDER,Nonce"} {
+		res, errGet := atp.GetTransactionsPool(fields)
+		require.NoError(t, errGet)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeNormal, fields), res.RegularTransactions, fields)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeUnsigned, fields), res.SmartContractResults, fields)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeReward, fields), res.Rewards, fields)
+		require.Equal(t, uint64(2), res.NumRegularTransactions)
+		require.Equal(t, uint64(1), res.NumSmartContractResults)
+		require.Equal(t, uint64(1), res.NumRewards)
+	}
+	require.Equal(t, int32(3), pool.numWalks.Load())
+
+	res, _ := atp.GetTransactionsPool("*")
+	delete(res.RegularTransactions[0].TxFields, "sender")
+	res, _ = atp.GetTransactionsPool("*")
+	require.Contains(t, res.RegularTransactions[0].TxFields, "sender", "a response must not share its fields with the snapshot")
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolSnapshotExpires(t *testing.T) {
+	t.Parallel()
+
+	pool := newPoolForSnapshotTests()
+	atp, err := NewAPITransactionProcessor(pool.args())
+	require.NoError(t, err)
+	atp.poolSnapshotTTL = 50 * time.Millisecond
+
+	_, _ = atp.GetTransactionsPool("")
+	require.Eventually(t, func() bool {
+		atp.mutPoolSnapshot.Lock()
+		defer atp.mutPoolSnapshot.Unlock()
+		return atp.poolSnapshot == nil
+	}, 5*time.Second, 10*time.Millisecond, "an expired snapshot must not stay in memory")
+
+	pool.objs["tx0"] = &transaction.Transaction{Nonce: 7, SndAddr: []byte("alice")}
+	res, err := atp.GetTransactionsPool("nonce")
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), res.RegularTransactions[0].TxFields["nonce"])
+	require.Equal(t, int32(6), pool.numWalks.Load())
 }
 
 func createTx(hash []byte, sender string, nonce uint64) *txcache.WrappedTransaction {

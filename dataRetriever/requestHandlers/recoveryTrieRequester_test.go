@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-go/dataRetriever"
 	"github.com/multiversx/mx-chain-go/dataRetriever/mock"
 	stubs "github.com/multiversx/mx-chain-go/testscommon/dataRetriever"
@@ -23,21 +22,6 @@ func (s *recoveryTrieRoutingStub) RequestDataFromHashArray(_ [][]byte, _ uint32)
 
 func (s *recoveryTrieRoutingStub) RequestDataFromHashArrayForRecovery(_ [][]byte, _ uint32) error {
 	s.calls <- "recovery batch"
-	return nil
-}
-
-func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunk(_ []byte, _ uint32) error {
-	s.calls <- "normal chunk"
-	return nil
-}
-
-func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunkForRecovery(_ []byte, _ uint32) error {
-	s.calls <- "recovery chunk"
-	return nil
-}
-
-func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunkFromPeer(_ []byte, _ uint32, _ core.PeerID) error {
-	s.calls <- "peer chunk"
 	return nil
 }
 
@@ -67,7 +51,5 @@ func TestResolverRequestHandler_RecoveryTrieRouting(t *testing.T) {
 		handler.lastTrieRequestTime = time.Now().Add(-time.Second)
 		handler.RequestTrieNodesForEpoch(0, [][]byte{[]byte("hash")}, "trie", 6617)
 		await(prefix + " batch")
-		handler.RequestTrieNode([]byte("hash"), "trie", 1)
-		await(prefix + " chunk")
 	}
 }

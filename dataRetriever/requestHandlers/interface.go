@@ -10,7 +10,6 @@ type HashSliceRequester interface {
 
 // ChunkRequester can request a chunk of a large data
 type ChunkRequester interface {
-	RequestDataFromReferenceAndChunk(reference []byte, chunkIndex uint32) error
 	RequestDataFromReferenceAndChunkFromPeer(reference []byte, chunkIndex uint32, peer core.PeerID) error
 }
 

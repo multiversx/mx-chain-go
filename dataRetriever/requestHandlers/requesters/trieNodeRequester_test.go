@@ -35,14 +35,9 @@ func TestTrieNodeRequester_RecoveryRouting(t *testing.T) {
 	decoded := &batch.Batch{}
 	require.NoError(t, marshalizer.Unmarshal(decoded, sender.request.Value))
 	require.Equal(t, hashes, decoded.Data)
-	require.NoError(t, requester.RequestDataFromReferenceAndChunkForRecovery(hashes[0], 3))
-	require.Equal(t, dataRetriever.HashType, sender.request.Type)
-	require.Equal(t, hashes[0], sender.request.Value)
-	require.Equal(t, uint32(3), sender.request.ChunkIndex)
 	require.Zero(t, ordinaryCalls)
 	require.NoError(t, requester.RequestDataFromHashArray(hashes, 6617))
-	require.NoError(t, requester.RequestDataFromReferenceAndChunk(hashes[0], 3))
-	require.Equal(t, 2, ordinaryCalls)
+	require.Equal(t, 1, ordinaryCalls)
 }
 
 func TestTrieNodeRequester_RequestDataFromReferenceAndChunkFromPeer(t *testing.T) {

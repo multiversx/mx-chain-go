@@ -121,12 +121,6 @@ var ErrGetEpochStartData = errors.New("error getting epoch start data for epoch"
 // ErrTooManyRequests signals that too many requests were simultaneously received
 var ErrTooManyRequests = errors.New("too many requests")
 
-// ErrTooManyTransactions signals that a request carries more transactions than allowed
-var ErrTooManyTransactions = errors.New("too many transactions in request")
-
-// ErrValueTooLong signals that a numeric field of a request is longer than allowed
-var ErrValueTooLong = errors.New("numeric value too long")
-
 // ErrValidationEmptyRootHash signals that an empty root hash was provided
 var ErrValidationEmptyRootHash = errors.New("rootHash is empty")
 

@@ -72,14 +72,14 @@ func (rec *requestRecorder) get() []chunkRequest {
 	return append([]chunkRequest(nil), rec.requests...)
 }
 
-// honestChunks builds numChunks chunks shaped as the resolver sends them, the last one lastSize bytes long
-func honestChunks(numChunks int, lastSize int, fill byte) [][]byte {
+// buildChunks builds numChunks chunks shaped as the resolver sends them, the last one 10 bytes long
+func buildChunks(numChunks int, fill byte) [][]byte {
 	chunks := make([][]byte, 0, numChunks)
 	for i := 0; i < numChunks-1; i++ {
 		chunks = append(chunks, bytes.Repeat([]byte{fill + byte(i)}, chunkSize))
 	}
 
-	return append(chunks, bytes.Repeat([]byte{fill + byte(numChunks)}, lastSize))
+	return append(chunks, bytes.Repeat([]byte{fill + byte(numChunks)}, 10))
 }
 
 func referenceOf(chunks [][]byte) []byte {
@@ -138,7 +138,7 @@ func send(t *testing.T, tncp *trieNodeChunksProcessor, b *batch.Batch, peer core
 	return result
 }
 
-func sendHonest(t *testing.T, tncp *trieNodeChunksProcessor, ref []byte, chunks [][]byte, indexes []uint32, peer core.PeerID) process.CheckedChunkResult {
+func sendChunks(t *testing.T, tncp *trieNodeChunksProcessor, ref []byte, chunks [][]byte, indexes []uint32, peer core.PeerID) process.CheckedChunkResult {
 	var result process.CheckedChunkResult
 	for _, idx := range indexes {
 		result = send(t, tncp, chunkBatch(ref, idx, uint32(len(chunks)), chunks[idx]), peer)
@@ -273,7 +273,7 @@ func TestTrieNodeChunksProcessor_CheckBatchInvalidBatch(t *testing.T) {
 		assert.Equal(t, notAChunk, result)
 	})
 	t.Run("not whitelisted", func(t *testing.T) {
-		chunks := honestChunks(2, 10, 1)
+		chunks := buildChunks(2, 1)
 		result, err := tncp.CheckBatch(chunkBatch(reference, 0, 2, chunks[0]), createMockWhiteLister(false), p2p.Direct, "peer")
 		assert.Equal(t, process.ErrTrieNodeIsNotWhitelisted, err)
 		assert.Equal(t, notAChunk, result)
@@ -287,7 +287,7 @@ func TestTrieNodeChunksProcessor_CheckBatchInvalidBatch(t *testing.T) {
 func TestTrieNodeChunksProcessor_CheckBatchRejectsAndBlacklistsMalformedChunks(t *testing.T) {
 	t.Parallel()
 
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 	testCases := []struct {
 		name            string
@@ -307,25 +307,25 @@ func TestTrieNodeChunksProcessor_CheckBatchRejectsAndBlacklistsMalformedChunks(t
 			args, blacklisted, _ := createMockArgsWithRecorders()
 			tncp, _ := NewTrieNodeChunksProcessor(args)
 
-			result, err := tncp.CheckBatch(tc.batch, createMockWhiteLister(true), tc.broadcastMethod, "attacker")
+			result, err := tncp.CheckBatch(tc.batch, createMockWhiteLister(true), tc.broadcastMethod, "X")
 			assert.True(t, errors.Is(err, process.ErrInvalidValue))
 			assert.Equal(t, process.CheckedChunkResult{}, result)
-			assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+			assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 			assert.Equal(t, 0, args.ChunksCacher.Len())
 			_ = tncp.Close()
 		})
 	}
 }
 
-func TestTrieNodeChunksProcessor_HonestSingleResponder(t *testing.T) {
+func TestTrieNodeChunksProcessor_CorrectSingleResponder(t *testing.T) {
 	t.Parallel()
 
 	args, blacklisted, requests := createMockArgsWithRecorders()
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
-	result := sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
 	assert.False(t, result.HaveAllChunks)
 	assert.Equal(t, 1, args.ChunksCacher.Len())
 
@@ -335,7 +335,7 @@ func TestTrieNodeChunksProcessor_HonestSingleResponder(t *testing.T) {
 		{peer: "A", hash: string(ref), chunkIndex: 2},
 	}, requests.get())
 
-	result = sendHonest(t, tncp, ref, chunks, []uint32{1, 2}, "A")
+	result = sendChunks(t, tncp, ref, chunks, []uint32{1, 2}, "A")
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, bytes.Join(chunks, nil), result.CompleteBuffer)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
@@ -350,11 +350,11 @@ func TestTrieNodeChunksProcessor_SeveralRespondersShareContentAndAreAllAsked(t *
 
 	args, _, requests := createMockArgsWithRecorders()
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
 	for _, peer := range []core.PeerID{"A", "B", "C"} {
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, peer)
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, peer)
 	}
 
 	state, found := tncp.getState(ref)
@@ -370,76 +370,76 @@ func TestTrieNodeChunksProcessor_SeveralRespondersShareContentAndAreAllAsked(t *
 		assert.Contains(t, sent, chunkRequest{peer: peer, hash: string(ref), chunkIndex: 2})
 	}
 
-	result := sendHonest(t, tncp, ref, chunks, []uint32{1, 2}, "B")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{1, 2}, "B")
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
 	_ = tncp.Close()
 }
 
-func TestTrieNodeChunksProcessor_GarbageFirstChunkDoesNotBlockHonestResponder(t *testing.T) {
+func TestTrieNodeChunksProcessor_IncorrectFirstChunkDoesNotBlockTheCorrectResponder(t *testing.T) {
 	t.Parallel()
 
 	args, blacklisted, _ := createMockArgsWithRecorders()
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
-	garbage := honestChunks(3, 10, 100)
+	chunks := buildChunks(3, 1)
+	incorrectChunks := buildChunks(3, 100)
 	ref := referenceOf(chunks)
 
-	send(t, tncp, chunkBatch(ref, 0, 3, garbage[0]), "attacker")
-	sendHonest(t, tncp, ref, chunks, []uint32{0, 1}, "A")
-	send(t, tncp, chunkBatch(ref, 0, 3, garbage[0]), "attacker")
+	send(t, tncp, chunkBatch(ref, 0, 3, incorrectChunks[0]), "X")
+	sendChunks(t, tncp, ref, chunks, []uint32{0, 1}, "A")
+	send(t, tncp, chunkBatch(ref, 0, 3, incorrectChunks[0]), "X")
 	assert.Empty(t, blacklisted.get())
 
-	result := sendHonest(t, tncp, ref, chunks, []uint32{2}, "A")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{2}, "A")
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, bytes.Join(chunks, nil), result.CompleteBuffer)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
-	assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+	assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 	_ = tncp.Close()
 }
 
-func TestTrieNodeChunksProcessor_AttackerEchoingHonestChunksThenPoisoning(t *testing.T) {
+func TestTrieNodeChunksProcessor_PeerSendingCorrectThenIncorrectChunks(t *testing.T) {
 	t.Parallel()
 
-	chunks := honestChunks(3, 10, 1)
-	garbage := honestChunks(3, 10, 100)
+	chunks := buildChunks(3, 1)
+	incorrectChunks := buildChunks(3, 100)
 	ref := referenceOf(chunks)
 
-	t.Run("poisoned set stays incomplete, blacklisted at delivery", func(t *testing.T) {
+	t.Run("set with an incorrect chunk stays incomplete, blacklisted at delivery", func(t *testing.T) {
 		t.Parallel()
 
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, "attacker")
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
-		send(t, tncp, chunkBatch(ref, 1, 3, garbage[1]), "attacker")
-		result := sendHonest(t, tncp, ref, chunks, []uint32{1, 2}, "A")
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, "X")
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+		send(t, tncp, chunkBatch(ref, 1, 3, incorrectChunks[1]), "X")
+		result := sendChunks(t, tncp, ref, chunks, []uint32{1, 2}, "A")
 
 		assert.True(t, result.HaveAllChunks)
 		assert.Equal(t, bytes.Join(chunks, nil), result.CompleteBuffer)
-		assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 		_ = tncp.Close()
 	})
-	t.Run("poisoned set completes to a wrong hash, blacklisted at once", func(t *testing.T) {
+	t.Run("set with an incorrect chunk completes to a wrong hash, blacklisted at once", func(t *testing.T) {
 		t.Parallel()
 
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
-		sendHonest(t, tncp, ref, chunks, []uint32{0, 2}, "attacker")
-		result := send(t, tncp, chunkBatch(ref, 1, 3, garbage[1]), "attacker")
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+		sendChunks(t, tncp, ref, chunks, []uint32{0, 2}, "X")
+		result := send(t, tncp, chunkBatch(ref, 1, 3, incorrectChunks[1]), "X")
 
 		assert.False(t, result.HaveAllChunks)
-		assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 		state, found := tncp.getState(ref)
 		require.True(t, found)
 		assert.Equal(t, 1, state.numClaimSets())
 		assert.True(t, state.hasClaimSet("A"))
 		assert.Equal(t, chunkSize, state.size)
 
-		result = sendHonest(t, tncp, ref, chunks, []uint32{1, 2}, "A")
+		result = sendChunks(t, tncp, ref, chunks, []uint32{1, 2}, "A")
 		assert.True(t, result.HaveAllChunks)
 		assert.Equal(t, 0, args.ChunksCacher.Len())
 		_ = tncp.Close()
@@ -449,7 +449,7 @@ func TestTrieNodeChunksProcessor_AttackerEchoingHonestChunksThenPoisoning(t *tes
 func TestTrieNodeChunksProcessor_WrongMaxChunksIsNeverMerged(t *testing.T) {
 	t.Parallel()
 
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
 	t.Run("complete set with wrong chunk count fails its own hash", func(t *testing.T) {
@@ -458,13 +458,13 @@ func TestTrieNodeChunksProcessor_WrongMaxChunksIsNeverMerged(t *testing.T) {
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		sendHonest(t, tncp, ref, chunks, []uint32{0, 1}, "A")
-		send(t, tncp, chunkBatch(ref, 0, 2, chunks[0]), "attacker")
-		result := send(t, tncp, chunkBatch(ref, 1, 2, chunks[2]), "attacker")
+		sendChunks(t, tncp, ref, chunks, []uint32{0, 1}, "A")
+		send(t, tncp, chunkBatch(ref, 0, 2, chunks[0]), "X")
+		result := send(t, tncp, chunkBatch(ref, 1, 2, chunks[2]), "X")
 		assert.False(t, result.HaveAllChunks)
-		assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 
-		result = sendHonest(t, tncp, ref, chunks, []uint32{2}, "A")
+		result = sendChunks(t, tncp, ref, chunks, []uint32{2}, "A")
 		assert.True(t, result.HaveAllChunks)
 		assert.Equal(t, bytes.Join(chunks, nil), result.CompleteBuffer)
 		_ = tncp.Close()
@@ -475,10 +475,10 @@ func TestTrieNodeChunksProcessor_WrongMaxChunksIsNeverMerged(t *testing.T) {
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		send(t, tncp, chunkBatch(ref, 0, 2, chunks[0]), "attacker")
-		result := sendHonest(t, tncp, ref, chunks, []uint32{0, 1, 2}, "A")
+		send(t, tncp, chunkBatch(ref, 0, 2, chunks[0]), "X")
+		result := sendChunks(t, tncp, ref, chunks, []uint32{0, 1, 2}, "A")
 		assert.True(t, result.HaveAllChunks)
-		assert.Equal(t, []core.PeerID{"attacker"}, blacklisted.get())
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 		assert.Equal(t, 0, args.ChunksCacher.Len())
 		_ = tncp.Close()
 	})
@@ -487,8 +487,8 @@ func TestTrieNodeChunksProcessor_WrongMaxChunksIsNeverMerged(t *testing.T) {
 func TestTrieNodeChunksProcessor_SelfContradictingPeerIsDropped(t *testing.T) {
 	t.Parallel()
 
-	chunks := honestChunks(3, 10, 1)
-	garbage := honestChunks(3, 10, 100)
+	chunks := buildChunks(3, 1)
+	incorrectChunks := buildChunks(3, 100)
 	ref := referenceOf(chunks)
 
 	t.Run("different bytes for the same index", func(t *testing.T) {
@@ -497,13 +497,13 @@ func TestTrieNodeChunksProcessor_SelfContradictingPeerIsDropped(t *testing.T) {
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
-		sendHonest(t, tncp, ref, chunks, []uint32{0, 1}, "liar")
-		sendHonest(t, tncp, ref, chunks, []uint32{1}, "liar") // the same chunk twice is fine
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+		sendChunks(t, tncp, ref, chunks, []uint32{0, 1}, "X")
+		sendChunks(t, tncp, ref, chunks, []uint32{1}, "X") // the same chunk twice is fine
 		assert.Empty(t, blacklisted.get())
 
-		send(t, tncp, chunkBatch(ref, 1, 3, garbage[1]), "liar")
-		assert.Equal(t, []core.PeerID{"liar"}, blacklisted.get())
+		send(t, tncp, chunkBatch(ref, 1, 3, incorrectChunks[1]), "X")
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 		state, found := tncp.getState(ref)
 		require.True(t, found)
 		assert.Equal(t, []core.PeerID{"A"}, state.peers())
@@ -516,40 +516,120 @@ func TestTrieNodeChunksProcessor_SelfContradictingPeerIsDropped(t *testing.T) {
 		args, blacklisted, _ := createMockArgsWithRecorders()
 		tncp, _ := NewTrieNodeChunksProcessor(args)
 
-		sendHonest(t, tncp, ref, chunks, []uint32{0}, "liar")
-		send(t, tncp, chunkBatch(ref, 1, 2, chunks[2]), "liar")
-		assert.Equal(t, []core.PeerID{"liar"}, blacklisted.get())
+		sendChunks(t, tncp, ref, chunks, []uint32{0}, "X")
+		send(t, tncp, chunkBatch(ref, 1, 2, chunks[2]), "X")
+		assert.Equal(t, []core.PeerID{"X"}, blacklisted.get())
 		assert.Equal(t, 0, args.ChunksCacher.Len())
 		_ = tncp.Close()
 	})
 }
 
-func TestTrieNodeChunksProcessor_FullTableAdmitsNewcomerByEvictingTheWeakest(t *testing.T) {
+func ageClaimSet(t *testing.T, tncp *trieNodeChunksProcessor, ref []byte, peer core.PeerID, age time.Duration) {
+	state, found := tncp.getState(ref)
+	require.True(t, found)
+	set, found := state.claims[peer]
+	require.True(t, found)
+	set.lastUpdated = set.lastUpdated.Add(-age)
+}
+
+func TestTrieNodeChunksProcessor_FullTableAdmitsNewcomerByEvictingTheWeakestIdle(t *testing.T) {
 	t.Parallel()
 
 	args, _, _ := createMockArgsWithRecorders()
+	args.MaxAllowedChunks = 4
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(4, 1)
 	ref := referenceOf(chunks)
 
-	for i := 0; i < maxClaimSetsPerReference; i++ {
-		garbage := honestChunks(3, 10, byte(50+10*i))
-		send(t, tncp, chunkBatch(ref, 0, 3, garbage[0]), core.PeerID("attacker"+string(rune('0'+i))))
+	claims := []struct {
+		numChunks int
+		age       time.Duration
+	}{
+		{numChunks: 3, age: 6 * args.RequestInterval},
+		{numChunks: 1, age: 0},
+		{numChunks: 2, age: 4 * args.RequestInterval},
+		{numChunks: 2, age: 5 * args.RequestInterval},
 	}
-	strongest := honestChunks(3, 10, 80)
-	send(t, tncp, chunkBatch(ref, 1, 3, strongest[1]), "attacker3") // two chunks, the strongest set now
+	for i, claim := range claims {
+		peer := core.PeerID("X" + string(rune('0'+i)))
+		incorrectChunks := buildChunks(4, byte(50+10*i))
+		for idx := 0; idx < claim.numChunks; idx++ {
+			send(t, tncp, chunkBatch(ref, uint32(idx), 4, incorrectChunks[idx]), peer)
+		}
+		ageClaimSet(t, tncp, ref, peer, claim.age)
+	}
 
-	sendHonest(t, tncp, ref, chunks, []uint32{1}, "A")
+	sendChunks(t, tncp, ref, chunks, []uint32{1}, "A")
 	state, found := tncp.getState(ref)
 	require.True(t, found)
 	assert.Equal(t, maxClaimSetsPerReference, state.numClaimSets())
 	assert.True(t, state.hasClaimSet("A"))
-	assert.True(t, state.hasClaimSet("attacker3"))
-	assert.False(t, state.hasClaimSet("attacker0"))
+	assert.True(t, state.hasClaimSet("X1"), "a recent set must stay")
+	assert.True(t, state.hasClaimSet("X0"))
+	assert.True(t, state.hasClaimSet("X2"))
+	assert.False(t, state.hasClaimSet("X3"), "the oldest idle set with the fewest chunks is evicted")
 
-	result := sendHonest(t, tncp, ref, chunks, []uint32{0, 2}, "A")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{0, 2, 3}, "A")
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
+	_ = tncp.Close()
+}
+
+func TestTrieNodeChunksProcessor_FullTableOfRecentClaimsDropsTheNewcomer(t *testing.T) {
+	t.Parallel()
+
+	args, blacklisted, _ := createMockArgsWithRecorders()
+	tncp, _ := NewTrieNodeChunksProcessor(args)
+	chunks := buildChunks(3, 1)
+	ref := referenceOf(chunks)
+
+	for i := 0; i < maxClaimSetsPerReference; i++ {
+		incorrectChunks := buildChunks(3, byte(50+10*i))
+		send(t, tncp, chunkBatch(ref, 0, 3, incorrectChunks[0]), core.PeerID("X"+string(rune('0'+i))))
+	}
+	ageClaimSet(t, tncp, ref, "X0", args.RequestInterval*5/2)
+
+	result := sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+	assert.False(t, result.HaveAllChunks)
+	state, found := tncp.getState(ref)
+	require.True(t, found)
+	assert.Equal(t, maxClaimSetsPerReference, state.numClaimSets())
+	assert.False(t, state.hasClaimSet("A"))
+	assert.True(t, state.hasClaimSet("X0"))
+	assert.Empty(t, blacklisted.get())
+
+	ageClaimSet(t, tncp, ref, "X0", args.RequestInterval)
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+	state, _ = tncp.getState(ref)
+	assert.True(t, state.hasClaimSet("A"))
+	assert.False(t, state.hasClaimSet("X0"))
+	_ = tncp.Close()
+}
+
+func TestTrieNodeChunksProcessor_NewPeersSendingOnlyTheLastChunkDoNotBlockTheCorrectResponder(t *testing.T) {
+	t.Parallel()
+
+	args, blacklisted, _ := createMockArgsWithRecorders()
+	args.MaxAllowedChunks = 5
+	tncp, _ := NewTrieNodeChunksProcessor(args)
+	chunks := buildChunks(5, 1)
+	ref := referenceOf(chunks)
+
+	for i := 0; i < maxClaimSetsPerReference-1; i++ {
+		incorrectChunks := buildChunks(5, byte(50+10*i))
+		sendChunks(t, tncp, ref, incorrectChunks, []uint32{0, 1, 2, 3}, core.PeerID("X"+string(rune('0'+i))))
+	}
+
+	result := sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
+	for i := uint32(1); i < 5; i++ {
+		newPeer := core.PeerID("Y" + string(rune('0'+i)))
+		send(t, tncp, chunkBatch(ref, 4, 5, []byte{1}), newPeer)
+		result = sendChunks(t, tncp, ref, chunks, []uint32{i}, "A")
+	}
+
+	assert.True(t, result.HaveAllChunks)
+	assert.Equal(t, bytes.Join(chunks, nil), result.CompleteBuffer)
+	assert.ElementsMatch(t, []core.PeerID{"X0", "X1", "X2"}, blacklisted.get())
 	_ = tncp.Close()
 }
 
@@ -558,12 +638,12 @@ func TestTrieNodeChunksProcessor_SilentResponderDoesNotDelayTheOthers(t *testing
 
 	args, blacklisted, _ := createMockArgsWithRecorders()
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
-	sendHonest(t, tncp, ref, chunks, []uint32{0}, "silent")
-	sendHonest(t, tncp, ref, chunks, []uint32{0}, "B")
-	result := sendHonest(t, tncp, ref, chunks, []uint32{1, 2}, "B")
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "silent")
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "B")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{1, 2}, "B")
 
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
@@ -577,20 +657,20 @@ func TestTrieNodeChunksProcessor_InactiveClaimsAndDeliveredMarksExpire(t *testin
 	args, _, requests := createMockArgsWithRecorders()
 	args.ChunkInactivityTimeout = 50 * time.Millisecond
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
-	sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
 	time.Sleep(2 * args.ChunkInactivityTimeout)
 	tncp.doRequests(context.Background())
 	assert.Equal(t, 0, args.ChunksCacher.Len())
 	assert.Empty(t, requests.get())
 
-	result := sendHonest(t, tncp, ref, chunks, []uint32{0, 1, 2}, "A")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{0, 1, 2}, "A")
 	assert.True(t, result.HaveAllChunks)
 	assert.Contains(t, tncp.delivered, string(ref))
 
-	result = sendHonest(t, tncp, ref, chunks, []uint32{1}, "B") // late chunk for a delivered node
+	result = sendChunks(t, tncp, ref, chunks, []uint32{1}, "B") // late chunk for a delivered node
 	assert.False(t, result.HaveAllChunks)
 	assert.Equal(t, 0, args.ChunksCacher.Len())
 
@@ -605,11 +685,11 @@ func TestTrieNodeChunksProcessor_AnyChunkIndexStartsAClaimSet(t *testing.T) {
 
 	args, _, requests := createMockArgsWithRecorders()
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
 	tncp.chunksCacher.Put(tncp.cacheKey(ref), "wrong object", 0)
-	result := sendHonest(t, tncp, ref, chunks, []uint32{1}, "A")
+	result := sendChunks(t, tncp, ref, chunks, []uint32{1}, "A")
 	assert.False(t, result.HaveAllChunks)
 	assert.Equal(t, 1, args.ChunksCacher.Len())
 
@@ -627,10 +707,10 @@ func TestTrieNodeChunksProcessor_RequestsRunOnTheInterval(t *testing.T) {
 	args, _, requests := createMockArgsWithRecorders()
 	args.RequestInterval = minimumRequestTimeInterval
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
-	sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
 	time.Sleep(3 * minimumRequestTimeInterval)
 
 	sent := requests.get()
@@ -649,20 +729,20 @@ func TestTrieNodeChunksProcessor_StreamingResponderIsNotAskedAgain(t *testing.T)
 	args, _, requests := createMockArgsWithRecorders()
 	args.ChunkInactivityTimeout = 2 * args.RequestInterval
 	tncp, _ := NewTrieNodeChunksProcessor(args)
-	chunks := honestChunks(3, 10, 1)
+	chunks := buildChunks(3, 1)
 	ref := referenceOf(chunks)
 
-	sendHonest(t, tncp, ref, chunks, []uint32{0}, "A")
+	sendChunks(t, tncp, ref, chunks, []uint32{0}, "A")
 	tncp.doRequests(context.Background())
 	assert.Equal(t, 2, len(requests.get()))
 
-	sendHonest(t, tncp, ref, chunks, []uint32{1}, "A")
+	sendChunks(t, tncp, ref, chunks, []uint32{1}, "A")
 	tncp.doRequests(context.Background())
 	assert.Equal(t, 2, len(requests.get()))
 
 	state, found := tncp.getState(ref)
 	require.True(t, found)
-	state.claims["A"].lastUpdated = time.Now().Add(-args.RequestInterval) // stalled for one interval
+	state.claims["A"].lastUpdated = time.Now().Add(-args.RequestInterval) // idle for one interval
 	tncp.doRequests(context.Background())
 	assert.Equal(t, []chunkRequest{
 		{peer: "A", hash: string(ref), chunkIndex: 1},
@@ -682,13 +762,13 @@ func TestTrieNodeChunksProcessor_ProcessorsSharingTheCacheKeepToTheirOwnTopic(t 
 	argsB.ChunksCacher = argsA.ChunksCacher
 	tncpA, _ := NewTrieNodeChunksProcessor(argsA)
 	tncpB, _ := NewTrieNodeChunksProcessor(argsB)
-	chunksA := honestChunks(3, 10, 1)
+	chunksA := buildChunks(3, 1)
 	refA := referenceOf(chunksA)
-	chunksB := honestChunks(2, 10, 50)
+	chunksB := buildChunks(2, 50)
 	refB := referenceOf(chunksB)
 
-	sendHonest(t, tncpA, refA, chunksA, []uint32{0}, "A")
-	sendHonest(t, tncpB, refB, chunksB, []uint32{0}, "B")
+	sendChunks(t, tncpA, refA, chunksA, []uint32{0}, "A")
+	sendChunks(t, tncpB, refB, chunksB, []uint32{0}, "B")
 	assert.Equal(t, 2, argsA.ChunksCacher.Len())
 
 	tncpA.doRequests(context.Background())
@@ -699,7 +779,7 @@ func TestTrieNodeChunksProcessor_ProcessorsSharingTheCacheKeepToTheirOwnTopic(t 
 	}, requestsA.get())
 	assert.Equal(t, []chunkRequest{{peer: "B", hash: string(refB), chunkIndex: 1}}, requestsB.get())
 
-	result := sendHonest(t, tncpA, refA, chunksA, []uint32{1, 2}, "A")
+	result := sendChunks(t, tncpA, refA, chunksA, []uint32{1, 2}, "A")
 	assert.True(t, result.HaveAllChunks)
 	assert.Equal(t, 1, argsA.ChunksCacher.Len())
 	_, found := tncpB.getState(refB)
@@ -731,7 +811,7 @@ func TestTrieNodeChunksProcessor_CheckBatchComponentClosed(t *testing.T) {
 	tncp, _ := NewTrieNodeChunksProcessor(args)
 	_ = tncp.Close()
 
-	chunks := honestChunks(2, 10, 1)
+	chunks := buildChunks(2, 1)
 	result, err := tncp.CheckBatch(chunkBatch(referenceOf(chunks), 0, 2, chunks[0]), createMockWhiteLister(true), p2p.Direct, "A")
 	assert.Equal(t, process.ErrProcessClosed, err)
 	assert.Equal(t, process.CheckedChunkResult{}, result)

@@ -51,4 +51,5 @@ func TestHardforkGroup_ShippedConfigDisablesTrigger(t *testing.T) {
 	require.NoError(t, err)
 
 	require.False(t, mainConfig.Hardfork.EnableTrigger)
+	require.False(t, mainConfig.Hardfork.EnableTriggerFromP2P)
 }

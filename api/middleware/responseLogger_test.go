@@ -174,3 +174,20 @@ func TestResponseLoggerMiddleware_ShouldNotCallHandler(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.Code)
 	assert.False(t, handlerWasCalled)
 }
+
+func TestResponseLoggerMiddleware_WriteDeadlineReachesTheConnection(t *testing.T) {
+	t.Parallel()
+
+	chDeadlineErr := make(chan error, 1)
+	handler := func(c *gin.Context) {
+		chDeadlineErr <- http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(time.Minute))
+		c.JSON(http.StatusOK, "ok")
+	}
+	server := httptest.NewServer(startNodeServerResponseLogger(handler, NewResponseLoggerMiddleware(time.Hour)))
+	defer server.Close()
+
+	resp, err := http.Get(server.URL + "/address/addr/balance")
+	assert.Nil(t, err)
+	_ = resp.Body.Close()
+	assert.Nil(t, <-chDeadlineErr)
+}

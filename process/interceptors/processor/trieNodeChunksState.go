@@ -122,11 +122,15 @@ func (rs *referenceState) dropContent(chunkIndex uint32, content *chunkContent) 
 	rs.size -= len(content.data)
 }
 
-// evictWeakest removes the claim set with the fewest chunks, the least recently updated one on a tie
-func (rs *referenceState) evictWeakest() {
+// evictWeakestIdle removes, among the claim sets that received no chunk within the protection window, the one with
+// the fewest chunks, the least recently updated one on a tie. It returns false if every claim set is recent.
+func (rs *referenceState) evictWeakestIdle(protection time.Duration) bool {
 	var weakestPeer core.PeerID
 	var weakest *claimSet
 	for peer, set := range rs.claims {
+		if time.Since(set.lastUpdated) < protection {
+			continue
+		}
 		isWeaker := weakest == nil ||
 			len(set.slots) < len(weakest.slots) ||
 			len(set.slots) == len(weakest.slots) && set.lastUpdated.Before(weakest.lastUpdated)
@@ -136,9 +140,12 @@ func (rs *referenceState) evictWeakest() {
 		}
 	}
 
-	if weakest != nil {
-		rs.remove(weakestPeer)
+	if weakest == nil {
+		return false
 	}
+
+	rs.remove(weakestPeer)
+	return true
 }
 
 // assemble returns the peer's chunks concatenated, nil while any is missing
@@ -203,31 +210,31 @@ func (rs *referenceState) peers() []core.PeerID {
 	return peers
 }
 
-// liars returns the peers whose chunks cannot belong to the verified node: a different chunk count or, since
+// incorrectPeers returns the peers whose chunks cannot belong to the verified node: a different chunk count or, since
 // contents are stored once per index, a slot pointing to a different content than the verified peer's
-func (rs *referenceState) liars(verifiedPeer core.PeerID) []core.PeerID {
-	liars := make([]core.PeerID, 0)
+func (rs *referenceState) incorrectPeers(verifiedPeer core.PeerID) []core.PeerID {
+	incorrect := make([]core.PeerID, 0)
 	verified, found := rs.claims[verifiedPeer]
 	if !found {
-		return liars
+		return incorrect
 	}
 	for peer, set := range rs.claims {
 		if peer == verifiedPeer {
 			continue
 		}
 		if set.maxChunks != verified.maxChunks {
-			liars = append(liars, peer)
+			incorrect = append(incorrect, peer)
 			continue
 		}
 		for chunkIndex, content := range set.slots {
 			if content != verified.slots[chunkIndex] {
-				liars = append(liars, peer)
+				incorrect = append(incorrect, peer)
 				break
 			}
 		}
 	}
 
-	return liars
+	return incorrect
 }
 
 func (rs *referenceState) prune(inactivityTimeout time.Duration, maxAllowedChunks uint32) bool {

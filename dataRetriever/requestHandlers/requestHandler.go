@@ -229,21 +229,6 @@ func (rrh *resolverRequestHandler) requestHashesInBatches(
 	}
 }
 
-func (rrh *resolverRequestHandler) requestReferenceWithChunkIndex(
-	reference []byte,
-	chunkIndex uint32,
-	requester ChunkRequester,
-) {
-	err := requester.RequestDataFromReferenceAndChunk(reference, chunkIndex)
-	if err != nil {
-		log.Debug("requestByHashes.requestReferenceWithChunkIndex",
-			"error", err.Error(),
-			"reference", reference,
-			"chunk index", chunkIndex,
-		)
-	}
-}
-
 // RequestUnsignedTransactions method asks for unsigned transactions from the connected peers
 func (rrh *resolverRequestHandler) RequestUnsignedTransactions(destShardID uint32, scrHashes [][]byte) {
 	epoch := rrh.getEpoch()
@@ -577,34 +562,8 @@ func (rrh *resolverRequestHandler) CreateTrieNodeIdentifier(requestHash []byte, 
 	return append(requestHash, chunkBuffer...)
 }
 
-// RequestTrieNode method asks for a trie node from the connected peers by the hash and the chunk index
-func (rrh *resolverRequestHandler) RequestTrieNode(requestHash []byte, topic string, chunkIndex uint32) {
-	identifier := rrh.CreateTrieNodeIdentifier(requestHash, chunkIndex)
-	unrequestedHashes := rrh.getUnrequestedHashes([][]byte{identifier}, uniqueTrieNodesSuffix)
-	if len(unrequestedHashes) == 0 {
-		return
-	}
-
-	rrh.whiteList.Add(unrequestedHashes)
-	rrh.whiteList.Add([][]byte{requestHash})
-
-	log.Trace("requesting trie node from network",
-		"topic", topic,
-		"hash", requestHash,
-		"chunk index", chunkIndex,
-	)
-
-	chunkRequester, err := rrh.getTrieChunkRequester(topic)
-	if err != nil {
-		return
-	}
-	go rrh.requestReferenceWithChunkIndex(requestHash, chunkIndex, chunkRequester)
-
-	rrh.addRequestedItems([][]byte{identifier}, uniqueTrieNodesSuffix)
-}
-
-// RequestTrieNodeFromPeer asks the given peer for a chunk of a trie node. The caller paces these requests, so the
-// duplicate request suppression used by RequestTrieNode does not apply
+// RequestTrieNodeFromPeer asks the given peer for a chunk of a trie node. The caller paces these requests, so no
+// duplicate request suppression is applied
 func (rrh *resolverRequestHandler) RequestTrieNodeFromPeer(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32) {
 	identifier := rrh.CreateTrieNodeIdentifier(requestHash, chunkIndex)
 	rrh.whiteList.Add([][]byte{identifier, requestHash})
@@ -643,17 +602,13 @@ func (rrh *resolverRequestHandler) getTrieChunkRequester(topic string) (ChunkReq
 		return nil, err
 	}
 
-	typedRequester, ok := requester.(trieRequester)
+	chunkRequester, ok := requester.(ChunkRequester)
 	if !ok {
 		log.Warn("wrong assertion type when creating a trie chunk requester")
 		return nil, dataRetriever.ErrWrongTypeAssertion
 	}
 
-	if rrh.recoveryTrieRequests.Load() {
-		return &recoveryTrieRequesterAdapter{typedRequester}, nil
-	}
-
-	return typedRequester, nil
+	return chunkRequester, nil
 }
 
 func (rrh *resolverRequestHandler) logTrieHashesFromAccumulator() {

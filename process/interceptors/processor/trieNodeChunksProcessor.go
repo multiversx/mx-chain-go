@@ -44,7 +44,8 @@ type TrieNodesChunksProcessorArgs struct {
 // trieNodeChunksProcessor reassembles large trie nodes received in chunks. Chunks carry no verifiable link to each
 // other, so each peer's chunks are kept as its own claim set and only a single peer's chunks are ever assembled
 // together. Missing chunks are requested from the peers that already answered. A complete set is delivered when it
-// hashes to the reference; otherwise only that peer's set is dropped. Peers are blacklisted only for provable lies.
+// hashes to the reference; otherwise only that peer's set is dropped. Peers are blacklisted only for provably
+// incorrect chunks.
 type trieNodeChunksProcessor struct {
 	hasher                 hashing.Hasher
 	chunksCacher           storage.Cacher
@@ -185,8 +186,12 @@ func (proc *trieNodeChunksProcessor) handleChunk(b *batch.Batch, peer core.PeerI
 		return nil
 	}
 
-	if !state.hasClaimSet(peer) && state.numClaimSets() >= maxClaimSetsPerReference {
-		state.evictWeakest()
+	isNewcomerOnFullTable := !state.hasClaimSet(peer) && state.numClaimSets() >= maxClaimSetsPerReference
+	// a missing chunk is asked again after one idle interval, at the next tick, then one interval for the answer
+	if isNewcomerOnFullTable && !state.evictWeakestIdle(3*proc.requestInterval) {
+		log.Trace("trieNodeChunksProcessor: no idle claim set to replace, chunk dropped",
+			"reference", b.Reference, "peer", peer.Pretty())
+		return nil
 	}
 	state.put(peer, b.MaxChunks, b.ChunkIndex, b.Data[0])
 
@@ -208,11 +213,11 @@ func (proc *trieNodeChunksProcessor) handleChunk(b *batch.Batch, peer core.PeerI
 }
 
 func (proc *trieNodeChunksProcessor) deliver(state *referenceState, verifiedPeer core.PeerID) {
-	liars := state.liars(verifiedPeer)
+	incorrect := state.incorrectPeers(verifiedPeer)
 	proc.chunksCacher.Remove(proc.cacheKey(state.reference))
 	proc.delivered[string(state.reference)] = time.Now()
 
-	for _, peer := range liars {
+	for _, peer := range incorrect {
 		proc.blacklistPeer(peer, state.reference, "trie node chunks differ from the verified node")
 	}
 }

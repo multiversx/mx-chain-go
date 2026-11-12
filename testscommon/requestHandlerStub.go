@@ -31,7 +31,6 @@ type RequestHandlerStub struct {
 	RequestStartOfEpochMetaBlockCalled          func(epoch uint32)
 	SetNumPeersToQueryCalled                    func(key string, intra int, cross int) error
 	GetNumPeersToQueryCalled                    func(key string) (int, int, error)
-	RequestTrieNodeCalled                       func(requestHash []byte, topic string, chunkIndex uint32)
 	RequestTrieNodeFromPeerCalled               func(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32)
 	RequestTrieNodesForEpochCalled              func(destShardID uint32, hashes [][]byte, topic string, epoch uint32)
 	CreateTrieNodeIdentifierCalled              func(requestHash []byte, chunkIndex uint32) []byte
@@ -260,13 +259,6 @@ func (rhs *RequestHandlerStub) CreateTrieNodeIdentifier(requestHash []byte, chun
 	}
 
 	return nil
-}
-
-// RequestTrieNode -
-func (rhs *RequestHandlerStub) RequestTrieNode(requestHash []byte, topic string, chunkIndex uint32) {
-	if rhs.RequestTrieNodeCalled != nil {
-		rhs.RequestTrieNodeCalled(requestHash, topic, chunkIndex)
-	}
 }
 
 // RequestPeerAuthenticationsByHashes -

@@ -867,9 +867,12 @@
     # GetAddressesBulkMaxSize represents the maximum number of addresses to be fetched in a bulk per API request. 0 means unlimited
     GetAddressesBulkMaxSize = 100
     # MaxNumTxsInPoolResponse represents the maximum number of transactions returned per category (regular transactions,
-    # smart contract results, rewards) by /transaction/pool. The response also carries the total number of transactions
-    # of each category. 0 means unlimited
+    # smart contract results, rewards) by /transaction/pool for the whole pool (by-sender queries are not limited). The
+    # response also carries the total number of transactions of each category. 0 means unlimited
     MaxNumTxsInPoolResponse = 10000
+    # MaxBytesInPoolResponse caps, per category, the size of the transactions returned by /transaction/pool for the whole
+    # pool. 0 means unlimited
+    MaxBytesInPoolResponse = 20971520
     # VmQueryDelayAfterStartInSec represents the number of seconds to wait when starting node before accepting vm query requests
     VmQueryDelayAfterStartInSec = 120
     # EndpointsThrottlers represents a map for maximum simultaneous go routines for an endpoint
@@ -878,9 +881,10 @@
                            { Endpoint = "/transaction/send", MaxNumGoRoutines = 2 },
                            { Endpoint = "/transaction/simulate", MaxNumGoRoutines = 1 },
                            { Endpoint = "/transaction/send-multiple", MaxNumGoRoutines = 2 },
-                           { Endpoint = "/transaction/cost", MaxNumGoRoutines = 1 },
-                           { Endpoint = "/transaction/cost-scr", MaxNumGoRoutines = 1 },
-                           { Endpoint = "/transaction/pool", MaxNumGoRoutines = 1 },
+                           { Endpoint = "/transaction/cost", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/cost-scr", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/pool", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/pool/full", MaxNumGoRoutines = 5 },
                            { Endpoint = "/transaction/pool/simulate-selection", MaxNumGoRoutines = 1 },
                            { Endpoint = "/transaction/pool/:address/virtual-nonce", MaxNumGoRoutines = 10 }]
 
@@ -1041,7 +1045,7 @@
 
 [Hardfork]
     EnableTrigger = false
-    EnableTriggerFromP2P = true
+    EnableTriggerFromP2P = false
     PublicKeyToListenFrom = "153dae6cb3963260f309959bf285537b77ae16d82e9933147be7827f7394de8dc97d9d9af41e970bc72aecb44b77e819621081658c37f7000d21e2d0e8963df83233407bde9f46369ba4fcd03b57f40b80b06c191a428cfb5c447ec510e79307"
     CloseAfterExportInMinutes = 10000
     AfterHardFork = false

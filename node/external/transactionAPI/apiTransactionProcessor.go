@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -35,6 +37,8 @@ import (
 
 var log = logger.GetOrCreate("node/transactionAPI")
 
+const poolSnapshotTTL = 2 * time.Second
+
 type apiTransactionProcessor struct {
 	roundHandler                consensus.RoundHandler
 	marshalizer                 marshal.Marshalizer
@@ -57,6 +61,10 @@ type apiTransactionProcessor struct {
 	txProcessor                 process.TransactionProcessor
 	roundExclusionHandler       common.RoundExclusionHandler
 	maxNumTxsInPoolResponse     uint32
+	maxBytesInPoolResponse      uint64
+	poolSnapshotTTL             time.Duration
+	mutPoolSnapshot             sync.Mutex
+	poolSnapshot                *common.TransactionsPoolAPIResponse
 }
 
 // NewAPITransactionProcessor will create a new instance of apiTransactionProcessor
@@ -116,6 +124,8 @@ func NewAPITransactionProcessor(args *ArgAPITransactionProcessor) (*apiTransacti
 		txProcessor:                 args.TxProcessor,
 		roundExclusionHandler:       args.RoundExclusionHandler,
 		maxNumTxsInPoolResponse:     args.MaxNumTxsInPoolResponse,
+		maxBytesInPoolResponse:      args.MaxBytesInPoolResponse,
+		poolSnapshotTTL:             poolSnapshotTTL,
 	}, nil
 }
 
@@ -264,25 +274,73 @@ func (atp *apiTransactionProcessor) populateComputedFieldIsRefund(tx *transactio
 
 // GetTransactionsPool will return a structure containing the transactions pool fields that is to be returned on API calls
 func (atp *apiTransactionProcessor) GetTransactionsPool(fields string) (*common.TransactionsPoolAPIResponse, error) {
-	transactions := &common.TransactionsPoolAPIResponse{}
+	snapshot := atp.getPoolSnapshot()
 	requestedFieldsHandler := newFieldsHandler(fields)
 
-	transactions.RegularTransactions, transactions.NumRegularTransactions = atp.getTxsFromPool(
-		atp.dataPool.Transactions(), transaction.TxTypeNormal, requestedFieldsHandler)
-	transactions.Rewards, transactions.NumRewards = atp.getTxsFromPool(
-		atp.dataPool.RewardTransactions(), transaction.TxTypeReward, requestedFieldsHandler)
-	transactions.SmartContractResults, transactions.NumSmartContractResults = atp.getTxsFromPool(
-		atp.dataPool.UnsignedTransactions(), transaction.TxTypeUnsigned, requestedFieldsHandler)
-
-	return transactions, nil
+	return &common.TransactionsPoolAPIResponse{
+		RegularTransactions:     selectTxsFields(snapshot.RegularTransactions, requestedFieldsHandler),
+		SmartContractResults:    selectTxsFields(snapshot.SmartContractResults, requestedFieldsHandler),
+		Rewards:                 selectTxsFields(snapshot.Rewards, requestedFieldsHandler),
+		NumRegularTransactions:  snapshot.NumRegularTransactions,
+		NumSmartContractResults: snapshot.NumSmartContractResults,
+		NumRewards:              snapshot.NumRewards,
+	}, nil
 }
 
-// getTxsFromPool returns at most maxNumTxsInPoolResponse transactions (all of them when the limit is 0) and the
-// total number of transactions in the given pool
+// getPoolSnapshot returns the pool with all fields, walked at most once per poolSnapshotTTL whatever fields are requested
+func (atp *apiTransactionProcessor) getPoolSnapshot() *common.TransactionsPoolAPIResponse {
+	atp.mutPoolSnapshot.Lock()
+	defer atp.mutPoolSnapshot.Unlock()
+
+	if atp.poolSnapshot != nil {
+		return atp.poolSnapshot
+	}
+
+	snapshot := &common.TransactionsPoolAPIResponse{}
+	snapshot.RegularTransactions, snapshot.NumRegularTransactions = atp.getTxsFromPool(
+		atp.dataPool.Transactions(), transaction.TxTypeNormal)
+	snapshot.Rewards, snapshot.NumRewards = atp.getTxsFromPool(
+		atp.dataPool.RewardTransactions(), transaction.TxTypeReward)
+	snapshot.SmartContractResults, snapshot.NumSmartContractResults = atp.getTxsFromPool(
+		atp.dataPool.UnsignedTransactions(), transaction.TxTypeUnsigned)
+
+	atp.poolSnapshot = snapshot
+	time.AfterFunc(atp.poolSnapshotTTL, atp.releasePoolSnapshot)
+
+	return snapshot
+}
+
+func (atp *apiTransactionProcessor) releasePoolSnapshot() {
+	atp.mutPoolSnapshot.Lock()
+	atp.poolSnapshot = nil
+	atp.mutPoolSnapshot.Unlock()
+}
+
+func selectTxsFields(txs []common.Transaction, requestedFieldsHandler fieldsHandler) []common.Transaction {
+	selected := make([]common.Transaction, 0, len(txs))
+	for _, tx := range txs {
+		selected = append(selected, common.Transaction{TxFields: selectFields(tx.TxFields, requestedFieldsHandler)})
+	}
+
+	return selected
+}
+
+func selectFields(fields map[string]interface{}, requestedFieldsHandler fieldsHandler) map[string]interface{} {
+	selected := make(map[string]interface{})
+	for field, value := range fields {
+		if requestedFieldsHandler.IsFieldSet(field) {
+			selected[field] = value
+		}
+	}
+
+	return selected
+}
+
+// getTxsFromPool returns, with all fields, at most maxNumTxsInPoolResponse transactions whose sizes add up to at most
+// maxBytesInPoolResponse (a limit of 0 disables it) and the total number of transactions in the given pool
 func (atp *apiTransactionProcessor) getTxsFromPool(
 	pool dataRetriever.ShardedDataCacherNotifier,
 	txType transaction.TxType,
-	requestedFieldsHandler fieldsHandler,
 ) ([]common.Transaction, uint64) {
 	txKeys := pool.Keys()
 	numTxsToReturn := len(txKeys)
@@ -291,6 +349,7 @@ func (atp *apiTransactionProcessor) getTxsFromPool(
 	}
 
 	txs := make([]common.Transaction, 0, numTxsToReturn)
+	numBytes := uint64(0)
 	for _, key := range txKeys {
 		if len(txs) == numTxsToReturn {
 			break
@@ -300,8 +359,15 @@ func (atp *apiTransactionProcessor) getTxsFromPool(
 		if !found {
 			continue
 		}
+		sizedTx, isSized := txObj.(sizedObject)
+		if isSized {
+			numBytes += uint64(sizedTx.Size())
+		}
+		if atp.maxBytesInPoolResponse > 0 && numBytes > atp.maxBytesInPoolResponse {
+			break
+		}
 
-		txs = append(txs, atp.extractRequestedTxInfoFromObj(txObj, txType, key, requestedFieldsHandler))
+		txs = append(txs, common.Transaction{TxFields: atp.getAllFieldsFromObj(txObj, txType, key)})
 	}
 
 	return txs, uint64(len(txKeys))
@@ -406,7 +472,7 @@ func (atp *apiTransactionProcessor) GetVirtualNonce(address string) (*common.Vir
 	}, nil
 }
 
-func (atp *apiTransactionProcessor) extractRequestedTxInfoFromObj(txObj interface{}, txType transaction.TxType, txHash []byte, requestedFieldsHandler fieldsHandler) common.Transaction {
+func (atp *apiTransactionProcessor) getAllFieldsFromObj(txObj interface{}, txType transaction.TxType, txHash []byte) map[string]interface{} {
 	txResult := atp.getApiResultFromObj(txObj, txType)
 
 	wrappedTx := &txcache.WrappedTransaction{
@@ -414,9 +480,7 @@ func (atp *apiTransactionProcessor) extractRequestedTxInfoFromObj(txObj interfac
 		TxHash: txHash,
 	}
 
-	requestedTxInfo := atp.extractRequestedTxInfo(wrappedTx, requestedFieldsHandler, txType)
-
-	return requestedTxInfo
+	return atp.getFieldGettersForTx(wrappedTx, txType)
 }
 
 func (atp *apiTransactionProcessor) extractRequestedTxInfo(
@@ -425,17 +489,10 @@ func (atp *apiTransactionProcessor) extractRequestedTxInfo(
 	txType transaction.TxType,
 ) common.Transaction {
 	fieldGetters := atp.getFieldGettersForTx(wrappedTx, txType)
-	tx := common.Transaction{
-		TxFields: make(map[string]interface{}),
-	}
 
-	for field, value := range fieldGetters {
-		if requestedFieldsHandler.IsFieldSet(field) {
-			tx.TxFields[field] = value
-		}
+	return common.Transaction{
+		TxFields: selectFields(fieldGetters, requestedFieldsHandler),
 	}
-
-	return tx
 }
 
 func (atp *apiTransactionProcessor) getFieldGettersForTx(
