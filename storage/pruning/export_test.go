@@ -1,6 +1,7 @@
 package pruning
 
 import (
+	"errors"
 	"sort"
 	"strconv"
 
@@ -211,14 +212,52 @@ func (fhps *FullHistoryPruningStorer) GetPersisterForRead(epoch uint32) (storage
 	return fhps.getPersisterForRead(epoch)
 }
 
-// OpenOldEpochPersisterAsOpener takes the opener role for the epoch, then opens it like a read does
-func (fhps *FullHistoryPruningStorer) OpenOldEpochPersisterAsOpener(epoch uint32) (storage.Persister, func(), error) {
-	_, _, _, err := fhps.oldEpochs.acquire(epoch)
+// ChangeEpochSimple -
+func (fhps *FullHistoryPruningStorer) ChangeEpochSimple(epochNum uint32) error {
+	return fhps.changeEpoch(&block.Header{Epoch: epochNum})
+}
+
+// TakeOpenerRole takes the opener role for the epoch, as a read does before opening it
+func (fhps *FullHistoryPruningStorer) TakeOpenerRole(epoch uint32) error {
+	entry, wait, toClose, err := fhps.oldEpochs.acquire(epoch)
+	fhps.closeOldEpochPersisters(toClose)
 	if err != nil {
-		return nil, nil, err
+		return err
+	}
+	if entry != nil {
+		fhps.releaseFunc(entry)()
+	}
+	if entry != nil || wait != nil {
+		return errors.New("the epoch is already held or being opened")
 	}
 
-	return fhps.openOldEpochPersister(epoch, true)
+	return nil
+}
+
+// ReleaseOpenerRole ends the open started by TakeOpenerRole, as a failed open does
+func (fhps *FullHistoryPruningStorer) ReleaseOpenerRole(epoch uint32) {
+	fhps.oldEpochs.finishOpening(epoch, nil)
+}
+
+// LockPersistersMap holds the pruning storer lock until the returned function is called
+func (fhps *FullHistoryPruningStorer) LockPersistersMap() func() {
+	fhps.lock.Lock()
+	return fhps.lock.Unlock
+}
+
+// CloseOldEpochsPool closes the old epochs pool only, as Close does first, and returns the number of entries it held
+func (fhps *FullHistoryPruningStorer) CloseOldEpochsPool() int {
+	return len(fhps.oldEpochs.close())
+}
+
+// OpenOldEpochPersister opens the epoch like a read does, once the opener role was taken
+func (fhps *FullHistoryPruningStorer) OpenOldEpochPersister(epoch uint32) (storage.Persister, func(), error) {
+	return fhps.openOldEpochPersister(epoch, untrustedReadAccess)
+}
+
+// OpenOldEpochPersisterForKnownEpochWrite opens the epoch like a write in a known epoch does, once the opener role was taken
+func (fhps *FullHistoryPruningStorer) OpenOldEpochPersisterForKnownEpochWrite(epoch uint32) (storage.Persister, func(), error) {
+	return fhps.openOldEpochPersister(epoch, knownEpochWriteAccess)
 }
 
 // IsEpochActive -

@@ -12,7 +12,8 @@ type txListForSender struct {
 	list            *orderedTransactionsList
 	totalBytes      atomic.Counter
 	constraints     *senderConstraints
-	selectionOffset int // Index from which selection should start (transactions before are in proposed blocks)
+	selectionOffset int  // Index from which selection should start (transactions before are in proposed blocks)
+	isDetached      bool // Set before the list is removed from the cache; nothing is added to it afterwards
 
 	mutex sync.RWMutex
 }
@@ -27,19 +28,22 @@ func newTxListForSender(sender string, constraints *senderConstraints) *txListFo
 }
 
 // AddTx adds a transaction in sender's list
-// This is a "sorted" insert
-func (listForSender *txListForSender) AddTx(tx *WrappedTransaction, tracker *selectionTracker) (bool, [][]byte) {
+// This is a "sorted" insert. The last returned value is true if the list is detached, in which case nothing is added.
+func (listForSender *txListForSender) AddTx(tx *WrappedTransaction, tracker *selectionTracker) (bool, []*WrappedTransaction, bool) {
 	listForSender.mutex.Lock()
 	defer listForSender.mutex.Unlock()
 
 	if tracker == nil {
-		return false, nil
+		return false, nil, false
+	}
+	if listForSender.isDetached {
+		return false, nil, true
 	}
 
 	insertionIndex := listForSender.list.findInsertionIndex(tx)
 	added := listForSender.list.insertAt(tx, insertionIndex)
 	if !added {
-		return false, nil
+		return false, nil, false
 	}
 
 	// If transaction was inserted before the selection offset, increment offset to maintain position
@@ -50,12 +54,12 @@ func (listForSender *txListForSender) AddTx(tx *WrappedTransaction, tracker *sel
 	listForSender.onAddedTransaction(tx)
 
 	evicted := listForSender.applySizeConstraints(tracker)
-	return true, evicted
+	return true, evicted, false
 }
 
 // This function should only be used in critical section (listForSender.mutex)
-func (listForSender *txListForSender) applySizeConstraints(tracker *selectionTracker) [][]byte {
-	evictedTxHashes := make([][]byte, 0)
+func (listForSender *txListForSender) applySizeConstraints(tracker *selectionTracker) []*WrappedTransaction {
+	evicted := make([]*WrappedTransaction, 0)
 
 	// Iterate back to front
 	for i := listForSender.list.len() - 1; i >= 0; i-- {
@@ -67,7 +71,7 @@ func (listForSender *txListForSender) applySizeConstraints(tracker *selectionTra
 		if !tracker.IsTransactionTracked(tx) {
 			_ = listForSender.list.removeAt(i)
 			listForSender.onRemovedTransaction(tx)
-			evictedTxHashes = append(evictedTxHashes, tx.TxHash)
+			evicted = append(evicted, tx)
 
 			// If removal is at index < offset, decrement offset
 			if i < listForSender.selectionOffset {
@@ -76,7 +80,7 @@ func (listForSender *txListForSender) applySizeConstraints(tracker *selectionTra
 		}
 	}
 
-	return evictedTxHashes
+	return evicted
 }
 
 func (listForSender *txListForSender) isCapacityExceeded() bool {
@@ -96,9 +100,17 @@ func (listForSender *txListForSender) onRemovedTransaction(tx *WrappedTransactio
 	listForSender.totalBytes.Subtract(tx.Size)
 }
 
-// IsEmpty checks whether the list is empty
-func (listForSender *txListForSender) IsEmpty() bool {
-	return listForSender.countTxWithLock() == 0
+// detachIfEmpty marks an empty list as detached, so that nothing is added to it anymore
+func (listForSender *txListForSender) detachIfEmpty() bool {
+	listForSender.mutex.Lock()
+	defer listForSender.mutex.Unlock()
+
+	if listForSender.list.len() > 0 {
+		return false
+	}
+
+	listForSender.isDetached = true
+	return true
 }
 
 // getTxs returns the transactions of the sender
@@ -127,12 +139,6 @@ func (listForSender *txListForSender) countTx() uint64 {
 	return uint64(listForSender.list.len())
 }
 
-func (listForSender *txListForSender) countTxWithLock() uint64 {
-	listForSender.mutex.RLock()
-	defer listForSender.mutex.RUnlock()
-	return uint64(listForSender.list.len())
-}
-
 // removeTransactionsWithLowerOrEqualNonceReturnHashes removes transactions with nonces lower or equal to the given nonce
 func (listForSender *txListForSender) removeTransactionsWithLowerOrEqualNonceReturnHashes(targetNonce uint64) [][]byte {
 	listForSender.mutex.Lock()
@@ -152,9 +158,9 @@ func (listForSender *txListForSender) removeTransactionsWithLowerOrEqualNonceRet
 	return evictedTxHashes
 }
 
-// removeTransactions removes exactly the given transactions, keeping the order of the others.
+// removeTransactions removes exactly the given transactions, keeping the order of the others, and returns those found.
 // Used by eviction, which must not remove tracked transactions sharing a nonce with evicted ones.
-func (listForSender *txListForSender) removeTransactions(txs []*WrappedTransaction) {
+func (listForSender *txListForSender) removeTransactions(txs []*WrappedTransaction) []*WrappedTransaction {
 	toRemove := make(map[*WrappedTransaction]struct{}, len(txs))
 	for _, tx := range txs {
 		toRemove[tx] = struct{}{}
@@ -163,7 +169,7 @@ func (listForSender *txListForSender) removeTransactions(txs []*WrappedTransacti
 	listForSender.mutex.Lock()
 	defer listForSender.mutex.Unlock()
 
-	listForSender.removeWhereNoLock(listForSender.list.len(), func(tx *WrappedTransaction) bool {
+	return listForSender.removeWhereNoLock(listForSender.list.len(), func(tx *WrappedTransaction) bool {
 		_, ok := toRemove[tx]
 		return ok
 	})

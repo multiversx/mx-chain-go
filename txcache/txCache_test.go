@@ -626,22 +626,8 @@ func TestTxCache_NoCriticalInconsistency_WhenConcurrentAdditionsAndRemovals(t *t
 		}
 
 		wg.Wait()
-		// In this case, there is the slight chance that:
-		// go A: add to map by hash
-		// go B: won't add in map by hash, already there
-		// go A: add to map by sender
-		// go A: remove from map by hash
-		// go A: remove from map by sender and delete empty sender
-		// go B: add to map by sender
-		// go B: can't remove from map by hash, not found
-		// go B: won't remove from map by sender (sender unknown)
-
-		// Therefore, the number of senders could be 0 or 1
 		require.Equal(t, 0, cache.txByHash.backingMap.Count())
-		expectedCountConsistent := 0
-		expectedCountSlightlyInconsistent := 1
-		actualCount := int(cache.txListBySender.backingMap.Count())
-		require.True(t, actualCount == expectedCountConsistent || actualCount == expectedCountSlightlyInconsistent)
+		require.Zero(t, cache.txListBySender.backingMap.Count())
 
 		// A further addition works:
 		cache.AddTx(createTx([]byte("alice-x"), "alice", 42))

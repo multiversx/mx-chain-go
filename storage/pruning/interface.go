@@ -39,5 +39,8 @@ type storerWithEpochOperations interface {
 	GetFromEpoch(key []byte, epoch uint32) ([]byte, error)
 	GetBulkFromEpoch(keys [][]byte, epoch uint32) ([]data.KeyValuePair, error)
 	PutInEpoch(key []byte, data []byte, epoch uint32) error
+	PutInEpochWithoutCache(key []byte, data []byte, epoch uint32) error
+	PutForRecovery(key, value []byte, epoch uint32) error
+	DestroyUnit() error
 	Close() error
 }

@@ -76,6 +76,7 @@ func (p *oldEpochPersisters) acquire(epoch uint32) (*oldEpochPersister, <-chan s
 }
 
 // finishOpening ends an open started by acquire. A nil pdata means the open failed or the persister is not owned here.
+// If the pool was closed meanwhile, no entry is returned and the persister data is returned for closing.
 func (p *oldEpochPersisters) finishOpening(epoch uint32, pdata *persisterData) (*oldEpochPersister, []*oldEpochPersister) {
 	p.mut.Lock()
 	defer p.mut.Unlock()
@@ -85,6 +86,9 @@ func (p *oldEpochPersisters) finishOpening(epoch uint32, pdata *persisterData) (
 
 	if pdata == nil {
 		return nil, nil
+	}
+	if p.isClosed {
+		return nil, []*oldEpochPersister{{pdata: pdata, closing: make(chan struct{})}}
 	}
 
 	entry := &oldEpochPersister{pdata: pdata, numReaders: 1}
@@ -108,15 +112,25 @@ func (p *oldEpochPersisters) release(entry *oldEpochPersister) *oldEpochPersiste
 	return entry
 }
 
-// finishClosing removes an entry returned for closing, once its persister was closed
-func (p *oldEpochPersisters) finishClosing(entry *oldEpochPersister) {
+// finishClosing removes the entries returned for closing, once their persisters were closed
+func (p *oldEpochPersisters) finishClosing(entries []*oldEpochPersister) {
 	p.mut.Lock()
 	defer p.mut.Unlock()
 
-	if p.byEpoch[entry.pdata.epoch] == entry {
-		delete(p.byEpoch, entry.pdata.epoch)
+	for _, entry := range entries {
+		if p.byEpoch[entry.pdata.epoch] == entry {
+			delete(p.byEpoch, entry.pdata.epoch)
+		}
+		close(entry.closing)
 	}
-	close(entry.closing)
+}
+
+// getIsClosed returns true if the pool was closed
+func (p *oldEpochPersisters) getIsClosed() bool {
+	p.mut.Lock()
+	defer p.mut.Unlock()
+
+	return p.isClosed
 }
 
 // close stops leasing and drops all entries, returning the ones the caller must close

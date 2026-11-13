@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,7 +16,9 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core/random"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/block"
 	"github.com/multiversx/mx-chain-go/config"
+	"github.com/multiversx/mx-chain-go/epochStart"
 	"github.com/multiversx/mx-chain-go/storage"
 	"github.com/multiversx/mx-chain-go/storage/database"
 	"github.com/multiversx/mx-chain-go/storage/factory"
@@ -677,14 +680,14 @@ func TestFullHistoryPruningStorer_ReadProbeFailureAndFallback(t *testing.T) {
 				}
 				wantErr := testCase.wantErr
 				// a bulk read does not let the next epoch hide a real error, as it could return a partial result
-				isMaskedByFallback := testCase.firstErr != nil && testCase.fallbackExists
-				if bulk && isMaskedByFallback {
+				isProbeErrorKept := bulk && testCase.firstErr != nil && testCase.fallbackExists
+				if isProbeErrorKept {
 					wantErr = probeErr
 				}
 				if wantErr != nil {
 					require.ErrorIs(t, err, wantErr)
 					require.Nil(t, value)
-					if wantErr == probeErr {
+					if errors.Is(wantErr, probeErr) {
 						require.ErrorIs(t, err, storage.ErrPersisterAccess)
 						require.False(t, storage.IsNotFoundInStorageErr(err))
 					}
@@ -692,7 +695,7 @@ func TestFullHistoryPruningStorer_ReadProbeFailureAndFallback(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, []byte("value"), value)
 				}
-				if testCase.fallbackExists && testCase.fallbackErr == nil && !(bulk && isMaskedByFallback) {
+				if testCase.fallbackExists && testCase.fallbackErr == nil && !isProbeErrorKept {
 					require.Equal(t, []string{"6"}, opened)
 				} else {
 					require.Empty(t, opened)
@@ -809,11 +812,20 @@ func (p *closableTestPersister) Close() error {
 
 // oldEpochsTestSetup emulates the database lock: a path can be opened by a single handle at a time
 type oldEpochsTestSetup struct {
-	mut        sync.Mutex
-	dbs        map[string]storage.Persister
-	openPaths  map[string]bool
-	onCreate   func(path string)
-	getFailure error
+	mut                sync.Mutex
+	dbs                map[string]storage.Persister
+	openPaths          map[string]bool
+	onCreate           func(path string)
+	onClose            func(path string)
+	getFailure         error
+	epochStartHandlers []epochStart.ActionHandler
+}
+
+func (s *oldEpochsTestSetup) isPathOpen(path string) bool {
+	s.mut.Lock()
+	defer s.mut.Unlock()
+
+	return s.openPaths[path]
 }
 
 func (s *oldEpochsTestSetup) numOpenPaths() int {
@@ -823,7 +835,33 @@ func (s *oldEpochsTestSetup) numOpenPaths() int {
 	return len(s.openPaths)
 }
 
-func (s *oldEpochsTestSetup) newStorer(t *testing.T, numOld uint32, limiter pruning.ColdOpenLimiter) *pruning.FullHistoryPruningStorer {
+func (s *oldEpochsTestSetup) setOnCreate(hook func(path string)) {
+	s.mut.Lock()
+	defer s.mut.Unlock()
+
+	s.onCreate = hook
+}
+
+// setOnClose sets a hook called while the closed path is still open
+func (s *oldEpochsTestSetup) setOnClose(hook func(path string)) {
+	s.mut.Lock()
+	defer s.mut.Unlock()
+
+	s.onClose = hook
+}
+
+// notifyEpochStart runs the epoch start handlers registered by the storer, as the epoch start notifier does
+func (s *oldEpochsTestSetup) notifyEpochStart(epoch uint32) {
+	s.mut.Lock()
+	handlers := s.epochStartHandlers
+	s.mut.Unlock()
+
+	for _, handler := range handlers {
+		handler.EpochStartAction(&block.Header{Epoch: epoch})
+	}
+}
+
+func (s *oldEpochsTestSetup) newArgs(numOld uint32, limiter pruning.ColdOpenLimiter) pruning.FullHistoryStorerArgs {
 	s.dbs = make(map[string]storage.Persister)
 	s.openPaths = make(map[string]bool)
 	args := getDefaultArgs()
@@ -832,35 +870,58 @@ func (s *oldEpochsTestSetup) newStorer(t *testing.T, numOld uint32, limiter prun
 	args.PathManager = &testscommon.PathManagerStub{
 		PathForEpochCalled: func(_ string, epoch uint32, _ string) string { return fmt.Sprint(epoch) },
 	}
-	args.PersisterFactory = &mock.PersisterFactoryStub{
-		PersisterExistsCalled: func(path string) (bool, error) { return true, nil },
-		CreateCalled: func(path string) (storage.Persister, error) {
-			if s.onCreate != nil {
-				s.onCreate(path)
-			}
+	args.Notifier = &mock.EpochStartNotifierStub{
+		RegisterHandlerCalled: func(handler epochStart.ActionHandler) {
 			s.mut.Lock()
-			defer s.mut.Unlock()
-			if s.openPaths[path] {
-				return nil, fmt.Errorf("path %s is already open", path)
-			}
-			db, ok := s.dbs[path]
-			if !ok {
-				db = database.NewMemDB()
-				s.dbs[path] = db
-			}
-			s.openPaths[path] = true
-			onClose := func() {
-				s.mut.Lock()
-				delete(s.openPaths, path)
-				s.mut.Unlock()
-			}
-
-			return &closableTestPersister{Persister: db, getFailed: s.getFailure, onClose: onClose}, nil
+			s.epochStartHandlers = append(s.epochStartHandlers, handler)
+			s.mut.Unlock()
 		},
 	}
-	fhps, err := pruning.NewFullHistoryPruningStorer(pruning.FullHistoryStorerArgs{
-		StorerArgs: args, NumOfOldActivePersisters: numOld, ColdOpenLimiter: limiter,
-	})
+	args.PersisterFactory = &mock.PersisterFactoryStub{
+		PersisterExistsCalled: func(path string) (bool, error) { return true, nil },
+		CreateCalled:          s.create,
+	}
+
+	return pruning.FullHistoryStorerArgs{StorerArgs: args, NumOfOldActivePersisters: numOld, ColdOpenLimiter: limiter}
+}
+
+func (s *oldEpochsTestSetup) create(path string) (storage.Persister, error) {
+	s.mut.Lock()
+	onCreate := s.onCreate
+	s.mut.Unlock()
+	if onCreate != nil {
+		onCreate(path)
+	}
+
+	s.mut.Lock()
+	defer s.mut.Unlock()
+	if s.openPaths[path] {
+		return nil, fmt.Errorf("path %s is already open", path)
+	}
+	db, ok := s.dbs[path]
+	if !ok {
+		db = database.NewMemDB()
+		s.dbs[path] = db
+	}
+	s.openPaths[path] = true
+	onClose := func() {
+		s.mut.Lock()
+		hook := s.onClose
+		s.mut.Unlock()
+		if hook != nil {
+			hook(path)
+		}
+
+		s.mut.Lock()
+		delete(s.openPaths, path)
+		s.mut.Unlock()
+	}
+
+	return &closableTestPersister{Persister: db, getFailed: s.getFailure, onClose: onClose}, nil
+}
+
+func (s *oldEpochsTestSetup) newStorer(t *testing.T, numOld uint32, limiter pruning.ColdOpenLimiter) *pruning.FullHistoryPruningStorer {
+	fhps, err := pruning.NewFullHistoryPruningStorer(s.newArgs(numOld, limiter))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = fhps.Close() })
 
@@ -1016,7 +1077,8 @@ func TestFullHistoryPruningStorer_OpenFindsPersisterOwnedByPruningStorer(t *test
 	require.NoError(t, fhps.Put([]byte("key"), []byte("value")))
 
 	// the epoch became active between the ownership check and the open
-	persister, release, err := fhps.OpenOldEpochPersisterAsOpener(20)
+	require.NoError(t, fhps.TakeOpenerRole(20))
+	persister, release, err := fhps.OpenOldEpochPersister(20)
 	require.NoError(t, err)
 	value, err := persister.Get([]byte("key"))
 	require.NoError(t, err)
@@ -1166,13 +1228,7 @@ func TestFullHistoryPruningStorer_FailedReopenOfEpochClosedByEpochChangeCanBeRet
 
 	limiter := &switchableColdOpenLimiter{}
 	setup := &oldEpochsTestSetup{}
-	fhps := setup.newStorer(t, 2, limiter)
-	require.NoError(t, fhps.Put([]byte("key"), []byte("value")))
-	require.NoError(t, fhps.ChangeEpochSimple(21))
-	require.NoError(t, fhps.ChangeEpochSimple(22))
-	require.Contains(t, fhps.GetPersistersEpochs(), uint32(20))
-	require.False(t, fhps.IsEpochActive(20))
-	fhps.ClearCache()
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 2, limiter)
 
 	limiter.refuse.Store(true)
 	_, err := fhps.GetFromEpoch([]byte("key"), 20)
@@ -1242,6 +1298,606 @@ func TestFullHistoryPruningStorer_FailedCreateOfEpochAboveTheNewestIsNotShared(t
 	require.NoError(t, fhps.ChangeEpochSimple(22))
 	fhps.ClearCache()
 	value, err := fhps.Get([]byte("key"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("value"), value)
+}
+
+// newStorerWithClosedKnownEpoch returns a storer where epoch 20 holds "key" and is closed in the pruning storer's map
+func (s *oldEpochsTestSetup) newStorerWithClosedKnownEpoch(t *testing.T, numOld uint32, limiter pruning.ColdOpenLimiter) *pruning.FullHistoryPruningStorer {
+	fhps := s.newStorer(t, numOld, limiter)
+	require.NoError(t, fhps.Put([]byte("key"), []byte("value")))
+	require.NoError(t, fhps.ChangeEpochSimple(21))
+	require.NoError(t, fhps.ChangeEpochSimple(22))
+	require.Contains(t, fhps.GetPersistersEpochs(), uint32(20))
+	require.False(t, fhps.IsEpochActive(20))
+	fhps.ClearCache()
+
+	return fhps
+}
+
+func (s *oldEpochsTestSetup) newStorerWithClosedKnownEpochAndNoColdOpensLeft(t *testing.T) *pruning.FullHistoryPruningStorer {
+	limiter, err := pruning.NewColdOpenLimiter(1, 0.001, 1)
+	require.NoError(t, err)
+	require.True(t, limiter.TryAcquire())
+
+	return s.newStorerWithClosedKnownEpoch(t, 2, limiter)
+}
+
+func requireDoneInTime(t *testing.T, done <-chan struct{}, message string) {
+	t.Helper()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		require.Fail(t, message)
+	}
+}
+
+func TestFullHistoryPruningStorer_ReopenOfKnownEpochDoesNotStallCurrentEpochBehindAWriter(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+
+	opening := make(chan struct{})
+	unblock := make(chan struct{})
+	setup.setOnCreate(func(path string) {
+		if path == "20" {
+			close(opening)
+			<-unblock
+		}
+	})
+	readDone := make(chan struct{})
+	go func() {
+		_, _ = fhps.GetFromEpoch([]byte("key"), 20)
+		close(readDone)
+	}()
+	<-opening
+	defer func() {
+		close(unblock)
+		<-readDone
+	}()
+
+	go fhps.SetEpochForPutOperation(22)
+	// lets the writer queue on the storer lock
+	time.Sleep(100 * time.Millisecond)
+
+	putDone := make(chan struct{})
+	go func() {
+		assert.NoError(t, fhps.Put([]byte("current"), []byte("value")))
+		close(putDone)
+	}()
+	requireDoneInTime(t, putDone, "current epoch put blocked by the reopen of a known epoch")
+}
+
+func TestFullHistoryPruningStorer_PanicDuringOpenReleasesLocksAndOpenerRole(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+	setup.setOnCreate(func(path string) {
+		if path == "20" {
+			panic("create failed")
+		}
+	})
+	require.Panics(t, func() { _, _ = fhps.GetFromEpoch([]byte("key"), 20) })
+	setup.setOnCreate(nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		setup.notifyEpochStart(23)
+		value, err := fhps.GetFromEpoch([]byte("key"), 20)
+		assert.NoError(t, err)
+		assert.Equal(t, []byte("value"), value)
+	}()
+	requireDoneInTime(t, done, "a panic during an open left a lock or the opener role held")
+}
+
+func TestFullHistoryPruningStorer_PanicDuringCloseReleasesLocksAndClosingEntries(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 1, unlimitedColdOpenLimiter())
+	require.NoError(t, fhps.PutInEpoch([]byte("key"), []byte("value"), 5))
+	setup.setOnClose(func(path string) {
+		if path == "5" {
+			panic("close failed")
+		}
+	})
+	// opening epoch 6 evicts epoch 5
+	require.Panics(t, func() { _ = fhps.PutInEpoch([]byte("key"), []byte("value"), 6) })
+	setup.setOnClose(nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		setup.notifyEpochStart(21)
+		// the emulated database lock of epoch 5 was not released, so only the return matters
+		_, _ = fhps.GetFromEpoch([]byte("key"), 5)
+	}()
+	requireDoneInTime(t, done, "a panic during a close left a lock or a closing entry held")
+}
+
+func TestFullHistoryPruningStorer_CloseWaitsForOpenInProgressAndDoesNotLeakIt(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+	opening := make(chan struct{})
+	unblock := make(chan struct{})
+	setup.setOnCreate(func(path string) {
+		if path == "5" {
+			close(opening)
+			<-unblock
+		}
+	})
+	readDone := make(chan struct{})
+	go func() {
+		_, _ = fhps.GetFromEpoch([]byte("key"), 5)
+		close(readDone)
+	}()
+	<-opening
+
+	closeDone := make(chan struct{})
+	go func() {
+		assert.NoError(t, fhps.Close())
+		close(closeDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-closeDone:
+		require.Fail(t, "Close must wait for the open in progress")
+	default:
+	}
+	close(unblock)
+	<-readDone
+	<-closeDone
+
+	require.Zero(t, setup.numOpenPaths())
+}
+
+func TestFullHistoryPruningStorer_EpochChangeWaitsForReopenOfKnownEpoch(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+
+	numCreates := &atomic.Int32{}
+	opening := make(chan struct{})
+	unblock := make(chan struct{})
+	setup.setOnCreate(func(path string) {
+		if path == "20" && numCreates.Add(1) == 1 {
+			close(opening)
+			<-unblock
+		}
+	})
+	readDone := make(chan struct{})
+	go func() {
+		value, err := fhps.GetFromEpoch([]byte("key"), 20)
+		assert.NoError(t, err)
+		assert.Equal(t, []byte("value"), value)
+		close(readDone)
+	}()
+	<-opening
+
+	// epoch 21 makes epoch 20 active again
+	changeDone := make(chan struct{})
+	go func() {
+		setup.notifyEpochStart(21)
+		close(changeDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(unblock)
+	<-readDone
+	<-changeDone
+
+	require.True(t, fhps.IsEpochActive(20))
+	require.Equal(t, int32(1), numCreates.Load(), "the epoch change must reuse the persister opened meanwhile")
+}
+
+func TestFullHistoryPruningStorer_EpochChangeWaitsForCloseOfKnownEpoch(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 1, unlimitedColdOpenLimiter())
+	_, err := fhps.GetFromEpoch([]byte("key"), 20)
+	require.NoError(t, err)
+	require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("20")))
+
+	closing := make(chan struct{})
+	unblock := make(chan struct{})
+	once := sync.Once{}
+	setup.setOnClose(func(path string) {
+		if path == "20" {
+			once.Do(func() {
+				close(closing)
+				<-unblock
+			})
+		}
+	})
+	evictDone := make(chan struct{})
+	go func() {
+		_, _ = fhps.GetFromEpoch([]byte("key"), 5)
+		close(evictDone)
+	}()
+	<-closing
+
+	// epoch 21 makes epoch 20 active again
+	changeDone := make(chan struct{})
+	go func() {
+		setup.notifyEpochStart(21)
+		close(changeDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(unblock)
+	<-evictDone
+	<-changeDone
+
+	require.True(t, fhps.IsEpochActive(20))
+	fhps.ClearCache()
+	value, err := fhps.GetFromEpoch([]byte("key"), 20)
+	require.NoError(t, err, "the epoch made active again must be open")
+	require.Equal(t, []byte("value"), value)
+}
+
+func TestNewFullHistoryPruningStorer_InvalidArgsShouldNotOpenPersisters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("invalid number of old persisters", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		args := setup.newArgs(0, unlimitedColdOpenLimiter())
+		_, err := pruning.NewFullHistoryPruningStorer(args)
+		require.ErrorIs(t, err, storage.ErrInvalidNumberOfOldPersisters)
+		require.Zero(t, setup.numOpenPaths())
+		require.Empty(t, setup.epochStartHandlers)
+	})
+	t.Run("nil cold open limiter", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		args := setup.newArgs(2, nil)
+		_, err := pruning.NewFullHistoryPruningStorer(args)
+		require.ErrorIs(t, err, storage.ErrNilColdOpenLimiter)
+		require.Zero(t, setup.numOpenPaths())
+		require.Empty(t, setup.epochStartHandlers)
+	})
+}
+
+func TestFullHistoryPruningStorer_PutInEpochWithoutCache(t *testing.T) {
+	t.Parallel()
+
+	t.Run("epoch unknown to the pruning storer should error", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+		err := fhps.PutInEpochWithoutCache([]byte("key"), []byte("value"), 5)
+		require.ErrorContains(t, err, "persister for epoch 5 not found")
+		require.Zero(t, fhps.GetOldEpochsActivePersisters().Len())
+	})
+	t.Run("known epoch outside the active window should be written through the old epochs pool", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+		numCreates := &atomic.Int32{}
+		setup.setOnCreate(func(path string) {
+			if path == "20" {
+				numCreates.Add(1)
+			}
+		})
+
+		require.NoError(t, fhps.PutInEpochWithoutCache([]byte("key1"), []byte("value1"), 20))
+		require.NoError(t, fhps.PutInEpochWithoutCache([]byte("key2"), []byte("value2"), 20))
+		require.Equal(t, int32(1), numCreates.Load(), "the persister must stay open between writes")
+		require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("20")))
+		_, err := fhps.Get([]byte("key1"))
+		require.Error(t, err, "the value must not be cached")
+
+		value, err := fhps.GetFromEpoch([]byte("key2"), 20)
+		require.NoError(t, err)
+		require.Equal(t, []byte("value2"), value)
+	})
+	t.Run("known epoch should be reopened regardless of the cold open limits", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorerWithClosedKnownEpochAndNoColdOpensLeft(t)
+
+		require.NoError(t, fhps.PutInEpochWithoutCache([]byte("key"), []byte("value"), 20))
+	})
+	t.Run("active epoch should work", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+		require.NoError(t, fhps.PutInEpochWithoutCache([]byte("key"), []byte("value"), 20))
+		require.Zero(t, fhps.GetOldEpochsActivePersisters().Len())
+
+		value, err := fhps.Get([]byte("key"))
+		require.NoError(t, err)
+		require.Equal(t, []byte("value"), value)
+	})
+}
+
+// newStorerWithRemovableKnownEpoch returns a storer whose closed epoch 20 is removed by the epoch change once the flag is set
+func (s *oldEpochsTestSetup) newStorerWithRemovableKnownEpoch(t *testing.T) (*pruning.FullHistoryPruningStorer, *atomic.Bool) {
+	args := s.newArgs(2, unlimitedColdOpenLimiter())
+	shouldRemove := &atomic.Bool{}
+	args.CustomDatabaseRemover = &testscommon.CustomDatabaseRemoverStub{
+		ShouldRemoveCalled: func(_ string, _ uint32) bool { return shouldRemove.Load() },
+	}
+	fhps, err := pruning.NewFullHistoryPruningStorer(args)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = fhps.Close() })
+	require.NoError(t, fhps.ChangeEpochSimple(21))
+	require.NoError(t, fhps.ChangeEpochSimple(22))
+	require.Contains(t, fhps.GetPersistersEpochs(), uint32(20))
+	require.False(t, fhps.IsEpochActive(20))
+
+	return fhps, shouldRemove
+}
+
+func TestFullHistoryPruningStorer_KnownEpochWriteOfEpochRemovedBeforeTheOpenCreatesNothing(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps, shouldRemove := setup.newStorerWithRemovableKnownEpoch(t)
+	numCreates := &atomic.Int32{}
+	setup.setOnCreate(func(path string) {
+		if path == "20" {
+			numCreates.Add(1)
+		}
+	})
+	// the epoch change destroys epoch 20 after the write took the opener role, before the open
+	require.NoError(t, fhps.TakeOpenerRole(20))
+	shouldRemove.Store(true)
+	setup.notifyEpochStart(23)
+	require.NotContains(t, fhps.GetPersistersEpochs(), uint32(20))
+
+	_, _, err := fhps.OpenOldEpochPersisterForKnownEpochWrite(20)
+
+	require.ErrorContains(t, err, "persister for epoch 20 not found")
+	require.Zero(t, numCreates.Load())
+	require.False(t, fhps.GetOldEpochsActivePersisters().IsOpening(20))
+	require.Zero(t, fhps.GetOldEpochsActivePersisters().Len())
+}
+
+func TestFullHistoryPruningStorer_EpochChangeCannotRemoveKnownEpochBetweenTheLookupAndTheReopen(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps, shouldRemove := setup.newStorerWithRemovableKnownEpoch(t)
+	isCreatedWhileUnknown := &atomic.Bool{}
+	setup.setOnCreate(func(path string) {
+		if path == "20" && !slices.Contains(fhps.GetPersistersEpochs(), uint32(20)) {
+			isCreatedWhileUnknown.Store(true)
+		}
+	})
+
+	// the write waits for the opener role, then opens the epoch and waits for the map lookup
+	require.NoError(t, fhps.TakeOpenerRole(20))
+	writeDone := make(chan struct{})
+	go func() {
+		_ = fhps.PutInEpochWithoutCache([]byte("key"), []byte("value"), 20)
+		close(writeDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	unlockPersistersMap := fhps.LockPersistersMap()
+	fhps.ReleaseOpenerRole(20)
+	time.Sleep(100 * time.Millisecond)
+
+	shouldRemove.Store(true)
+	changeDone := make(chan struct{})
+	go func() {
+		setup.notifyEpochStart(23)
+		close(changeDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	unlockPersistersMap()
+	<-writeDone
+	<-changeDone
+
+	require.False(t, isCreatedWhileUnknown.Load(), "the write reopened an epoch removed by the epoch change")
+	require.NotContains(t, fhps.GetPersistersEpochs(), uint32(20))
+}
+
+func TestFullHistoryPruningStorer_OpenFinishedAfterThePoolWasClosedClosesThePersister(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+	// emulates a Close between the open and its end
+	setup.setOnCreate(func(path string) {
+		if path == "5" {
+			require.Zero(t, fhps.CloseOldEpochsPool())
+		}
+	})
+
+	_, _, err := fhps.GetPersisterForRead(5)
+
+	require.ErrorIs(t, err, storage.ErrDBIsClosed)
+	require.False(t, setup.isPathOpen("5"), "the persister opened meanwhile must be closed")
+	require.False(t, fhps.GetOldEpochsActivePersisters().IsOpening(5))
+}
+
+func TestFullHistoryPruningStorer_KnownEpochWriteToPooledEpochUnknownToPruningStorerShouldErr(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+	require.NoError(t, fhps.PutInEpoch([]byte("key1"), []byte("value1"), 5))
+	require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("5")))
+
+	err := fhps.PutInEpochWithoutCache([]byte("key2"), []byte("value2"), 5)
+	require.ErrorContains(t, err, "persister for epoch 5 not found")
+	err = fhps.PutForRecovery([]byte("key2"), []byte("value2"), 5)
+	require.ErrorContains(t, err, "persister for epoch 5 not found")
+
+	_, err = fhps.GetFromEpoch([]byte("key2"), 5)
+	require.Error(t, err)
+	// opening two more epochs evicts epoch 5, which closes at once only if no lease was left behind
+	_, _ = fhps.GetFromEpoch([]byte("key"), 7)
+	require.False(t, fhps.GetOldEpochsActivePersisters().Has([]byte("5")))
+	require.False(t, setup.isPathOpen("5"))
+}
+
+func TestFullHistoryPruningStorer_EvictingPooledNextEpochKeepsItOpen(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 1, unlimitedColdOpenLimiter())
+	require.NoError(t, fhps.ChangeEpochSimple(21))
+	require.NotContains(t, fhps.GetPersistersEpochs(), uint32(22))
+	// the pool opens the next epoch before the pruning storer opens it in advance
+	require.NoError(t, fhps.PutInEpoch([]byte("key"), []byte("value"), 22))
+	require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("22")))
+
+	// evicts the pooled epoch 22
+	_, _ = fhps.GetFromEpoch([]byte("key"), 5)
+	require.False(t, fhps.GetOldEpochsActivePersisters().Has([]byte("22")))
+
+	require.True(t, setup.isPathOpen("22"))
+	require.NoError(t, fhps.PutInEpoch([]byte("next"), []byte("value"), 22))
+	require.False(t, fhps.GetOldEpochsActivePersisters().Has([]byte("22")), "the pruning storer owns the next epoch")
+}
+
+func TestFullHistoryPruningStorer_WriteToNextEpochDoesNotWaitForAnOpenOfIt(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 1, unlimitedColdOpenLimiter())
+	require.True(t, setup.isPathOpen("21"), "the next epoch is opened in advance")
+	require.NoError(t, fhps.TakeOpenerRole(21))
+
+	done := make(chan struct{})
+	go func() {
+		assert.NoError(t, fhps.PutInEpoch([]byte("key"), []byte("value"), 21))
+		close(done)
+	}()
+	requireDoneInTime(t, done, "the write must use the persister opened in advance")
+
+	_, release, err := fhps.OpenOldEpochPersister(21)
+	require.NoError(t, err)
+	release()
+	require.False(t, fhps.GetOldEpochsActivePersisters().IsOpening(21))
+}
+
+func TestFullHistoryPruningStorer_PutForRecovery(t *testing.T) {
+	t.Parallel()
+
+	t.Run("epoch unknown to the pruning storer should error", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+		err := fhps.PutForRecovery([]byte("key"), []byte("value"), 5)
+		require.ErrorContains(t, err, "persister for epoch 5 not found")
+		require.Zero(t, fhps.GetOldEpochsActivePersisters().Len())
+		_, err = fhps.Get([]byte("key"))
+		require.Error(t, err, "the value must not be cached")
+	})
+	t.Run("known epoch outside the active window should be written through the old epochs pool", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+		numCreates := &atomic.Int32{}
+		setup.setOnCreate(func(path string) {
+			if path == "20" {
+				numCreates.Add(1)
+			}
+		})
+
+		require.NoError(t, fhps.PutForRecovery([]byte("key1"), []byte("value1"), 20))
+		require.NoError(t, fhps.PutForRecovery([]byte("key2"), []byte("value2"), 20))
+		require.Equal(t, int32(1), numCreates.Load(), "the persister must stay open between writes")
+		require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("20")))
+	})
+	t.Run("known epoch should be reopened regardless of the cold open limits", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		fhps := setup.newStorerWithClosedKnownEpochAndNoColdOpensLeft(t)
+
+		require.NoError(t, fhps.PutForRecovery([]byte("key"), []byte("value"), 20))
+	})
+	t.Run("pruning disabled should put in the single persister", func(t *testing.T) {
+		t.Parallel()
+
+		setup := &oldEpochsTestSetup{}
+		args := setup.newArgs(2, unlimitedColdOpenLimiter())
+		args.PruningEnabled = false
+		fhps, err := pruning.NewFullHistoryPruningStorer(args)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = fhps.Close() })
+
+		require.NoError(t, fhps.PutForRecovery([]byte("key"), []byte("value"), 5))
+		fhps.ClearCache()
+		value, err := fhps.Get([]byte("key"))
+		require.NoError(t, err)
+		require.Equal(t, []byte("value"), value)
+		require.Zero(t, fhps.GetOldEpochsActivePersisters().Len())
+	})
+}
+
+func TestFullHistoryPruningStorer_OpenAfterCloseOfEpochMadeActiveShouldErr(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorerWithClosedKnownEpoch(t, 2, unlimitedColdOpenLimiter())
+	require.NoError(t, fhps.TakeOpenerRole(20))
+	// epoch 21 makes epoch 20 active again, then the storer is closed before the open starts
+	setup.notifyEpochStart(21)
+	require.True(t, fhps.IsEpochActive(20))
+	require.NoError(t, fhps.Close())
+
+	_, _, err := fhps.OpenOldEpochPersister(20)
+	require.ErrorIs(t, err, storage.ErrDBIsClosed)
+	require.Zero(t, setup.numOpenPaths())
+	require.False(t, fhps.GetOldEpochsActivePersisters().IsOpening(20))
+}
+
+func TestFullHistoryPruningStorer_DestroyUnitClosesOldEpochPersisters(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 2, unlimitedColdOpenLimiter())
+	require.NoError(t, fhps.PutInEpoch([]byte("key"), []byte("value"), 5))
+	require.True(t, setup.isPathOpen("5"))
+
+	require.NoError(t, fhps.DestroyUnit())
+
+	require.False(t, setup.isPathOpen("5"))
+	_, err := fhps.GetFromEpoch([]byte("key"), 5)
+	require.ErrorIs(t, err, storage.ErrDBIsClosed)
+}
+
+func TestFullHistoryPruningStorer_StuckShardExtensionIncludesEpochHeldOpenByThePool(t *testing.T) {
+	t.Parallel()
+
+	setup := &oldEpochsTestSetup{}
+	fhps := setup.newStorer(t, 10, unlimitedColdOpenLimiter())
+	for epoch := uint32(21); epoch <= 25; epoch++ {
+		setup.notifyEpochStart(epoch)
+	}
+	require.NoError(t, fhps.PutInEpoch([]byte("key"), []byte("value"), 23))
+	require.Equal(t, []uint32{25, 24}, fhps.GetActivePersistersEpochs())
+	require.True(t, fhps.GetOldEpochsActivePersisters().Has([]byte("23")))
+
+	// a shard stuck in epoch 22 keeps the epochs from 22 active
+	require.NoError(t, fhps.PrepareChangeEpoch(&block.MetaBlock{
+		Epoch:      26,
+		EpochStart: block.EpochStart{LastFinalizedHeaders: []block.EpochStartShardData{{Epoch: 22}}},
+	}))
+	setup.notifyEpochStart(26)
+
+	require.Equal(t, []uint32{26, 25, 24, 23, 22}, fhps.GetActivePersistersEpochs())
+	fhps.ClearCache()
+	value, err := fhps.GetFromEpoch([]byte("key"), 23)
 	require.NoError(t, err)
 	require.Equal(t, []byte("value"), value)
 }

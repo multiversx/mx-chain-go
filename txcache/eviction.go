@@ -114,7 +114,6 @@ func (cache *TxCache) evictLeastLikelyToSelectTransactions() *evictionJournal {
 
 	for pass := 0; cache.isCapacityExceeded(); pass++ {
 		transactionsToEvict := make(bunchOfTransactions, 0, cache.config.NumItemsToPreemptivelyEvict)
-		transactionsToEvictHashes := make([][]byte, 0, cache.config.NumItemsToPreemptivelyEvict)
 
 		// Select transactions (sorted), until we have enough for this pass.
 		for transactionsHeap.Len() > 0 && len(transactionsToEvict) < int(cache.config.NumItemsToPreemptivelyEvict) {
@@ -123,7 +122,6 @@ func (cache *TxCache) evictLeastLikelyToSelectTransactions() *evictionJournal {
 
 			if !cache.tracker.IsTransactionTracked(item.currentTransaction) {
 				transactionsToEvict = append(transactionsToEvict, item.currentTransaction)
-				transactionsToEvictHashes = append(transactionsToEvictHashes, item.currentTransaction.TxHash)
 			}
 
 			// If there are more transactions in the same bunch (same sender as the popped item),
@@ -139,25 +137,32 @@ func (cache *TxCache) evictLeastLikelyToSelectTransactions() *evictionJournal {
 			break
 		}
 
-		toEvictBySender := make(map[string][]*WrappedTransaction)
-		for _, tx := range transactionsToEvict {
-			sender := string(tx.Tx.GetSndAddr())
-			toEvictBySender[sender] = append(toEvictBySender[sender], tx)
-		}
+		numEvicted := cache.removeTransactionsToEvict(transactionsToEvict)
+		journal.numEvictedByPass = append(journal.numEvictedByPass, numEvicted)
+		journal.numEvicted += numEvicted
 
-		// Remove exactly those transactions from "txListBySender" (tracked ones with the same nonce are kept).
-		for sender, txs := range toEvictBySender {
-			cache.txListBySender.removeTransactions(sender, txs)
-		}
-
-		// Remove those transactions from "txByHash".
-		_ = cache.txByHash.RemoveTxsBulk(transactionsToEvictHashes)
-
-		journal.numEvictedByPass = append(journal.numEvictedByPass, len(transactionsToEvict))
-		journal.numEvicted += len(transactionsToEvict)
-
-		logRemove.Debug("evictLeastLikelyToSelectTransactions", "pass", pass, "num evicted", len(transactionsToEvict))
+		logRemove.Debug("evictLeastLikelyToSelectTransactions", "pass", pass, "num evicted", numEvicted)
 	}
 
 	return journal
+}
+
+// removeTransactionsToEvict removes exactly the given transactions from "txListBySender" (tracked ones with the same
+// nonce are kept), then removes from "txByHash" only the ones removed from the lists, as the others were removed or
+// replaced meanwhile. It returns the number of evicted transactions.
+func (cache *TxCache) removeTransactionsToEvict(transactionsToEvict bunchOfTransactions) int {
+	toEvictBySender := make(map[string][]*WrappedTransaction)
+	for _, tx := range transactionsToEvict {
+		sender := string(tx.Tx.GetSndAddr())
+		toEvictBySender[sender] = append(toEvictBySender[sender], tx)
+	}
+
+	numEvicted := 0
+	for sender, txs := range toEvictBySender {
+		removed := cache.txListBySender.removeTransactions(sender, txs)
+		cache.txByHash.removeTxsIfUnchanged(removed)
+		numEvicted += len(removed)
+	}
+
+	return numEvicted
 }

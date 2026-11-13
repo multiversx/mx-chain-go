@@ -87,6 +87,7 @@ func (cache *TxCache) RemoveSweepableTxs(accountsProvider common.AccountNoncePro
 		targetNonce := accountNonce - 1
 
 		evicted = append(evicted, sender.removeSweepableTransactionsReturnHashes(targetNonce, cache.tracker)...)
+		cache.txListBySender.removeSenderIfEmpty(sender)
 	}
 
 	if len(evicted) > 0 {

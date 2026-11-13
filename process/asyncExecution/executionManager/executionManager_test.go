@@ -272,7 +272,7 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 		require.False(t, pauseCalled)
 	})
 
-	t.Run("forward pair executed during insertion should not rewind", func(t *testing.T) {
+	t.Run("forward pair executed during insertion should not rewind or pause the executor", func(t *testing.T) {
 		t.Parallel()
 
 		pairHash := []byte("pair hash")
@@ -307,11 +307,131 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 
 		em, err := executionManager.NewExecutionManager(args)
 		require.NoError(t, err)
-		pauseCalled := false
+		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
+			PauseExecutionCalled: func(_ uint64) {
+				require.Fail(t, "the in-flight block must not be paused for an executed pair")
+			},
+		}))
+
+		err = em.AddPairForExecution(cache.HeaderBodyPair{
+			Header:     &block.HeaderV3{Nonce: 1},
+			HeaderHash: pairHash,
+			Body:       &block.Body{},
+		})
+		require.NoError(t, err)
+	})
+
+	t.Run("forward pair replaced during insertion by another executed block should pause before the rewind", func(t *testing.T) {
+		t.Parallel()
+
+		pauseCalled, resumeCalled := false, false
+		pairWasInserted := false
+		removedNonces := make([]uint64, 0, 1)
+		args := createMockArgs()
+		args.BlockChain = &testscommon.ChainHandlerStub{
+			GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+				if pairWasInserted {
+					return &block.HeaderV3{Nonce: 1}
+				}
+				return &block.HeaderV3{Nonce: 0}
+			},
+			GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+				return &block.BaseExecutionResult{
+					HeaderNonce: 1,
+					HeaderHash:  []byte("other hash"),
+				}
+			},
+		}
+		args.BlocksCache = &processMocks.BlocksCacheMock{
+			AddOrReplaceCalled: func(_ cache.HeaderBodyPair) error {
+				pairWasInserted = true
+				return nil
+			},
+			RemoveCalled: func(nonce uint64) {
+				removedNonces = append(removedNonces, nonce)
+			},
+		}
+		args.ExecutionResultsTracker = &processMocks.ExecutionTrackerStub{
+			GetPendingExecutionResultsCalled: func() ([]data.BaseExecutionResultHandler, error) {
+				return nil, nil
+			},
+			GetLastNotarizedExecutionResultCalled: func() (data.BaseExecutionResultHandler, error) {
+				require.True(t, pauseCalled, "the rewind must run while the executor is paused")
+				return nil, errExpected
+			},
+		}
+
+		em, err := executionManager.NewExecutionManager(args)
+		require.NoError(t, err)
 		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
 			PauseExecutionCalled: func(fromNonce uint64) {
 				require.Equal(t, uint64(1), fromNonce)
 				pauseCalled = true
+			},
+			ResumeExecutionCalled: func() {
+				resumeCalled = true
+			},
+		}))
+
+		err = em.AddPairForExecution(cache.HeaderBodyPair{
+			Header:     &block.HeaderV3{Nonce: 1},
+			HeaderHash: []byte("pair hash"),
+			Body:       &block.Body{},
+		})
+		require.ErrorIs(t, err, errExpected)
+		require.True(t, pauseCalled)
+		require.True(t, resumeCalled)
+		require.Equal(t, []uint64{1}, removedNonces, "the pair must be removed, as the cache had none at its nonce")
+	})
+
+	t.Run("forward pair executed before the pause took effect should not rewind", func(t *testing.T) {
+		t.Parallel()
+
+		pairHash := []byte("pair hash")
+		pauseCalled, resumeCalled := false, false
+		pairWasInserted := false
+		args := createMockArgs()
+		args.BlockChain = &testscommon.ChainHandlerStub{
+			GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+				if pairWasInserted {
+					return &block.HeaderV3{Nonce: 1}
+				}
+				return &block.HeaderV3{Nonce: 0}
+			},
+			GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+				if pauseCalled {
+					return &block.BaseExecutionResult{HeaderNonce: 1, HeaderHash: pairHash}
+				}
+				return &block.BaseExecutionResult{HeaderNonce: 0}
+			},
+		}
+		args.BlocksCache = &processMocks.BlocksCacheMock{
+			AddOrReplaceCalled: func(_ cache.HeaderBodyPair) error {
+				pairWasInserted = true
+				return nil
+			},
+			RemoveCalled: func(_ uint64) {
+				require.Fail(t, "the cached pair must not be removed")
+			},
+		}
+		args.ExecutionResultsTracker = &processMocks.ExecutionTrackerStub{
+			GetPendingExecutionResultsCalled: func() ([]data.BaseExecutionResultHandler, error) {
+				return nil, nil
+			},
+			GetLastNotarizedExecutionResultCalled: func() (data.BaseExecutionResultHandler, error) {
+				require.Fail(t, "an executed pair must not be rewound")
+				return nil, errExpected
+			},
+		}
+
+		em, err := executionManager.NewExecutionManager(args)
+		require.NoError(t, err)
+		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
+			PauseExecutionCalled: func(_ uint64) {
+				pauseCalled = true
+			},
+			ResumeExecutionCalled: func() {
+				resumeCalled = true
 			},
 		}))
 
@@ -322,6 +442,113 @@ func TestExecutionManager_AddPairForExecution(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.True(t, pauseCalled)
+		require.True(t, resumeCalled)
+	})
+
+	t.Run("forward pair found executed in the pending results should not pause the executor", func(t *testing.T) {
+		t.Parallel()
+
+		pairHash := []byte("pair hash")
+		nextHash := []byte("next hash")
+		pairWasInserted := false
+		args := createMockArgs()
+		args.BlockChain = &testscommon.ChainHandlerStub{
+			GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+				if pairWasInserted {
+					return &block.HeaderV3{Nonce: 2}
+				}
+				return &block.HeaderV3{Nonce: 0}
+			},
+			GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+				return &block.BaseExecutionResult{HeaderNonce: 2, HeaderHash: nextHash}
+			},
+		}
+		args.BlocksCache = &processMocks.BlocksCacheMock{
+			AddOrReplaceCalled: func(_ cache.HeaderBodyPair) error {
+				pairWasInserted = true
+				return nil
+			},
+		}
+		args.ExecutionResultsTracker = &processMocks.ExecutionTrackerStub{
+			GetPendingExecutionResultsCalled: func() ([]data.BaseExecutionResultHandler, error) {
+				return []data.BaseExecutionResultHandler{
+					&block.BaseExecutionResult{HeaderNonce: 1, HeaderHash: pairHash},
+					&block.BaseExecutionResult{HeaderNonce: 2, HeaderHash: nextHash},
+				}, nil
+			},
+		}
+
+		em, err := executionManager.NewExecutionManager(args)
+		require.NoError(t, err)
+		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
+			PauseExecutionCalled: func(_ uint64) {
+				require.Fail(t, "the in-flight block must not be paused for an executed pair")
+			},
+		}))
+
+		err = em.AddPairForExecution(cache.HeaderBodyPair{
+			Header:     &block.HeaderV3{Nonce: 1},
+			HeaderHash: pairHash,
+			Body:       &block.Body{},
+		})
+		require.NoError(t, err)
+	})
+
+	t.Run("failing to read the execution results after insertion should error under pause", func(t *testing.T) {
+		t.Parallel()
+
+		pauseCalled, resumeCalled := false, false
+		pairWasInserted := false
+		args := createMockArgs()
+		args.BlockChain = &testscommon.ChainHandlerStub{
+			GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+				if pairWasInserted {
+					return &block.HeaderV3{Nonce: 2}
+				}
+				return &block.HeaderV3{Nonce: 0}
+			},
+			GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+				return &block.BaseExecutionResult{HeaderNonce: 2}
+			},
+		}
+		previousHash := []byte("previous hash")
+		insertedHashes := make([][]byte, 0, 2)
+		args.BlocksCache = &processMocks.BlocksCacheMock{
+			GetByNonceCalled: func(nonce uint64) (cache.HeaderBodyPair, bool) {
+				return cache.HeaderBodyPair{Header: &block.HeaderV3{Nonce: nonce}, HeaderHash: previousHash}, true
+			},
+			AddOrReplaceCalled: func(pair cache.HeaderBodyPair) error {
+				pairWasInserted = true
+				insertedHashes = append(insertedHashes, pair.HeaderHash)
+				return nil
+			},
+		}
+		args.ExecutionResultsTracker = &processMocks.ExecutionTrackerStub{
+			GetPendingExecutionResultsCalled: func() ([]data.BaseExecutionResultHandler, error) {
+				return nil, errExpected
+			},
+		}
+
+		em, err := executionManager.NewExecutionManager(args)
+		require.NoError(t, err)
+		require.NoError(t, em.SetHeadersExecutor(&processMocks.HeadersExecutorMock{
+			PauseExecutionCalled: func(_ uint64) {
+				pauseCalled = true
+			},
+			ResumeExecutionCalled: func() {
+				resumeCalled = true
+			},
+		}))
+
+		err = em.AddPairForExecution(cache.HeaderBodyPair{
+			Header:     &block.HeaderV3{Nonce: 1},
+			HeaderHash: []byte("pair hash"),
+			Body:       &block.Body{},
+		})
+		require.ErrorIs(t, err, errExpected)
+		require.True(t, pauseCalled)
+		require.True(t, resumeCalled)
+		require.Equal(t, [][]byte{[]byte("pair hash"), previousHash}, insertedHashes, "the previous pair must be restored")
 	})
 
 	t.Run("rewind should pause until context and cache are updated", func(t *testing.T) {

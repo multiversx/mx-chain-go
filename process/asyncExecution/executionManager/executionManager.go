@@ -157,10 +157,16 @@ func (em *executionManager) AddPairForExecution(pair cache.HeaderBodyPair) error
 		return nil
 	}
 
+	// an executed pair needs no rewind, so the executor is not paused for it
+	pairWasExecuted, err := em.wasPairExecuted(pair)
+	if err == nil && pairWasExecuted {
+		return nil
+	}
+
 	em.headersExecutor.PauseExecution(pair.Header.GetNonce())
 	defer em.headersExecutor.ResumeExecution()
 
-	pairWasExecuted, err := em.wasPairExecuted(pair)
+	pairWasExecuted, err = em.wasPairExecuted(pair)
 	if err != nil {
 		em.restoreCachedPair(previousPair, hadPreviousPair, pair.Header.GetNonce())
 		return err

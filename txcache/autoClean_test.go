@@ -113,7 +113,7 @@ func Test_RemoveSweepableTransactionsReturnHashes_Dummy(t *testing.T) {
 		txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
 		list := newUnconstrainedListToTest()
 		for nonce := uint64(1); nonce <= 5; nonce++ {
-			list.AddTx(createTx([]byte(fmt.Sprintf("tx%d", nonce)), ".", nonce), txCache.tracker)
+			list.AddTx(createTx([]byte(txHashForNonce(nonce)), ".", nonce), txCache.tracker)
 		}
 		list.mutex.Lock()
 		list.incrementSelectionOffset(3)
@@ -121,25 +121,29 @@ func Test_RemoveSweepableTransactionsReturnHashes_Dummy(t *testing.T) {
 
 		evicted := list.removeSweepableTransactionsReturnHashes(uint64(2), txCache.tracker)
 
-		require.Equal(t, []string{"tx1", "tx2"}, hashesAsStrings(evicted))
+		require.Equal(t, []string{txHashForNonce(1), txHashForNonce(2)}, hashesAsStrings(evicted))
 		require.Equal(t, 1, list.getSelectionOffset())
 		selectable := list.getTxsForSelection()
 		require.Len(t, selectable, 2)
-		require.Equal(t, []byte("tx4"), selectable[0].TxHash)
+		require.Equal(t, []byte(txHashForNonce(4)), selectable[0].TxHash)
 	})
 
 	t.Run("keeps tracked transactions", func(t *testing.T) {
 		txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
 		list := newUnconstrainedListToTest()
 		for nonce := uint64(1); nonce <= 4; nonce++ {
-			list.AddTx(createTx([]byte(fmt.Sprintf("tx%d", nonce)), ".", nonce), txCache.tracker)
+			list.AddTx(createTx([]byte(txHashForNonce(nonce)), ".", nonce), txCache.tracker)
 		}
 		list.list.get(1).trackedCount.Add(1)
 
 		list.removeSweepableTransactionsReturnHashes(uint64(3), txCache.tracker)
 
-		require.Equal(t, []string{"tx2", "tx4"}, list.getTxHashesAsStrings())
+		require.Equal(t, []string{txHashForNonce(2), txHashForNonce(4)}, list.getTxHashesAsStrings())
 	})
+}
+
+func txHashForNonce(nonce uint64) string {
+	return fmt.Sprintf("tx%d", nonce)
 }
 
 func TestTxCache_Cleanup(t *testing.T) {
@@ -267,6 +271,30 @@ func TestTxCache_Cleanup(t *testing.T) {
 		expectedNumEvicted := 3 // 2 bob, 1 alice
 		evicted := cache.Cleanup(accountsProvider, 7, math.MaxInt, 1000*cleanupLoopMaximumDuration)
 		require.Equal(t, uint64(expectedNumEvicted), evicted)
+		require.True(t, cache.areInternalMapsConsistent())
+	})
+
+	t.Run("emptied sender is removed", func(t *testing.T) {
+		cache := newUnconstrainedCacheToTest(createMockTxBoundsConfig())
+
+		accountsProvider := mempool.NewAccountNonceAndBalanceProviderMock()
+		accountsProvider.SetNonce([]byte("alice"), 3)
+		accountsProvider.SetNonce([]byte("bob"), 5)
+
+		cache.AddTx(createTx([]byte("hash-alice-1"), "alice", 1))
+		cache.AddTx(createTx([]byte("hash-alice-2"), "alice", 2))
+		cache.AddTx(createTx([]byte("hash-bob-5"), "bob", 5))
+		aliceList := cache.getListForSender("alice")
+
+		evicted := cache.Cleanup(accountsProvider, 7, math.MaxInt, 1000*cleanupLoopMaximumDuration)
+
+		require.Equal(t, uint64(2), evicted)
+		require.Equal(t, uint64(1), cache.CountSenders())
+		_, ok := cache.txListBySender.getListForSender("alice")
+		require.False(t, ok)
+		_, _, isDetached := aliceList.AddTx(createTx([]byte("hash-alice-3"), "alice", 3), cache.tracker)
+		require.True(t, isDetached)
+		require.Equal(t, []string{"hash-bob-5"}, cache.getHashesForSender("bob"))
 		require.True(t, cache.areInternalMapsConsistent())
 	})
 

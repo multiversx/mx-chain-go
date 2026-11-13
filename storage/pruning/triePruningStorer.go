@@ -41,7 +41,7 @@ func NewTriePruningStorer(args StorerArgs) (*triePruningStorer, error) {
 
 	tps := &triePruningStorer{ps}
 	ps.lastEpochNeededHandler = tps.lastEpochNeeded
-	tps.registerHandler(args.Notifier)
+	tps.registerHandler(args.Notifier, tps.changeEpoch)
 
 	return tps, nil
 }

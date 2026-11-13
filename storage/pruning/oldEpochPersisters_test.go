@@ -39,7 +39,7 @@ func TestOldEpochPersisters_EvictedEntryIsClosedByItsLastReader(t *testing.T) {
 	_, wait, _, _ = pool.acquire(1)
 	require.NotNil(t, wait, "a reader must wait while the evicted persister is being closed")
 
-	pool.finishClosing(first)
+	pool.finishClosing([]*oldEpochPersister{first})
 	<-wait
 	require.Nil(t, pool.release(second))
 }
@@ -85,12 +85,35 @@ func TestOldEpochPersisters_ClosedPoolLeasesNothing(t *testing.T) {
 	t.Parallel()
 
 	pool := newOldEpochPersisters(2)
-	entry := openPersisterForTest(t, pool, 1)
+	entry := openPersisterForTest(t, pool, 2)
 	pool.close()
+	require.True(t, pool.getIsClosed())
 
-	_, _, _, err := pool.acquire(1)
+	_, _, _, err := pool.acquire(2)
 	require.ErrorIs(t, err, storage.ErrDBIsClosed)
 	require.Nil(t, pool.release(entry))
+}
+
+func TestOldEpochPersisters_OpenFinishedAfterCloseIsReturnedForClosing(t *testing.T) {
+	t.Parallel()
+
+	pool := newOldEpochPersisters(2)
+	_, wait, _, _ := pool.acquire(1)
+	require.Nil(t, wait)
+	pool.close()
+
+	pdata := &persisterData{persister: database.NewMemDB(), epoch: 1}
+	entry, toClose := pool.finishOpening(1, pdata)
+	require.Nil(t, entry)
+	require.Len(t, toClose, 1)
+	require.Same(t, pdata, toClose[0].pdata)
+
+	pool.finishClosing(toClose)
+	select {
+	case <-toClose[0].closing:
+	default:
+		require.Fail(t, "the closing of the returned persister must be finished")
+	}
 }
 
 func TestOldEpochPersisters_EntryClosedByEpochChangeIsReopened(t *testing.T) {

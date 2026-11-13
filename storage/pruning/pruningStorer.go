@@ -119,7 +119,7 @@ func NewPruningStorer(args StorerArgs) (*PruningStorer, error) {
 		return nil, err
 	}
 
-	ps.registerHandler(args.Notifier)
+	ps.registerHandler(args.Notifier, ps.changeEpoch)
 
 	return ps, nil
 }
@@ -799,11 +799,11 @@ func (ps *PruningStorer) DestroyUnit() error {
 	return nil
 }
 
-// registerHandler will register a new function to the epoch start notifier
-func (ps *PruningStorer) registerHandler(handler EpochStartNotifier) {
+// registerHandler will register a new function to the epoch start notifier, changing the epoch with changeEpoch
+func (ps *PruningStorer) registerHandler(handler EpochStartNotifier, changeEpoch func(header data.HeaderHandler) error) {
 	subscribeHandler := notifier.NewHandlerForEpochStart(
 		func(hdr data.HeaderHandler) {
-			err := ps.changeEpoch(hdr)
+			err := changeEpoch(hdr)
 			if err != nil {
 				log.Warn("change epoch in storer", "error", err.Error())
 			}
@@ -1010,7 +1010,8 @@ func (ps *PruningStorer) changeEpochWithExisting(epoch uint32) error {
 // should be called under mutex protection
 func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 	persisters := make([]*persisterData, 0)
-	for e := int(to); e >= int(from); e-- {
+	// the persister of epoch "to" is the oldest active one
+	for e := int(to) - 1; e >= int(from); e-- {
 		p, ok := ps.persistersMapByEpoch[uint32(e)]
 		if !ok {
 			continue
@@ -1018,19 +1019,17 @@ func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 		persisters = append(persisters, p)
 	}
 
-	reOpenedPersisters := make([]*persisterData, 0)
 	for _, p := range persisters {
 		if p.getIsClosed() {
 			persister, err := ps.persisterFactory.Create(p.path)
 			if err != nil {
 				return err
 			}
-			reOpenedPersisters = append(reOpenedPersisters, p)
 			p.setPersisterAndIsClosed(persister, false)
 		}
 	}
 
-	ps.activePersisters = append(ps.activePersisters, reOpenedPersisters...)
+	ps.activePersisters = append(ps.activePersisters, persisters...)
 
 	return nil
 }
