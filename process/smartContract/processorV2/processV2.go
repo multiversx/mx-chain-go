@@ -1315,7 +1315,7 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 	vmOutput *vmcommon.VMOutput,
 	parsedTransfer *vmcommon.ParsedESDTTransfers,
 ) *vmcommon.ContractCallInput {
-	arguments := [][]byte{contexts.ReturnCodeToBytes(vmOutput.ReturnCode)}
+	var arguments [][]byte
 	gasLimit := vmOutput.GasRemaining
 
 	outAcc, ok := vmOutput.OutputAccounts[string(vmInput.RecipientAddr)]
@@ -1327,6 +1327,13 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 		args, err := sc.argsParser.ParseArguments(string(outAcc.OutputTransfers[0].Data))
 		log.LogIfError(err, "function", "createVMInputWithAsyncCallBackAfterBuiltIn.ParseArguments")
 		arguments = append(arguments, args...)
+	} else if sc.enableEpochsHandler.IsFlagEnabled(common.FixAsyncCallbackReturnDataFlag) &&
+		parsedTransfer != nil && len(parsedTransfer.CallFunction) == 0 && len(parsedTransfer.CallArgs) > 0 {
+		arguments = make([][]byte, 0, 1+len(parsedTransfer.CallArgs))
+		arguments = append(arguments, contexts.ReturnCodeToBytes(vmOutput.ReturnCode))
+		arguments = append(arguments, parsedTransfer.CallArgs...)
+	} else {
+		arguments = [][]byte{contexts.ReturnCodeToBytes(vmOutput.ReturnCode)}
 	}
 
 	newVMInput := &vmcommon.ContractCallInput{

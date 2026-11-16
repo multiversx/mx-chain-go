@@ -145,6 +145,7 @@ type EnableEpochs struct {
 	FixRawHooksCopyGasLimitsEnableEpoch                      uint32
 	FixSystemSCsResourceLimitsEnableEpoch                    uint32
 	KeepReturnDataOnAsyncTransferCallbackEnableEpoch         uint32
+	FixAsyncCallbackReturnDataEnableEpoch                    uint32
 	BLSMultiSignerEnableEpoch                                []MultiSignerConfig
 }
 

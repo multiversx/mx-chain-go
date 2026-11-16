@@ -845,6 +845,9 @@ const (
 	// MetricFixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
 	MetricFixSystemSCsResourceLimitsEnableEpoch = "erd_fix_system_scs_resource_limits_enable_epoch"
 
+	// MetricFixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
+	MetricFixAsyncCallbackReturnDataEnableEpoch = "erd_fix_async_callback_return_data_enable_epoch"
+
 	// MetricTailInflationEnableEpoch represents the epoch when tail inflation is enabled
 	MetricTailInflationEnableEpoch = "erd_tail_inflation_enable_epoch"
 
@@ -1379,6 +1382,8 @@ const (
 	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
 	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
+	// FixAsyncCallbackReturnDataFlag activates delivery of return data to cross-shard ESDT async transfer callbacks on success
+	FixAsyncCallbackReturnDataFlag core.EnableEpochFlag = "FixAsyncCallbackReturnDataFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
 

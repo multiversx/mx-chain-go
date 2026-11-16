@@ -460,6 +460,7 @@ func TestStatusMetrics_EnableEpochMetrics(t *testing.T) {
 	sm.SetUInt64Value(common.MetricOutputRollbackOnDestContextEnableEpoch, uint64(4))
 	sm.SetUInt64Value(common.MetricFixRawHooksCopyGasLimitsEnableEpoch, uint64(4))
 	sm.SetUInt64Value(common.MetricFixSystemSCsResourceLimitsEnableEpoch, uint64(4))
+	sm.SetUInt64Value(common.MetricFixAsyncCallbackReturnDataEnableEpoch, uint64(4))
 
 	maxNodesChangeConfig := []map[string]uint64{
 		{
@@ -606,6 +607,7 @@ func TestStatusMetrics_EnableEpochMetrics(t *testing.T) {
 		common.MetricOutputRollbackOnDestContextEnableEpoch:                   uint64(4),
 		common.MetricFixRawHooksCopyGasLimitsEnableEpoch:                      uint64(4),
 		common.MetricFixSystemSCsResourceLimitsEnableEpoch:                    uint64(4),
+		common.MetricFixAsyncCallbackReturnDataEnableEpoch:                    uint64(4),
 		common.MetricMaxNodesChangeEnableEpoch: []map[string]interface{}{
 			{
 				common.MetricEpochEnable:            uint64(0),

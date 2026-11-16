@@ -1072,6 +1072,13 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.KeepReturnDataOnAsyncTransferCallbackEnableEpoch,
 			activationEpochName: "KeepReturnDataOnAsyncTransferCallbackEnableEpoch",
 		},
+		common.FixAsyncCallbackReturnDataFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixAsyncCallbackReturnDataEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixAsyncCallbackReturnDataEnableEpoch,
+			activationEpochName: "FixAsyncCallbackReturnDataEnableEpoch",
+		},
 	}
 }
 

@@ -1333,11 +1333,14 @@ func TestEnableEpochConfig(t *testing.T) {
     # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
     FixSystemSCsResourceLimitsEnableEpoch = 119
 
+    # FixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
+    FixAsyncCallbackReturnDataEnableEpoch = 120
+
     # SupernovaEnableEpoch represents the epoch when sub-second finality will be enabled
-    SupernovaEnableEpoch = 120
+    SupernovaEnableEpoch = 121
 
     # FixEpochChangeProposedCurrentEpochEnableEpoch represents the epoch when epoch change proposed blocks expose the prepared epoch
-    FixEpochChangeProposedCurrentEpochEnableEpoch = 121
+    FixEpochChangeProposedCurrentEpochEnableEpoch = 122
 
     # MaxNodesChangeEnableEpoch holds configuration for changing the maximum number of nodes and the enabling epoch
     MaxNodesChangeEnableEpoch = [
@@ -1477,8 +1480,9 @@ func TestEnableEpochConfig(t *testing.T) {
 			OutputRollbackOnDestContextEnableEpoch:                   117,
 			FixRawHooksCopyGasLimitsEnableEpoch:                      118,
 			FixSystemSCsResourceLimitsEnableEpoch:                    119,
-			SupernovaEnableEpoch:                                     120,
-			FixEpochChangeProposedCurrentEpochEnableEpoch:            121,
+			FixAsyncCallbackReturnDataEnableEpoch:                    120,
+			SupernovaEnableEpoch:                                     121,
+			FixEpochChangeProposedCurrentEpochEnableEpoch:            122,
 			MaxNodesChangeEnableEpoch: []MaxNodesChangeConfig{
 				{
 					EpochEnable:            44,
