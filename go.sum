@@ -451,6 +451,8 @@ github.com/multiversx/mx-chain-vm-common-go v1.7.3 h1:vuxVaf02XV6rt2EOiF4HMGEVqY
 github.com/multiversx/mx-chain-vm-common-go v1.7.3/go.mod h1:Lk2ZNxVCThYFbFhjXxy1S8PwqjcEnF7uvTQ0QvA4BbQ=
 github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261116154915-48c4f26afd8c h1:V/PEqXohIeyObc/LvHl6Yv0vdGJkz9uvcabUvMBAQLo=
 github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261116154915-48c4f26afd8c/go.mod h1:Lk2ZNxVCThYFbFhjXxy1S8PwqjcEnF7uvTQ0QvA4BbQ=
+github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261116155906-d7496788adfa h1:zLczbqrum5voaZeUjaJYVpCNstq0MJVqORoHsHBY/AA=
+github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261116155906-d7496788adfa/go.mod h1:Lk2ZNxVCThYFbFhjXxy1S8PwqjcEnF7uvTQ0QvA4BbQ=
 github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261116124020-42f1a6bb7b18 h1:zH9oxb/MboiEAOzXM33NivEkAcuoJB2RlGrEi2IsONM=
 github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261116124020-42f1a6bb7b18/go.mod h1:PCJ4limX/H0/PXYC2z2bf2HJgqRt7JQlAGFDYE9tUBw=
 github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261116155042-82e681fed96d h1:/1oY2gTLSWUF8gAO3lTBRtr2rtHlXiaqtm0w1XukZ4M=
