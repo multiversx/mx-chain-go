@@ -873,6 +873,17 @@
                            { Endpoint = "/transaction/send", MaxNumGoRoutines = 2 },
                            { Endpoint = "/transaction/simulate", MaxNumGoRoutines = 1 },
                            { Endpoint = "/transaction/send-multiple", MaxNumGoRoutines = 2 }]
+    # TransferLimits keep slow uploads and downloads out of the throttler slots, zero values use these defaults
+    [WebServerAntiflood.TransferLimits]
+        # BufferedRequestBodiesMaxBytes is the total size of request bodies read before the request takes a slot
+        BufferedRequestBodiesMaxBytes = 67108864 #64MB
+        # Every response is sent after its slots are released. HeldResponsesMaxBytes is the total size of the responses
+        # above SmallResponseMaxBytes held for sending; a response that does not fit gets 503. Small responses are never refused
+        HeldResponsesMaxBytes = 268435456 #256MB
+        SmallResponseMaxBytes = 16384
+        # Sending a response may take max(ResponseWriteMinTimeoutMilliseconds, size / ResponseWriteMinBytesPerSecond)
+        ResponseWriteMinTimeoutMilliseconds = 10000
+        ResponseWriteMinBytesPerSecond = 1048576
 
 [AddressPubkeyConverter]
     Length = 32

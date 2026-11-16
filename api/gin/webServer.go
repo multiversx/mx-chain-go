@@ -264,7 +264,14 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		go ws.sourceLimiterReset(ctx, sourceLimiter)
 
 		middlewares = append(middlewares, sourceLimiter)
+	}
 
+	middlewares = append(middlewares,
+		middleware.NewResponseTransfer(ws.antiFloodConfig.TransferLimits),
+		middleware.NewRequestBodyBuffer(ws.antiFloodConfig.TransferLimits),
+	)
+
+	if ws.antiFloodConfig.WebServerAntifloodEnabled {
 		globalLimiter, err := middleware.NewGlobalThrottler(ws.antiFloodConfig.SimultaneousRequests)
 		if err != nil {
 			return nil, err

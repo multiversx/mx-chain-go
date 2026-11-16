@@ -65,14 +65,14 @@ func TestLogSessionsHaveIndependentAdmission(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, response.StatusCode)
 	require.NoError(t, conns[0].Close())
 	require.Eventually(t, func() bool {
-		conn, response, err = websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/log", nil)
-		if response != nil && response.Body != nil {
-			_ = response.Body.Close()
+		next, dialResponse, dialErr := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/log", nil)
+		if dialResponse != nil && dialResponse.Body != nil {
+			_ = dialResponse.Body.Close()
 		}
-		if err != nil {
+		if dialErr != nil {
 			return false
 		}
-		conns = append(conns, conn)
+		conns = append(conns, next)
 		return true
 	}, time.Second, 10*time.Millisecond)
 }
@@ -86,7 +86,7 @@ func TestLogSessionSourceLimitStillApplies(t *testing.T) {
 	server := httptest.NewServer(engine)
 	defer server.Close()
 	conn := dialLog(t, server)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	second, response, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/log", nil)
 	require.Error(t, err)
 	require.Nil(t, second)
@@ -142,7 +142,7 @@ func TestLogSessionProfileLifetime(t *testing.T) {
 			server := httptest.NewServer(engine)
 			defer server.Close()
 			conn := dialLog(t, server)
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			switch kind {
 			case "oversized":
 				_ = conn.WriteMessage(websocket.TextMessage, bytes.Repeat([]byte("x"), maxLogMessageSize+1))
@@ -180,7 +180,7 @@ func TestLogSenderSlowReaderWriteDeadline(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		sender, err := NewLogSender(&marshal.GogoProtoMarshalizer{}, conn, &mock.LoggerStub{})
 		if err != nil {
 			t.Error(err)
@@ -197,7 +197,7 @@ func TestLogSenderSlowReaderWriteDeadline(t *testing.T) {
 	defer server.Close()
 	defer releaseWriter()
 	conn := dialLog(t, server)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	tcp, ok := conn.UnderlyingConn().(*net.TCPConn)
 	require.True(t, ok)
 	require.NoError(t, tcp.SetReadBuffer(1024))
@@ -231,7 +231,7 @@ func TestLogRequestsWithBodiesDoNotRetainAdmission(t *testing.T) {
 			if full {
 				for i := 0; i < maxConcurrentLogSessions; i++ {
 					conn := dialLog(t, server)
-					defer conn.Close()
+					defer func() { _ = conn.Close() }()
 					require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(common.DefaultLogProfileIdentifier)))
 				}
 			}
@@ -251,7 +251,7 @@ func TestLogRequestsWithBodiesDoNotRetainAdmission(t *testing.T) {
 			require.Equal(t, http.StatusOK, response.StatusCode)
 			if !full {
 				conn := dialLog(t, server)
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
 				require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(common.DefaultLogProfileIdentifier)))
 			}
 		})
@@ -262,7 +262,7 @@ func checkLogBodyRejected(t *testing.T, server *httptest.Server, bodyHeader stri
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(server.URL, "http://"), time.Second)
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(time.Second)))
 	upgradeHeaders := ""
 	if validUpgrade {
@@ -273,7 +273,7 @@ func checkLogBodyRejected(t *testing.T, server *httptest.Server, bodyHeader stri
 	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
 	require.NoError(t, err)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.True(t, response.Close)
 	_, err = io.ReadAll(response.Body)

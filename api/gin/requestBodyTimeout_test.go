@@ -13,11 +13,19 @@ import (
 
 	ginFramework "github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-core-go/core/throttler"
 	"github.com/multiversx/mx-chain-core-go/marshal"
 	"github.com/multiversx/mx-chain-go/api/logs"
+	"github.com/multiversx/mx-chain-go/api/middleware"
 	"github.com/multiversx/mx-chain-go/api/mock"
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/stretchr/testify/require"
+)
+
+const (
+	chunkedFraming     = "chunked"
+	diagnosticsFraming = "diagnostics"
 )
 
 func newBodyTimeoutServer(t *testing.T, logging, antiflood bool, timeout time.Duration, handler ginFramework.HandlerFunc) *httptest.Server {
@@ -25,6 +33,20 @@ func newBodyTimeoutServer(t *testing.T, logging, antiflood bool, timeout time.Du
 	args := createMockArgsNewWebServer()
 	args.ApiConfig.Logging.LoggingEnabled = logging
 	args.AntiFloodConfig.WebServerAntifloodEnabled = antiflood
+	return newBodyTimeoutServerWithArgs(t, args, timeout, func(engine *ginFramework.Engine) {
+		engine.POST("/body", handler)
+	})
+}
+
+func newBodyTimeoutServerWithArgs(t *testing.T, args ArgsNewWebServer, timeout time.Duration, registerRoutes func(engine *ginFramework.Engine)) *httptest.Server {
+	t.Helper()
+	server := newUnstartedBodyTimeoutServer(t, args, timeout, registerRoutes)
+	server.Start()
+	return server
+}
+
+func newUnstartedBodyTimeoutServer(t *testing.T, args ArgsNewWebServer, timeout time.Duration, registerRoutes func(engine *ginFramework.Engine)) *httptest.Server {
+	t.Helper()
 	args.AntiFloodConfig.SameSourceRequests = 10000
 	ws, err := NewGinWebServerHandler(args)
 	require.NoError(t, err)
@@ -37,14 +59,13 @@ func newBodyTimeoutServer(t *testing.T, logging, antiflood bool, timeout time.Du
 	for _, processor := range processors {
 		engine.Use(processor.MiddlewareHandlerFunc())
 	}
-	engine.POST("/body", handler)
+	registerRoutes(engine)
 	engine.GET("/health", func(c *ginFramework.Context) { c.Status(http.StatusOK) })
 	engine.GET("/log", logs.NewLogHandler(&marshal.GogoProtoMarshalizer{}, &mock.LoggerStub{}))
 	server := httptest.NewUnstartedServer(engine)
 	server.Config.ReadHeaderTimeout = readHeaderTimeout
 	server.Config.ReadTimeout = timeout
 	server.Config.IdleTimeout = readHeaderTimeout
-	server.Start()
 	t.Cleanup(server.Close)
 	return server
 }
@@ -60,18 +81,55 @@ func sendIncompleteBody(t *testing.T, server *httptest.Server, headers, body str
 	return conn
 }
 
-func TestSlowRequestBodiesReleaseAdmission(t *testing.T) {
+func requireOKWhile(t *testing.T, duration time.Duration, send func() (int, error)) {
+	t.Helper()
+	for end := time.Now().Add(duration); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		status, err := send()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, status)
+	}
+}
+
+func readStatus(response *http.Response, err error) (int, error) {
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	return response.StatusCode, response.Body.Close()
+}
+
+func getStatus(server *httptest.Server, path string) func() (int, error) {
+	return func() (int, error) {
+		return readStatus(server.Client().Get(server.URL + path))
+	}
+}
+
+func readFinalStatus(t *testing.T, reader *bufio.Reader, method string) int {
+	t.Helper()
+	for {
+		response, err := http.ReadResponse(reader, &http.Request{Method: method})
+		require.NoError(t, err)
+		_, err = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+		require.NoError(t, err)
+		if response.StatusCode != http.StatusContinue {
+			return response.StatusCode
+		}
+	}
+}
+
+func TestStalledRequestBodiesDoNotHoldAdmission(t *testing.T) {
 	for _, logging := range []bool{false, true} {
-		for _, framing := range []string{"length", "chunked", "expect", "diagnostics"} {
-			if framing == "diagnostics" && !logging {
+		for _, framing := range []string{"length", chunkedFraming, "expect", diagnosticsFraming} {
+			if framing == diagnosticsFraming && !logging {
 				continue
 			}
 			t.Run(fmt.Sprintf("logging=%t/%s", logging, framing), func(t *testing.T) {
 				t.Parallel()
-				entered := make(chan struct{})
+				entered := make(chan struct{}, 3)
 				server := newBodyTimeoutServer(t, logging, true, 500*time.Millisecond, func(c *ginFramework.Context) {
-					close(entered)
-					if framing == "diagnostics" {
+					entered <- struct{}{}
+					if framing == diagnosticsFraming {
 						c.Status(http.StatusBadRequest)
 						return
 					}
@@ -83,47 +141,64 @@ func TestSlowRequestBodiesReleaseAdmission(t *testing.T) {
 					c.Status(http.StatusOK)
 				})
 				headers, body := "Content-Length: 100\r\n", "{"
-				if framing == "chunked" {
+				if framing == chunkedFraming {
 					headers, body = "Transfer-Encoding: chunked\r\n", "4\r\n{"
 				}
 				if framing == "expect" {
 					headers, body = "Content-Length: 100\r\nExpect: 100-continue\r\n", ""
 				}
-				conn := sendIncompleteBody(t, server, headers, body)
-				select {
-				case <-entered:
-				case <-time.After(time.Second):
-					t.Fatal("handler was not entered")
+				conns := make([]net.Conn, 0, cap(entered))
+				for len(conns) < cap(conns) {
+					conns = append(conns, sendIncompleteBody(t, server, headers, body))
 				}
-				response, err := server.Client().Get(server.URL + "/health")
-				require.NoError(t, err)
-				_ = response.Body.Close()
-				require.Equal(t, http.StatusTooManyRequests, response.StatusCode)
-				reader := bufio.NewReader(conn)
-				for {
-					response, err = http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
-					require.NoError(t, err)
-					_, err = io.Copy(io.Discard, response.Body)
-					_ = response.Body.Close()
-					require.NoError(t, err)
-					if response.StatusCode != http.StatusContinue {
-						break
-					}
+				requireOKWhile(t, 300*time.Millisecond, getStatus(server, "/health"))
+				require.Empty(t, entered, "handler entered before the body phase ended")
+				for _, conn := range conns {
+					reader := bufio.NewReader(conn)
+					require.NotEqual(t, http.StatusOK, readFinalStatus(t, reader, http.MethodPost))
+					_, err := reader.ReadByte()
+					require.ErrorIs(t, err, io.EOF)
 				}
-				require.NotEqual(t, http.StatusOK, response.StatusCode)
-				_, err = reader.ReadByte()
-				require.ErrorIs(t, err, io.EOF)
-				require.Eventually(t, func() bool {
-					response, err := server.Client().Get(server.URL + "/health")
-					if err != nil {
-						return false
-					}
-					_ = response.Body.Close()
-					return response.StatusCode == http.StatusOK
-				}, time.Second, 10*time.Millisecond)
+				require.NotEmpty(t, entered)
+				requireOKWhile(t, 50*time.Millisecond, getStatus(server, "/health"))
 			})
 		}
 	}
+}
+
+func TestStalledRequestBodiesDoNotHoldEndpointThrottler(t *testing.T) {
+	t.Parallel()
+	endpointThrottler, err := throttler.NewNumGoRoutinesThrottler(1)
+	require.NoError(t, err)
+	args := createMockArgsNewWebServer()
+	args.ApiConfig.Logging.LoggingEnabled = false
+	args.AntiFloodConfig.WebServerAntifloodEnabled = false
+	args.Facade = &mock.FacadeStub{GetThrottlerForEndpointCalled: func(string) (core.Throttler, bool) {
+		return endpointThrottler, true
+	}}
+	getFacade := func() interface{} { return args.Facade }
+	server := newBodyTimeoutServerWithArgs(t, args, 500*time.Millisecond, func(engine *ginFramework.Engine) {
+		engine.POST("/body", middleware.CreateEndpointThrottlerFromFacade("/body", getFacade), func(c *ginFramework.Context) {
+			_, err := io.ReadAll(c.Request.Body)
+			if err != nil {
+				c.Status(http.StatusRequestTimeout)
+				return
+			}
+			c.Status(http.StatusOK)
+		})
+	})
+	conns := []net.Conn{
+		sendIncompleteBody(t, server, "Content-Length: 100\r\n", "{"),
+		sendIncompleteBody(t, server, "Content-Length: 100\r\n", "{"),
+	}
+	postBody := func() (int, error) {
+		return readStatus(server.Client().Post(server.URL+"/body", "application/json", strings.NewReader("{}")))
+	}
+	requireOKWhile(t, 300*time.Millisecond, postBody)
+	for _, conn := range conns {
+		require.Equal(t, http.StatusRequestTimeout, readFinalStatus(t, bufio.NewReader(conn), http.MethodPost))
+	}
+	require.True(t, endpointThrottler.CanProcess())
 }
 
 func TestRequestReadDeadlineCoversUnreadBodyCleanup(t *testing.T) {
@@ -165,7 +240,7 @@ func TestRequestReadDeadlineResetsForKeepAlive(t *testing.T) {
 	})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(server.URL, "http://"))
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.SetDeadline(time.Now().Add(3*time.Second)))
 	reader := bufio.NewReader(conn)
 	for i := 0; i < 2; i++ {
@@ -190,7 +265,7 @@ func TestHTTPReadDeadlineDoesNotExpireLogViewer(t *testing.T) {
 		_ = response.Body.Close()
 	}
 	require.NoError(t, err)
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(common.DefaultLogProfileIdentifier)))
 	pong := make(chan struct{}, 1)
 	conn.SetPongHandler(func(string) error {
@@ -257,34 +332,30 @@ func TestRejectedRequestBodyStillExpires(t *testing.T) {
 }
 
 func TestTrickledBodyDoesNotExtendReadDeadline(t *testing.T) {
-	entered := make(chan struct{})
 	readDone := make(chan error, 1)
 	server := newBodyTimeoutServer(t, false, true, 500*time.Millisecond, func(c *ginFramework.Context) {
-		close(entered)
 		_, err := io.Copy(io.Discard, c.Request.Body)
 		readDone <- err
 		c.Status(http.StatusRequestTimeout)
 	})
 	conn := sendIncompleteBody(t, server, "Content-Length: 1000000\r\n", "")
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("handler did not acquire admission")
-	}
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	limit := time.NewTimer(2 * time.Second)
 	defer limit.Stop()
+	sent := 0
 	for {
 		select {
 		case err := <-readDone:
-			require.Error(t, err)
 			var netErr net.Error
 			require.ErrorAs(t, err, &netErr)
 			require.True(t, netErr.Timeout())
+			require.GreaterOrEqual(t, sent, 5)
 			return
 		case <-ticker.C:
-			_, _ = conn.Write([]byte("x"))
+			if _, err := conn.Write([]byte("x")); err == nil {
+				sent++
+			}
 		case <-limit.C:
 			t.Fatal("trickled body extended the read deadline")
 		}

@@ -207,3 +207,31 @@ func TestWebServer_CloseWithDisabledServerShouldNotPanic(t *testing.T) {
 	err = ws.Close()
 	assert.Nil(t, err)
 }
+
+func TestWebServer_MiddlewareOrderKeepsTransfersOutsideSlots(t *testing.T) {
+	t.Parallel()
+
+	for _, antiflood := range []bool{true, false} {
+		args := createMockArgsNewWebServer()
+		args.AntiFloodConfig.WebServerAntifloodEnabled = antiflood
+		ws, err := NewGinWebServerHandler(args)
+		require.NoError(t, err)
+		processors, err := ws.createMiddlewareLimiters()
+		require.NoError(t, err)
+		if ws.cancelFunc != nil {
+			ws.cancelFunc()
+		}
+		names := make([]string, 0, len(processors))
+		for _, processor := range processors {
+			names = append(names, fmt.Sprintf("%T", processor))
+		}
+		expected := []string{"*middleware.trieOperationsTransport", "*middleware.sourceThrottler", "*middleware.responseTransfer",
+			"*middleware.requestBodyBuffer", "*middleware.globalThrottler", "*middleware.trieOperationsThrottler",
+			"*middleware.responseLoggerMiddleware"}
+		if !antiflood {
+			expected = []string{"*middleware.trieOperationsTransport", "*middleware.responseTransfer",
+				"*middleware.requestBodyBuffer", "*middleware.trieOperationsThrottler", "*middleware.responseLoggerMiddleware"}
+		}
+		require.Equal(t, expected, names)
+	}
+}

@@ -544,6 +544,7 @@ type WebServerAntifloodConfig struct {
 	GetAddressesBulkMaxSize            uint32
 	VmQueryDelayAfterStartInSec        uint32
 	EndpointsThrottlers                []EndpointsThrottlersConfig
+	TransferLimits                     TransferLimitsConfig
 }
 
 // BlackListConfig will hold the p2p peer black list threshold values
