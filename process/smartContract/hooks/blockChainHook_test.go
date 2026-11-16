@@ -3245,3 +3245,111 @@ func TestBlockChainHookImpl_ConcurrencyTimeOperations(t *testing.T) {
 	wg.Wait()
 
 }
+
+func TestNewBlockChainHookImpl_MissingFixRawHooksCopyGasLimitsFlag(t *testing.T) {
+	t.Parallel()
+
+	args := createMockBlockChainHookArgs()
+	args.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagDefinedCalled: func(flag core.EnableEpochFlag) bool {
+			return flag != common.FixRawHooksCopyGasLimitsFlag
+		},
+	}
+
+	bh, err := hooks.NewBlockChainHookImpl(args)
+
+	require.Nil(t, bh)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+}
+
+func TestBlockChainHookImpl_GetESDTToken_ProcessMaxReadsCountersUnderFlag(t *testing.T) {
+	t.Parallel()
+
+	address := []byte("address")
+	token := []byte("TOKEN-123456")
+	expectedCounterErr := errors.New("max trie reads reached")
+
+	t.Run("flag disabled does not invoke trie reads counter", func(t *testing.T) {
+		t.Parallel()
+
+		counterCalled := false
+		args := createMockBlockChainHookArgs()
+		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(
+			common.MaxBlockchainHookCountersFlag,
+			common.FixCorrectSmallIntAndGasLimitsFlag,
+			common.OptimizeNFTStoreFlag,
+		)
+		args.Counter = &testscommon.BlockChainHookCounterStub{
+			ProcessCrtNumberOfTrieReadsCounterCalled: func() error {
+				counterCalled = true
+				return expectedCounterErr
+			},
+		}
+		args.Accounts = &stateMock.AccountsStub{
+			GetExistingAccountCalled: func(_ []byte) (vmcommon.AccountHandler, error) {
+				return nil, state.ErrAccNotFound
+			},
+		}
+
+		bh, err := hooks.NewBlockChainHookImpl(args)
+		require.NoError(t, err)
+
+		esdtData, err := bh.GetESDTToken(address, token, 0)
+		require.NoError(t, err)
+		require.NotNil(t, esdtData)
+		require.False(t, counterCalled)
+	})
+
+	t.Run("flag enabled enforces trie reads counter and returns counter error", func(t *testing.T) {
+		t.Parallel()
+
+		counterCalled := false
+		args := createMockBlockChainHookArgs()
+		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(
+			common.MaxBlockchainHookCountersFlag,
+			common.FixCorrectSmallIntAndGasLimitsFlag,
+			common.FixRawHooksCopyGasLimitsFlag,
+			common.OptimizeNFTStoreFlag,
+		)
+		args.Counter = &testscommon.BlockChainHookCounterStub{
+			ProcessCrtNumberOfTrieReadsCounterCalled: func() error {
+				counterCalled = true
+				return expectedCounterErr
+			},
+		}
+
+		bh, err := hooks.NewBlockChainHookImpl(args)
+		require.NoError(t, err)
+
+		esdtData, err := bh.GetESDTToken(address, token, 1)
+		require.Nil(t, esdtData)
+		require.Equal(t, expectedCounterErr, err)
+		require.True(t, counterCalled)
+	})
+
+	t.Run("flag enabled rejects invalid token identifier before incrementing counter", func(t *testing.T) {
+		t.Parallel()
+
+		counterCalled := false
+		args := createMockBlockChainHookArgs()
+		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(
+			common.MaxBlockchainHookCountersFlag,
+			common.FixCorrectSmallIntAndGasLimitsFlag,
+			common.FixRawHooksCopyGasLimitsFlag,
+		)
+		args.Counter = &testscommon.BlockChainHookCounterStub{
+			ProcessCrtNumberOfTrieReadsCounterCalled: func() error {
+				counterCalled = true
+				return nil
+			},
+		}
+
+		bh, err := hooks.NewBlockChainHookImpl(args)
+		require.NoError(t, err)
+
+		esdtData, err := bh.GetESDTToken(address, nil, 1)
+		require.Nil(t, esdtData)
+		require.Equal(t, hooks.ErrInvalidTokenIdentifier, err)
+		require.False(t, counterCalled)
+	})
+}
