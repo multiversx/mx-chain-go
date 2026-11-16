@@ -961,10 +961,13 @@ func (d *delegation) changeOwner(args *vmcommon.ContractCallInput) vmcommon.Retu
 	}
 
 	if d.enableEpochsHandler.IsFlagEnabled(common.FixCorrectSmallIntAndGasLimitsFlag) && len(d.governanceSCAddr) > 0 {
-		hasActive, errHasActive := d.hasActiveGovernanceVote(args.CallerAddr)
+		hasActive, errHasActive := hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, args.CallerAddr)
 		if errHasActive != nil {
-			d.eei.AddReturnMessage(errHasActive.Error())
-			return vmcommon.UserError
+			if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+				d.eei.AddReturnMessage(errHasActive.Error())
+				return vmcommon.UserError
+			}
+			hasActive = false
 		}
 		if hasActive {
 			d.eei.AddReturnMessage("cannot change owner while stake has active governance vote")
@@ -1020,10 +1023,6 @@ func (d *delegation) saveOwnerToAccount(newOwner []byte) error {
 	}
 
 	return d.eei.SetOwnerOperatingOnAccount(newOwner)
-}
-
-func (d *delegation) hasActiveGovernanceVote(address []byte) (bool, error) {
-	return hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, address)
 }
 
 func (d *delegation) synchronizeOwner(args *vmcommon.ContractCallInput) vmcommon.ReturnCode {
@@ -2052,11 +2051,9 @@ func (d *delegation) computeRewards(
 	}
 
 	currentEpoch := d.eei.BlockChainHook().CurrentEpoch()
-	if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) &&
-		currentEpoch >= rewardsCheckpoint &&
-		currentEpoch-rewardsCheckpoint+1 > MaxFreeEpochsForRewards {
-		extraEpochs := uint64(currentEpoch - rewardsCheckpoint + 1 - MaxFreeEpochsForRewards)
-		err := d.eei.UseGas(extraEpochs * d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if currentEpoch >= rewardsCheckpoint {
+		numEpochs := uint64(currentEpoch-rewardsCheckpoint) + 1
+		err := useExtraGasForCount(d.eei, d.enableEpochsHandler, numEpochs, MaxFreeEpochsForRewards, d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
 		if err != nil {
 			return nil, err
 		}
@@ -2559,13 +2556,10 @@ func (d *delegation) correctNodesStatus(args *vmcommon.ContractCallInput) vmcomm
 	}
 	allNodesList := createMergedListWithoutDuplicates(status, validatorData.BlsPubKeys)
 
-	if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(allNodesList) > MaxFreeNodesForCorrectStatus {
-		extraNodes := uint64(len(allNodesList) - MaxFreeNodesForCorrectStatus)
-		err = d.eei.UseGas(extraNodes * d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
-		if err != nil {
-			d.eei.AddReturnMessage(err.Error())
-			return vmcommon.OutOfGas
-		}
+	err = useExtraGasForCount(d.eei, d.enableEpochsHandler, uint64(len(allNodesList)), MaxFreeNodesForCorrectStatus, d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		d.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 
 	for _, key := range allNodesList {
@@ -2634,14 +2628,11 @@ func (d *delegation) getAllNodeStates(args *vmcommon.ContractCallInput) vmcommon
 		return vmcommon.UserError
 	}
 
-	totalNodes := len(delegationStatus.StakedKeys) + len(delegationStatus.NotStakedKeys) + len(delegationStatus.UnStakedKeys)
-	if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && totalNodes > MaxFreeNodesForGetAllNodeStates {
-		extraNodes := uint64(totalNodes - MaxFreeNodesForGetAllNodeStates)
-		err = d.eei.UseGas(extraNodes * d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
-		if err != nil {
-			d.eei.AddReturnMessage(err.Error())
-			return vmcommon.OutOfGas
-		}
+	totalNodes := uint64(len(delegationStatus.StakedKeys) + len(delegationStatus.NotStakedKeys) + len(delegationStatus.UnStakedKeys))
+	err = useExtraGasForCount(d.eei, d.enableEpochsHandler, totalNodes, MaxFreeNodesForGetAllNodeStates, d.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		d.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 
 	if len(delegationStatus.StakedKeys) > 0 {

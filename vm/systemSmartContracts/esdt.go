@@ -1408,13 +1408,10 @@ func (e *esdt) getSpecialRoles(args *vmcommon.ContractCallInput) vmcommon.Return
 	}
 
 	specialRoles := esdtToken.SpecialRoles
-	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(specialRoles) > MaxFreeSpecialRoles {
-		extra := uint64(len(specialRoles) - MaxFreeSpecialRoles)
-		err = e.eei.UseGas(extra * e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
-		if err != nil {
-			e.eei.AddReturnMessage(err.Error())
-			return vmcommon.OutOfGas
-		}
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(specialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 	for _, specialRole := range specialRoles {
 		rolesAsString := make([]string, 0)
@@ -2558,13 +2555,10 @@ func (e *esdt) getAllAddressesAndRoles(args *vmcommon.ContractCallInput) vmcommo
 		return vmcommon.UserError
 	}
 
-	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) > MaxFreeSpecialRoles {
-		extra := uint64(len(token.SpecialRoles) - MaxFreeSpecialRoles)
-		err = e.eei.UseGas(extra * e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
-		if err != nil {
-			e.eei.AddReturnMessage(err.Error())
-			return vmcommon.OutOfGas
-		}
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(token.SpecialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 
 	for _, esdtRole := range token.SpecialRoles {

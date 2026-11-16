@@ -45,9 +45,42 @@ func TestRequestBodySizeLimiter_EnforcesLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, wWithinLimit.Code)
 	require.Equal(t, "12345", wWithinLimit.Body.String())
 
-	// Body exceeding limit (15 bytes > 10)
-	reqOverLimit, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("123456789012345")))
+	// Body at exact limit (10 bytes == 10) succeeds
+	reqExactLimit, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("1234567890")))
+	wExactLimit := httptest.NewRecorder()
+	ws.ServeHTTP(wExactLimit, reqExactLimit)
+	require.Equal(t, http.StatusOK, wExactLimit.Code)
+	require.Equal(t, "1234567890", wExactLimit.Body.String())
+
+	// Body exceeding limit (11 bytes > 10) is rejected
+	reqOverLimit, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("12345678901")))
 	wOverLimit := httptest.NewRecorder()
 	ws.ServeHTTP(wOverLimit, reqOverLimit)
 	require.Equal(t, http.StatusRequestEntityTooLarge, wOverLimit.Code)
+
+	// Nil request body is handled without panic
+	reqNilBody, _ := http.NewRequest(http.MethodPost, "/test", nil)
+	reqNilBody.Body = nil
+	wsNilBody := gin.New()
+	wsNilBody.Use(limiter.MiddlewareHandlerFunc())
+	wsNilBody.POST("/test", func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+	wNilBody := httptest.NewRecorder()
+	wsNilBody.ServeHTTP(wNilBody, reqNilBody)
+	require.Equal(t, http.StatusOK, wNilBody.Code)
+
+	// maxSizeBytes == 0 imposes no limit
+	wsUnlimited := gin.New()
+	wsUnlimited.Use(middleware.NewRequestBodySizeLimiter(0).MiddlewareHandlerFunc())
+	wsUnlimited.POST("/test", func(c *gin.Context) {
+		body, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		c.String(http.StatusOK, string(body))
+	})
+	reqLarge, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("123456789012345")))
+	wLarge := httptest.NewRecorder()
+	wsUnlimited.ServeHTTP(wLarge, reqLarge)
+	require.Equal(t, http.StatusOK, wLarge.Code)
+	require.Equal(t, "123456789012345", wLarge.Body.String())
 }

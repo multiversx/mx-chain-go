@@ -8,6 +8,7 @@ import (
 	"math/big"
 
 	"github.com/multiversx/mx-chain-core-go/marshal"
+	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/vm"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
@@ -112,22 +113,22 @@ func hasActiveGovernanceVote(
 		return false, err
 	}
 
-	checkedNonces := make(map[uint64]struct{})
+	checkedNonces := make(map[uint64]struct{}, len(onGoingListV2.Direct)+len(onGoingListV2.DelegatedWithAddress))
 	currentEpoch := uint64(eei.BlockChainHook().CurrentEpoch())
 
-	for i := len(onGoingListV2.Direct) - 1; i >= 0; i-- {
-		nonce := onGoingListV2.Direct[i]
+	checkNonce := func(nonce uint64) (bool, error) {
 		if _, checked := checkedNonces[nonce]; checked {
-			continue
+			return false, nil
 		}
 		checkedNonces[nonce] = struct{}{}
 
-		isActive, errIsActive := isProposalActive(eei, marshalizer, governanceSCAddress, nonce, currentEpoch)
-		if errIsActive != nil {
-			return false, errIsActive
-		}
-		if isActive {
-			return true, nil
+		return isProposalActive(eei, marshalizer, governanceSCAddress, nonce, currentEpoch)
+	}
+
+	for i := len(onGoingListV2.Direct) - 1; i >= 0; i-- {
+		isActive, errIsActive := checkNonce(onGoingListV2.Direct[i])
+		if errIsActive != nil || isActive {
+			return isActive, errIsActive
 		}
 	}
 
@@ -136,21 +137,28 @@ func hasActiveGovernanceVote(
 		if delegated == nil {
 			continue
 		}
-		if _, checked := checkedNonces[delegated.Nonce]; checked {
-			continue
-		}
-		checkedNonces[delegated.Nonce] = struct{}{}
-
-		isActive, errIsActive := isProposalActive(eei, marshalizer, governanceSCAddress, delegated.Nonce, currentEpoch)
-		if errIsActive != nil {
-			return false, errIsActive
-		}
-		if isActive {
-			return true, nil
+		isActive, errIsActive := checkNonce(delegated.Nonce)
+		if errIsActive != nil || isActive {
+			return isActive, errIsActive
 		}
 	}
 
 	return false, nil
+}
+
+func useExtraGasForCount(
+	eei vm.SystemEI,
+	enableEpochsHandler common.EnableEpochsHandler,
+	count uint64,
+	freeLimit uint64,
+	gasPerExtraUnit uint64,
+) error {
+	if !enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) || count <= freeLimit {
+		return nil
+	}
+
+	extra := count - freeLimit
+	return eei.UseGas(extra * gasPerExtraUnit)
 }
 
 func isProposalActive(

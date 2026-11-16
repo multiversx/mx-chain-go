@@ -5603,6 +5603,64 @@ func TestDelegationSystemSC_ChangeOwner_BlockedDuringActiveGovernanceVote(t *tes
 	assert.Equal(t, vmcommon.Ok, retCode)
 }
 
+func TestDelegationSystemSC_ChangeOwner_CorruptGovernanceData(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	epochHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	epochHandler.AddActiveFlags(common.ChangeDelegationOwnerFlag, common.FixCorrectSmallIntAndGasLimitsFlag)
+
+	account := &stateMock.AccountWrapMock{}
+	argsVmContext := VMContextArgs{
+		BlockChainHook:      &mock.BlockChainHookStub{},
+		CryptoHook:          hooks.NewVMCryptoHook(),
+		InputParser:         &mock.ArgumentParserMock{},
+		ValidatorAccountsDB: &stateMock.AccountsStub{},
+		UserAccountsDB: &stateMock.AccountsStub{
+			LoadAccountCalled: func(container []byte) (vmcommon.AccountHandler, error) {
+				return account, nil
+			},
+		},
+		ChanceComputer:      &mock.RaterMock{},
+		EnableEpochsHandler: args.EnableEpochsHandler,
+	}
+	eei, err := NewVMContext(argsVmContext)
+	require.Nil(t, err)
+
+	ownerAddress := bytes.Repeat([]byte{1}, 32)
+	newOwnerAddress := bytes.Repeat([]byte{2}, 32)
+	scAddress := bytes.Repeat([]byte{3}, 32)
+	eei.SetSCAddress(scAddress)
+
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = ownerAddress
+	marshalledData, _ := args.Marshalizer.Marshal(&DelegatorData{RewardsCheckpoint: 10})
+	delegationsMap[string(ownerAddress)] = marshalledData
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+
+	d, _ := NewDelegationSystemSC(args)
+	eei.SetStorageForAddress(d.governanceSCAddr, ownerAddress, []byte("corrupt-vote-list"))
+
+	vmInput := CreateVmContractCallInput()
+	vmInput.Function = "changeOwner"
+	vmInput.CallerAddr = ownerAddress
+	vmInput.RecipientAddr = scAddress
+	vmInput.CallValue = big.NewInt(0)
+	vmInput.Arguments = [][]byte{newOwnerAddress}
+
+	// Flag enabled -> unmarshal error returns UserError
+	epochHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	retCode := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, retCode)
+
+	// Flag disabled -> preserves legacy swallow-as-false behavior
+	epochHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	retCode = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+}
+
 func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) {
 	t.Parallel()
 
@@ -5659,7 +5717,7 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	govVotesData, _ := args.Marshalizer.Marshal(onGoingList)
 	eei.SetStorageForAddress(govAddr, ownerAddress, govVotesData)
 
-	hasActive, err := d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err := hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, ownerAddress)
 	assert.Nil(t, err)
 	assert.False(t, hasActive)
 
@@ -5674,7 +5732,7 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	})
 	eei.SetStorageForAddress(govAddr, propKey, propData)
 
-	hasActive, err = d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err = hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, ownerAddress)
 	assert.Nil(t, err)
 	assert.True(t, hasActive)
 }

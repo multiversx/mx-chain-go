@@ -203,3 +203,23 @@ func TestWebServer_CloseWithDisabledServerShouldNotPanic(t *testing.T) {
 	err = ws.Close()
 	assert.Nil(t, err)
 }
+
+func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T) {
+	t.Parallel()
+
+	argsWithoutLimit := createMockArgsNewWebServer()
+	argsWithoutLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 0
+	wsWithoutLimit, err := NewGinWebServerHandler(argsWithoutLimit)
+	require.NoError(t, err)
+	limitersWithout, err := wsWithoutLimit.createMiddlewareLimiters()
+	require.NoError(t, err)
+
+	argsWithLimit := createMockArgsNewWebServer()
+	argsWithLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 1024
+	wsWithLimit, err := NewGinWebServerHandler(argsWithLimit)
+	require.NoError(t, err)
+	limitersWith, err := wsWithLimit.createMiddlewareLimiters()
+	require.NoError(t, err)
+
+	assert.Equal(t, len(limitersWithout)+1, len(limitersWith))
+}

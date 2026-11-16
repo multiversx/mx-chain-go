@@ -5750,3 +5750,88 @@ func TestValidatorSC_UnStakeTokens_ActiveGovernanceVote(t *testing.T) {
 	retCode = sc.Execute(unStakeInput)
 	assert.Equal(t, vmcommon.UserError, retCode)
 }
+
+func TestValidatorSC_UnStakeWaitingList_ActiveGovernanceVote(t *testing.T) {
+	t.Parallel()
+
+	currentEpoch := uint32(11)
+	blockChainHook := &mock.BlockChainHookStub{
+		CurrentNonceCalled: func() uint64 { return 100000 },
+		CurrentEpochCalled: func() uint32 { return currentEpoch },
+	}
+	atArgParser := parsers.NewCallArgsParser()
+	eei := createDefaultEei()
+	eei.blockChainHook = blockChainHook
+	eei.inputParser = atArgParser
+
+	argsStaking := createMockStakingScArgumentsWithRealSystemScAddresses()
+	argsStaking.StakingSCConfig.GenesisNodePrice = "10000000"
+	argsStaking.Eei = eei
+	argsStaking.StakingSCConfig.UnBondPeriod = 100000
+	argsStaking.StakingSCConfig.UnBondPeriodInEpochs = 10
+	argsStaking.StakingSCConfig.MaxNumberOfNodesForStake = 1
+	stubStaking, _ := argsStaking.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	stubStaking.AddActiveFlags(common.StakingV2Flag)
+	stakingSc, _ := NewStakingSmartContract(argsStaking)
+	eei.SetSCAddress(vm.ValidatorSCAddress)
+	_ = eei.SetSystemSCContainer(&mock.SystemSCContainerStub{GetCalled: func(key []byte) (contract vm.SystemSmartContract, err error) {
+		return stakingSc, nil
+	}})
+
+	args := createMockArgumentsForValidatorSCWithRealAddresses()
+	args.StakingSCConfig = argsStaking.StakingSCConfig
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.StakingV2Flag, common.FixSystemSCsResourceLimitsFlag)
+	args.Eei = eei
+
+	sc, err := NewValidatorSmartContract(args)
+	require.Nil(t, err)
+
+	stakerAddr := []byte("waiting_voter")
+	keyActive := []byte("blsKeyActive")
+	keyWaiting1 := []byte("blsKeyWaiting1")
+	keyWaiting2 := []byte("blsKeyWaiting2")
+
+	for _, key := range [][]byte{keyActive, keyWaiting1, keyWaiting2} {
+		stakeInput := CreateVmContractCallInput()
+		stakeInput.Function = "stake"
+		stakeInput.CallerAddr = stakerAddr
+		stakeInput.Arguments = [][]byte{big.NewInt(1).Bytes(), key, []byte("signed")}
+		stakeInput.CallValue = big.NewInt(10000000)
+		require.Equal(t, vmcommon.Ok, sc.Execute(stakeInput))
+	}
+
+	// Seed active governance vote for stakerAddr
+	govAddr := args.GovernanceSCAddress
+	govVotesData, _ := args.Marshalizer.Marshal(&OngoingVotedListV2{Direct: []uint64{1}})
+	eei.SetStorageForAddress(govAddr, stakerAddr, govVotesData)
+	nonceKey := append([]byte(noncePrefix), big.NewInt(1).Bytes()...)
+	commitHash := []byte("waiting-prop-hash")
+	eei.SetStorageForAddress(govAddr, nonceKey, commitHash)
+	propKey := append([]byte(proposalPrefix), commitHash...)
+	propData, _ := args.Marshalizer.Marshal(&GeneralProposal{Closed: false, EndVoteEpoch: 20})
+	eei.SetStorageForAddress(govAddr, propKey, propData)
+
+	// 1. Flag enabled: unStake waiting node stamps CurrentEpoch (11), requiring cooldown before unBondTokens
+	unStakeInput := CreateVmContractCallInput()
+	unStakeInput.Function = "unStake"
+	unStakeInput.CallerAddr = stakerAddr
+	unStakeInput.Arguments = [][]byte{keyWaiting1}
+	unStakeInput.CallValue = big.NewInt(0)
+	require.Equal(t, vmcommon.Ok, sc.Execute(unStakeInput))
+
+	regData, err := sc.getOrCreateRegistrationData(stakerAddr)
+	require.NoError(t, err)
+	require.Len(t, regData.UnstakedInfo, 1)
+	assert.Equal(t, currentEpoch, regData.UnstakedInfo[0].UnstakedEpoch)
+
+	// 2. Flag disabled: unStake waiting node stamps 0 (legacy immediate unbond)
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	unStakeInput.Arguments = [][]byte{keyWaiting2}
+	require.Equal(t, vmcommon.Ok, sc.Execute(unStakeInput))
+
+	regData, err = sc.getOrCreateRegistrationData(stakerAddr)
+	require.NoError(t, err)
+	require.Len(t, regData.UnstakedInfo, 2)
+	assert.Equal(t, uint32(0), regData.UnstakedInfo[1].UnstakedEpoch)
+}

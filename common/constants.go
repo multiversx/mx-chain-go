@@ -1374,9 +1374,11 @@ const (
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
-	FixRawHooksCopyGasLimitsFlag                        core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
-	FixSystemSCsResourceLimitsFlag                      core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
-	KeepReturnDataOnAsyncTransferCallbackFlag           core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
+	// FixRawHooksCopyGasLimitsFlag activates per-byte copy gas metering for raw VM hooks
+	FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
+	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
+	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
 
