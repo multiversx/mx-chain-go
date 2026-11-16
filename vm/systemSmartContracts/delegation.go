@@ -466,6 +466,11 @@ func (d *delegation) updateDelegationStatusFromValidatorData(
 	validatorData *ValidatorDataV2,
 	dStatus *DelegationContractStatus,
 ) error {
+	if d.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) &&
+		len(dStatus.StakedKeys)+len(dStatus.NotStakedKeys)+len(dStatus.UnStakedKeys)+len(validatorData.BlsPubKeys) > MaxTotalNodesPerDelegationContract {
+		return vm.ErrMaxNodesLimitReached
+	}
+
 	for _, blsKey := range validatorData.BlsPubKeys {
 		status, err := d.getBLSKeyStatus(blsKey)
 		if err != nil {

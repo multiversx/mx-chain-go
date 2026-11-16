@@ -637,10 +637,6 @@ func (v *validatorSC) registerBLSKeys(
 	args [][]byte,
 ) ([][]byte, [][]byte, error) {
 	maxNodesToRun := big.NewInt(0).SetBytes(args[0]).Uint64()
-	if v.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && maxNodesToRun > MaxBLSKeysPerCall {
-		v.eei.AddReturnMessage("too many BLS keys in a single call")
-		return nil, nil, vm.ErrMaxNodesLimitReached
-	}
 	if uint64(len(args)) < maxNodesToRun+1 {
 		v.eei.AddReturnMessage(fmt.Sprintf("not enough arguments to process stake function: expected min %d, got %d", maxNodesToRun+1, len(args)))
 		return nil, nil, vm.ErrNotEnoughArgumentsToStake

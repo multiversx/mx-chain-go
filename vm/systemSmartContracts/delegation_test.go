@@ -5999,3 +5999,60 @@ func TestDelegationSystemSC_AddNodes_BLSKeysLimitsAndFailFast(t *testing.T) {
 	assert.Equal(t, vmcommon.UserError, ret)
 	assert.Equal(t, 3, verifyCallCount)
 }
+
+func TestDelegation_UpdateDelegationStatusFromValidatorData_MaxNodesLimit(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	d, err := NewDelegationSystemSC(args)
+	require.NoError(t, err)
+
+	seedKeys := func(count int, prefix string) [][]byte {
+		keys := make([][]byte, count)
+		for i := 0; i < count; i++ {
+			blsKey := []byte(fmt.Sprintf("%s_%d", prefix, i))
+			keys[i] = blsKey
+			stakedData, _ := d.marshalizer.Marshal(&StakedDataV2_0{Staked: true})
+			eei.SetStorageForAddress(d.stakingSCAddr, blsKey, stakedData)
+		}
+		return keys
+	}
+
+	buildStatusWithNotStaked := func(count int) *DelegationContractStatus {
+		dStatus := createNewDelegationContractStatus()
+		dStatus.NotStakedKeys = make([]*NodesData, count)
+		for i := 0; i < count; i++ {
+			dStatus.NotStakedKeys[i] = &NodesData{
+				BLSKey: []byte(fmt.Sprintf("existing_%d", i)),
+			}
+		}
+		return dStatus
+	}
+
+	threeNewKeys := seedKeys(3, "val")
+	twoNewKeys := threeNewKeys[:2]
+
+	// 1. Flag enabled: 1998 + 3 = 2001 > 2000 -> rejected before reading stakingSC
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	dStatus := buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: threeNewKeys}, dStatus)
+	assert.Equal(t, vm.ErrMaxNodesLimitReached, err)
+	assert.Empty(t, dStatus.StakedKeys)
+
+	// 2. Flag enabled: 1998 + 2 = 2000 == cap -> succeeds
+	dStatus = buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: twoNewKeys}, dStatus)
+	assert.NoError(t, err)
+	assert.Len(t, dStatus.StakedKeys, 2)
+
+	// 3. Flag disabled: 1998 + 3 = 2001 allowed for historical compatibility
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	dStatus = buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: threeNewKeys}, dStatus)
+	assert.NoError(t, err)
+	assert.Len(t, dStatus.StakedKeys, 3)
+}

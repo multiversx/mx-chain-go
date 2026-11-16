@@ -2129,9 +2129,11 @@ func (e *esdt) sendAllTransferRoleAddresses(args *vmcommon.ContractCallInput) vm
 
 func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []byte) ([][]byte, vmcommon.ReturnCode) {
 	creatorAddresses := make([][]byte, 0)
+	newRoles := make([]*ESDTRoles, 0, len(token.SpecialRoles))
 	for _, esdtRole := range token.SpecialRoles {
 		index := getRoleIndex(esdtRole, []byte(core.ESDTRoleNFTCreate))
 		if index < 0 {
+			newRoles = append(newRoles, esdtRole)
 			continue
 		}
 
@@ -2144,10 +2146,17 @@ func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []by
 		esdtRole.Roles[len(esdtRole.Roles)-1] = nil
 		esdtRole.Roles = esdtRole.Roles[:len(esdtRole.Roles)-1]
 
+		if len(esdtRole.Roles) > 0 || !e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			newRoles = append(newRoles, esdtRole)
+		}
+
 		creatorAddresses = append(creatorAddresses, esdtRole.Address)
 	}
 
 	if len(creatorAddresses) > 0 {
+		if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			token.SpecialRoles = newRoles
+		}
 		return creatorAddresses, vmcommon.Ok
 	}
 	e.eei.AddReturnMessage("no address is holding the NFT create role")
@@ -2199,6 +2208,10 @@ func (e *esdt) transferNFTCreateRole(args *vmcommon.ContractCallInput) vmcommon.
 
 	nextNFTCreateOwner := args.Arguments[2]
 	esdtRole, isNew := getRolesForAddress(token, nextNFTCreateOwner)
+	if isNew && e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) >= MaxSpecialRolesAddressesPerToken {
+		e.eei.AddReturnMessage(vm.ErrMaxSpecialRolesLimitReached.Error())
+		return vmcommon.UserError
+	}
 	esdtRole.Roles = append(esdtRole.Roles, []byte(core.ESDTRoleNFTCreate))
 	if isNew {
 		token.SpecialRoles = append(token.SpecialRoles, esdtRole)
