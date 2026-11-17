@@ -1123,7 +1123,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		apiBlockchain, _ = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
 		argsHook.BlockChain = apiBlockchain
 
-		esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+		esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
 		argsNewVMFactory := shard.ArgVMContainerFactory{
 			Config:              *vmConfig,
@@ -1813,7 +1813,7 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 		log.LogIfError(err)
 	}
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 	counter, err := counters.NewUsageCounter(esdtTransferParser, tpn.EnableEpochsHandler)
 	log.LogIfError(err)
 
@@ -2222,7 +2222,7 @@ func (tpn *TestProcessorNode) initMetaInnerProcessors(gasMap map[string]map[stri
 
 	tpn.FeeAccumulator = postprocess.NewFeeAccumulator()
 	tpn.ArgsParser = smartContract.NewArgumentParser()
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     TestAddressPubkeyConverter,
 		ShardCoordinator:    tpn.ShardCoordinator,

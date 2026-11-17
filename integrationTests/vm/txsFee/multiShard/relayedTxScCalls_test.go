@@ -30,6 +30,7 @@ func TestRelayedTxScCallMultiShardShouldWork(t *testing.T) {
 	enableEpochs := config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
 		RelayedTransactionsV1V2DisableEpoch:             integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
 	}
 
 	testContextRelayer, err := vm.CreatePreparedTxProcessorWithVMsMultiShard(2, enableEpochs, 1)

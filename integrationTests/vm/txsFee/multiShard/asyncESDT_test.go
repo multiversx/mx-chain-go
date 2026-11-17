@@ -21,6 +21,7 @@ func TestAsyncESDTTransferWithSCCallShouldWork(t *testing.T) {
 
 	enableEpochs := config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
 	}
 
 	testContextSender, err := vm.CreatePreparedTxProcessorWithVMsMultiShard(0, enableEpochs, 1)
@@ -137,6 +138,7 @@ func TestAsyncESDTTransferWithSCCallSecondContractAnotherToken(t *testing.T) {
 
 	enableEpochs := config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
 	}
 
 	testContextSender, err := vm.CreatePreparedTxProcessorWithVMsMultiShard(0, enableEpochs, 1)

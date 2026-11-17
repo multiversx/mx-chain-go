@@ -234,14 +234,7 @@ func (tg *transactionGroup) simulateSCR(c *gin.Context) {
 	var scr = smartContractResult.SmartContractResult{}
 	err := c.ShouldBindJSON(&scr)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -275,14 +268,7 @@ func (tg *transactionGroup) simulateTransaction(c *gin.Context) {
 	var ftx = transaction.FrontendTransaction{}
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -358,14 +344,7 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 	var ftx = transaction.FrontendTransaction{}
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -428,14 +407,7 @@ func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
 	var ftxs []transaction.FrontendTransaction
 	err := c.ShouldBindJSON(&ftxs)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -638,14 +610,7 @@ func (tg *transactionGroup) computeTransactionGasLimit(c *gin.Context) {
 	var ftx transaction.FrontendTransaction
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 

@@ -67,13 +67,14 @@ func createComponentHolders(numOfShards uint32) (
 func createCoreComponents() factory.CoreComponentsHolder {
 	epochNotifier := forking.NewGenericEpochNotifier()
 	configEnableEpochs := config.EnableEpochs{
-		StakingV4Step1EnableEpoch:          stakingV4Step1EnableEpoch,
-		StakingV4Step2EnableEpoch:          stakingV4Step2EnableEpoch,
-		StakingV4Step3EnableEpoch:          stakingV4Step3EnableEpoch,
-		GovernanceEnableEpoch:              integrationTests.UnreachableEpoch,
-		RefactorPeersMiniBlocksEnableEpoch: integrationTests.UnreachableEpoch,
-		AndromedaEnableEpoch:               integrationTests.UnreachableEpoch,
-		SupernovaEnableEpoch:               integrationTests.UnreachableEpoch,
+		StakingV4Step1EnableEpoch:             stakingV4Step1EnableEpoch,
+		StakingV4Step2EnableEpoch:             stakingV4Step2EnableEpoch,
+		StakingV4Step3EnableEpoch:             stakingV4Step3EnableEpoch,
+		GovernanceEnableEpoch:                 integrationTests.UnreachableEpoch,
+		RefactorPeersMiniBlocksEnableEpoch:    integrationTests.UnreachableEpoch,
+		AndromedaEnableEpoch:                  integrationTests.UnreachableEpoch,
+		SupernovaEnableEpoch:                  integrationTests.UnreachableEpoch,
+		FixSystemSCsResourceLimitsEnableEpoch: integrationTests.UnreachableEpoch,
 	}
 
 	enableEpochsHandler, _ := enablers.NewEnableEpochsHandler(configEnableEpochs, epochNotifier)

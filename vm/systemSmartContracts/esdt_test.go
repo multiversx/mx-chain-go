@@ -5297,3 +5297,98 @@ func TestEsdt_StopNFTCreate_CleanupDeadEntry(t *testing.T) {
 	require.Equal(t, 1, len(updatedToken.SpecialRoles))
 	assert.Empty(t, updatedToken.SpecialRoles[0].Roles)
 }
+
+func TestEsdt_FreezeUnfreezeWipeTransferOwnership_SystemAccount(t *testing.T) {
+	t.Parallel()
+
+	tokenName := []byte("esdtToken")
+	testCases := []struct {
+		fn        string
+		buildArgs func() [][]byte
+	}{
+		{
+			fn: "freeze",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "unFreeze",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "freezeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "unFreezeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "wipe",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "wipeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "transferOwnership",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+	}
+
+	runCase := func(t *testing.T, fn string, callArgs [][]byte, flagEnabled bool) vmcommon.ReturnCode {
+		args := createMockArgumentsForESDT()
+		eei := createDefaultEei()
+		args.Eei = eei
+
+		enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+		if flagEnabled {
+			enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		} else {
+			enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		}
+
+		tokenBytes, err := args.Marshalizer.Marshal(ESDTDataV2{
+			TokenName:      tokenName,
+			OwnerAddress:   []byte("owner"),
+			TokenType:      []byte(core.NonFungibleESDT),
+			CanFreeze:      true,
+			CanWipe:        true,
+			CanChangeOwner: true,
+		})
+		require.NoError(t, err)
+		eei.storageUpdate[string(eei.scAddress)] = map[string][]byte{
+			string(tokenName): tokenBytes,
+		}
+
+		e, err := NewESDTSmartContract(args)
+		require.NoError(t, err)
+
+		vmInput := getDefaultVmInputForFunc(fn, callArgs)
+		return e.Execute(vmInput)
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		t.Run(tc.fn, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, vmcommon.UserError, runCase(t, tc.fn, tc.buildArgs(), true))
+			assert.Equal(t, vmcommon.Ok, runCase(t, tc.fn, tc.buildArgs(), false))
+		})
+	}
+}

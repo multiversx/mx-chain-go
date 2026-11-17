@@ -221,6 +221,32 @@ func TestNewSmartContractProcessorNilAccountsDB(t *testing.T) {
 	require.Equal(t, process.ErrNilAccountsAdapter, err)
 }
 
+func TestNewSmartContractProcessor_InvalidEnableEpochsHandlerShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arguments := createMockSmartContractProcessorArguments()
+	arguments.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStubWithNoFlagsDefined()
+	sc, err := NewSmartContractProcessorV2(arguments)
+
+	require.Nil(t, sc)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+}
+
+func TestNewSmartContractProcessor_MissingFixRawHooksCopyGasLimitsFlagShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arguments := createMockSmartContractProcessorArguments()
+	arguments.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagDefinedCalled: func(flag core.EnableEpochFlag) bool {
+			return flag != common.FixRawHooksCopyGasLimitsFlag
+		},
+	}
+	sc, err := NewSmartContractProcessorV2(arguments)
+
+	require.Nil(t, sc)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+}
+
 func TestNewSmartContractProcessorNilAdrConv(t *testing.T) {
 	t.Parallel()
 
@@ -5053,6 +5079,19 @@ func TestSmartContractProcessor_CreateVMInputWithAsyncCallBackAfterBuiltIn_Retur
 			require.Equal(t, tt.expectedGas, cbInput.GasProvided)
 		})
 	}
+
+	t.Run("flag disabled with nil parsedTransfer does not panic", func(t *testing.T) {
+		t.Parallel()
+
+		arguments := createMockSmartContractProcessorArguments()
+		arguments.ArgsParser = smartContract.NewArgumentParser()
+		sc, err := NewSmartContractProcessorV2(arguments)
+		require.NoError(t, err)
+
+		cbInput := sc.createVMInputWithAsyncCallBackAfterBuiltIn(vmInput, &vmcommon.VMOutput{ReturnCode: vmcommon.Ok}, nil)
+		require.Equal(t, "callBack", cbInput.Function)
+		require.Nil(t, cbInput.ESDTTransfers)
+	})
 }
 
 func newTestAsyncCallbackShardProcessor(
@@ -5166,7 +5205,7 @@ func newTestAsyncCallbackShardProcessor(
 		},
 	}
 
-	esdtParser, err := parsers.NewESDTTransferParser(args.Marshalizer)
+	esdtParser, err := parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, epochsStub)
 	require.NoError(t, err)
 	tth, err := coordinator.NewTxTypeHandler(coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     args.PubkeyConv,

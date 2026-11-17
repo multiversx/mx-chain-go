@@ -211,6 +211,9 @@ func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T)
 	argsWithoutLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 0
 	wsWithoutLimit, err := NewGinWebServerHandler(argsWithoutLimit)
 	require.NoError(t, err)
+	defer func() {
+		_ = wsWithoutLimit.Close()
+	}()
 	limitersWithout, err := wsWithoutLimit.createMiddlewareLimiters()
 	require.NoError(t, err)
 
@@ -218,6 +221,9 @@ func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T)
 	argsWithLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 1024
 	wsWithLimit, err := NewGinWebServerHandler(argsWithLimit)
 	require.NoError(t, err)
+	defer func() {
+		_ = wsWithLimit.Close()
+	}()
 	limitersWith, err := wsWithLimit.createMiddlewareLimiters()
 	require.NoError(t, err)
 

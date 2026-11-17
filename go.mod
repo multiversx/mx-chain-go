@@ -200,6 +200,6 @@ replace github.com/gogo/protobuf => github.com/multiversx/protobuf v1.3.2
 
 replace github.com/ipfs/go-log/v2 => github.com/sstanculeanu/go-log/v2 v2.0.0-20260714113044-ce58d5968237
 
-replace github.com/multiversx/mx-chain-vm-common-go => github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261116155906-d7496788adfa
+replace github.com/multiversx/mx-chain-vm-common-go => github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261117081321-5d612f4c7102
 
-replace github.com/multiversx/mx-chain-vm-go => github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261116155954-033875064387
+replace github.com/multiversx/mx-chain-vm-go => github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261117081628-fbca50f17e22

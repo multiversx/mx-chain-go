@@ -27,6 +27,7 @@ func TestAsyncESDTCallShouldWork(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -198,6 +199,7 @@ func TestAsyncMultiTransferOnCallback(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -579,4 +581,55 @@ func TestAsyncESDTCallForThirdContractShouldWork(t *testing.T) {
 
 	err = leaves.ErrChan.ReadFromChanNonBlocking()
 	require.Nil(t, err)
+}
+
+func TestAsyncESDTCallWithAdvisoryFlagsEnabledShouldWork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("this is not a short test")
+	}
+
+	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
+		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		FixRawHooksCopyGasLimitsEnableEpoch:             0,
+		FixAsyncCallbackReturnDataEnableEpoch:           0,
+	}, 1)
+	require.Nil(t, err)
+	defer testContext.Close()
+
+	localEgldBalance := big.NewInt(100000000)
+	ownerAddr := []byte("12345678901234567890123456789010")
+	_, _ = vm.CreateAccount(testContext.Accounts, ownerAddr, 0, localEgldBalance)
+
+	sndAddr := []byte("12345678901234567890123456789012")
+	localEsdtBalance := big.NewInt(100000000)
+	token := []byte("miiutoken")
+	utils.CreateAccountWithESDTBalance(t, testContext.Accounts, sndAddr, localEgldBalance, token, 0, localEsdtBalance, uint32(core.Fungible))
+
+	ownerAccount, _ := testContext.Accounts.LoadAccount(ownerAddr)
+	deployGasLimit := uint64(100000)
+
+	argsSecond := [][]byte{[]byte(hex.EncodeToString(token))}
+	secondSCAddress := utils.DoDeploySecond(t, testContext, "../esdt/testdata/second-contract.wasm", ownerAccount, gasPrice, deployGasLimit, argsSecond, big.NewInt(0))
+
+	args := [][]byte{[]byte(hex.EncodeToString(token)), []byte(hex.EncodeToString(secondSCAddress))}
+	ownerAccount, _ = testContext.Accounts.LoadAccount(ownerAddr)
+	firstSCAddress := utils.DoDeploySecond(t, testContext, "../esdt/testdata/first-contract.wasm", ownerAccount, gasPrice, deployGasLimit, args, big.NewInt(0))
+
+	testContext.TxFeeHandler.CreateBlockStarted(getZeroGasAndFees())
+	utils.CleanAccumulatedIntermediateTransactions(t, testContext)
+
+	gasLimit := uint64(1000000)
+	tx := utils.CreateESDTTransferTx(0, sndAddr, firstSCAddress, token, big.NewInt(5000), gasPrice, gasLimit)
+	tx.Data = []byte(string(tx.Data) + "@" + hex.EncodeToString([]byte("transferToSecondContractHalf")))
+
+	retCode, err := testContext.TxProcessor.ProcessTransaction(tx)
+	require.Equal(t, vmcommon.Ok, retCode)
+	require.Nil(t, err)
+
+	_, err = testContext.Accounts.Commit()
+	require.Nil(t, err)
+
+	utils.CheckESDTBalance(t, testContext, firstSCAddress, token, big.NewInt(2500))
+	utils.CheckESDTBalance(t, testContext, secondSCAddress, token, big.NewInt(2500))
+	require.True(t, testContext.TxFeeHandler.GetAccumulatedFees().Cmp(big.NewInt(0)) > 0)
 }

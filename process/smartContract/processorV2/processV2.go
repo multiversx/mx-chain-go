@@ -165,7 +165,14 @@ func NewSmartContractProcessorV2(args scrCommon.ArgsNewSmartContractProcessor) (
 	if check.IfNil(args.EnableEpochsHandler) {
 		return nil, process.ErrNilEnableEpochsHandler
 	}
-	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{})
+	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
+		common.ConsumedGasInEconomicsFlag,
+		common.RelayedTransactionsV3FixESDTTransferFlag,
+		common.KeepReturnDataOnAsyncTransferCallbackFlag,
+		common.FixCorrectSmallIntAndGasLimitsFlag,
+		common.FixAsyncCallbackReturnDataFlag,
+		common.FixRawHooksCopyGasLimitsFlag,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +218,7 @@ func NewSmartContractProcessorV2(args scrCommon.ArgsNewSmartContractProcessor) (
 		executableCheckers:  scrCommon.CreateExecutableCheckersMap(args.BuiltInFunctions),
 	}
 
-	sc.esdtTransferParser, err = parsers.NewESDTTransferParser(args.Marshalizer)
+	sc.esdtTransferParser, err = parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, args.EnableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}
@@ -1358,7 +1365,9 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 		Function:          "callBack",
 		AllowInitFunction: false,
 	}
-	newVMInput.ESDTTransfers = parsedTransfer.ESDTTransfers
+	if parsedTransfer != nil {
+		newVMInput.ESDTTransfers = parsedTransfer.ESDTTransfers
+	}
 
 	return newVMInput
 }

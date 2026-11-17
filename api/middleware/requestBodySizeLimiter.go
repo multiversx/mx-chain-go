@@ -1,9 +1,12 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/multiversx/mx-chain-go/api/errors"
+	"github.com/multiversx/mx-chain-go/api/shared"
 )
 
 type requestBodySizeLimiter struct {
@@ -20,8 +23,22 @@ func NewRequestBodySizeLimiter(maxSizeBytes uint32) *requestBodySizeLimiter {
 // MiddlewareHandlerFunc returns the handler func used by the gin server
 func (rbsl *requestBodySizeLimiter) MiddlewareHandlerFunc() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request != nil && c.Request.Body != nil && rbsl.maxSizeBytes > 0 {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, rbsl.maxSizeBytes)
+		if c.Request != nil && rbsl.maxSizeBytes > 0 {
+			if c.Request.ContentLength > rbsl.maxSizeBytes {
+				c.Header("Connection", "close")
+				c.AbortWithStatusJSON(
+					http.StatusRequestEntityTooLarge,
+					shared.GenericAPIResponse{
+						Data:  nil,
+						Error: fmt.Sprintf("%s: request body exceeds maximum allowed size of %d bytes", errors.ErrValidation.Error(), rbsl.maxSizeBytes),
+						Code:  shared.ReturnCodeRequestError,
+					},
+				)
+				return
+			}
+			if c.Request.Body != nil {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, rbsl.maxSizeBytes)
+			}
 		}
 		c.Next()
 	}

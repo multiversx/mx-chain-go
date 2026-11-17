@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-go/api/middleware"
+	"github.com/multiversx/mx-chain-go/api/shared"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +34,8 @@ func TestRequestBodySizeLimiter_EnforcesLimit(t *testing.T) {
 	ws.POST("/test", func(c *gin.Context) {
 		body, err := io.ReadAll(c.Request.Body)
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			require.ErrorAs(t, err, &maxBytesErr)
 			c.String(http.StatusRequestEntityTooLarge, err.Error())
 			return
 		}
@@ -52,8 +56,9 @@ func TestRequestBodySizeLimiter_EnforcesLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, wExactLimit.Code)
 	require.Equal(t, "1234567890", wExactLimit.Body.String())
 
-	// Body exceeding limit (11 bytes > 10) is rejected
-	reqOverLimit, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("12345678901")))
+	// Streaming/chunked body exceeding limit (unknown ContentLength == -1) hits http.MaxBytesReader
+	reqOverLimit, _ := http.NewRequest(http.MethodPost, "/test", io.NopCloser(bytes.NewReader([]byte("12345678901"))))
+	reqOverLimit.ContentLength = -1
 	wOverLimit := httptest.NewRecorder()
 	ws.ServeHTTP(wOverLimit, reqOverLimit)
 	require.Equal(t, http.StatusRequestEntityTooLarge, wOverLimit.Code)
@@ -81,6 +86,33 @@ func TestRequestBodySizeLimiter_EnforcesLimit(t *testing.T) {
 	reqLarge, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("123456789012345")))
 	wLarge := httptest.NewRecorder()
 	wsUnlimited.ServeHTTP(wLarge, reqLarge)
-	require.Equal(t, http.StatusOK, wLarge.Code)
+	assert.Equal(t, http.StatusOK, wLarge.Code)
 	require.Equal(t, "123456789012345", wLarge.Body.String())
+}
+
+func TestRequestBodySizeLimiter_UpfrontContentLengthRejected(t *testing.T) {
+	t.Parallel()
+
+	handlerCalled := false
+	ws := gin.New()
+	ws.Use(middleware.NewRequestBodySizeLimiter(10).MiddlewareHandlerFunc())
+	ws.POST("/test", func(c *gin.Context) {
+		handlerCalled = true
+		c.Status(http.StatusOK)
+	})
+
+	req, _ := http.NewRequest(http.MethodPost, "/test", bytes.NewBuffer([]byte("12345678901")))
+	require.Equal(t, int64(11), req.ContentLength)
+
+	w := httptest.NewRecorder()
+	ws.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+	require.Equal(t, "close", w.Header().Get("Connection"))
+	require.False(t, handlerCalled)
+
+	var resp shared.GenericAPIResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Equal(t, shared.ReturnCodeRequestError, resp.Code)
+	require.NotEmpty(t, resp.Error)
 }

@@ -1561,3 +1561,36 @@ func TestEnableRoundsConfig(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, expectedCfg, cfg)
 }
+
+func TestWebServerAntifloodConfig(t *testing.T) {
+	testString := `
+[WebServerAntiflood]
+    WebServerAntifloodEnabled = true
+    SimultaneousRequests = 100
+    SameSourceRequests = 50
+    SameSourceResetIntervalInSec = 10
+    TrieOperationsDeadlineMilliseconds = 1000
+    GetAddressesBulkMaxSize = 100
+    VMQueryMaxNumArgs = 200
+    MaxRequestBodySizeInBytes = 1048576
+    VmQueryDelayAfterStartInSec = 10
+`
+
+	expectedCfg := WebServerAntifloodConfig{
+		WebServerAntifloodEnabled:          true,
+		SimultaneousRequests:               100,
+		SameSourceRequests:                 50,
+		SameSourceResetIntervalInSec:       10,
+		TrieOperationsDeadlineMilliseconds: 1000,
+		GetAddressesBulkMaxSize:            100,
+		VMQueryMaxNumArgs:                  200,
+		MaxRequestBodySizeInBytes:          1048576,
+		VmQueryDelayAfterStartInSec:        10,
+	}
+	cfg := Config{}
+
+	err := toml.Unmarshal([]byte(testString), &cfg)
+
+	assert.Nil(t, err)
+	assert.Equal(t, expectedCfg, cfg.WebServerAntiflood)
+}

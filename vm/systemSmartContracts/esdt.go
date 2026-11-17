@@ -2722,6 +2722,9 @@ func (e *esdt) isAddressValid(addressBytes []byte) bool {
 	if !isLengthOk {
 		return false
 	}
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && core.IsSystemAccountAddress(addressBytes) {
+		return false
+	}
 
 	encodedAddress := e.addressPubKeyConverter.SilentEncode(addressBytes, log)
 

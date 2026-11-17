@@ -12,10 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/multiversx/mx-chain-core-go/core"
 	dataTx "github.com/multiversx/mx-chain-core-go/data/transaction"
 	apiErrors "github.com/multiversx/mx-chain-go/api/errors"
 	"github.com/multiversx/mx-chain-go/api/groups"
+	"github.com/multiversx/mx-chain-go/api/middleware"
 	"github.com/multiversx/mx-chain-go/api/mock"
 	"github.com/multiversx/mx-chain-go/api/shared"
 	"github.com/multiversx/mx-chain-go/common"
@@ -1304,5 +1306,53 @@ func getTransactionRoutesConfig() config.ApiRoutesConfig {
 				},
 			},
 		},
+	}
+}
+
+func TestTransactionGroup_MaxBytesErrorReturns413(t *testing.T) {
+	t.Parallel()
+
+	transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{})
+	require.NoError(t, err)
+
+	routesConfig := config.ApiRoutesConfig{
+		APIPackages: map[string]config.APIPackageConfig{
+			"transaction": {
+				Routes: append(
+					getTransactionRoutesConfig().APIPackages["transaction"].Routes,
+					config.RouteConfig{Name: "/cost-scr", Open: true},
+				),
+			},
+		},
+	}
+
+	ws := gin.New()
+	ws.Use(middleware.NewRequestBodySizeLimiter(32).MiddlewareHandlerFunc())
+	routes := ws.Group("/transaction")
+	transactionGroup.RegisterRoutes(routes, routesConfig)
+
+	oversizedJSON := fmt.Sprintf(`{"data":%q}`, strings.Repeat("a", 64))
+	postRoutes := []string{
+		"/transaction/cost-scr",
+		"/transaction/simulate",
+		"/transaction/send",
+		"/transaction/send-multiple",
+		"/transaction/cost",
+	}
+
+	for _, path := range postRoutes {
+		req, errReq := http.NewRequest(http.MethodPost, path, io.NopCloser(strings.NewReader(oversizedJSON)))
+		require.NoError(t, errReq)
+		req.ContentLength = -1
+
+		resp := httptest.NewRecorder()
+		ws.ServeHTTP(resp, req)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, resp.Code, path)
+
+		var txResp shared.GenericAPIResponse
+		loadResponse(resp.Body, &txResp)
+		require.Equal(t, shared.ReturnCodeRequestError, txResp.Code, path)
+		require.NotEmpty(t, txResp.Error, path)
 	}
 }

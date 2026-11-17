@@ -340,7 +340,7 @@ func (context *TestContext) initVMAndBlockchainHook() {
 		TransferAndExecuteByUserAddresses: []string{"3132333435363738393031323334353637383930313233343536373839303234"},
 	}
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(marshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(marshalizer, context.EnableEpochsHandler)
 	blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(args)
 	argsNewVMFactory := shard.ArgVMContainerFactory{
 		Config:              vmFactoryConfig,
@@ -369,7 +369,7 @@ func (context *TestContext) initVMAndBlockchainHook() {
 }
 
 func (context *TestContext) initTxProcessorWithOneSCExecutorWithVMs() {
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(marshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(marshalizer, context.EnableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pkConverter,
 		ShardCoordinator:    oneShardCoordinator,

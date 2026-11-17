@@ -136,6 +136,9 @@ func (vvg *vmValuesGroup) doExecuteQuery(context *gin.Context) (*vm.VMOutputApi,
 	request := VMValueRequest{}
 	err := context.ShouldBindJSON(&request)
 	if err != nil {
+		if shared.IsMaxBytesError(err) {
+			return nil, "", apiData.BlockInfo{}, fmt.Errorf("%w: %w", errors.ErrInvalidJSONRequest, err)
+		}
 		return nil, "", apiData.BlockInfo{}, errors.ErrInvalidJSONRequest
 	}
 
@@ -226,9 +229,14 @@ func (vvg *vmValuesGroup) createSCQuery(request *VMValueRequest) (*process.SCQue
 }
 
 func (vvg *vmValuesGroup) returnBadRequest(context *gin.Context, errScope string, err error) {
+	statusCode := http.StatusBadRequest
+	if shared.IsMaxBytesError(err) {
+		statusCode = http.StatusRequestEntityTooLarge
+	}
+
 	message := fmt.Sprintf("%s: %s", errScope, err)
 	context.JSON(
-		http.StatusBadRequest,
+		statusCode,
 		shared.GenericAPIResponse{
 			Data:  nil,
 			Error: message,
