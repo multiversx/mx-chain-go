@@ -1079,21 +1079,26 @@ func (ps *PruningStorer) changeEpochWithExisting(epoch uint32) error {
 		persisters = append(persisters, p)
 	}
 
+	openedPersisters := make([]*persisterData, 0, len(persisters))
 	for _, p := range persisters {
 		if p.getIsClosed() {
 			db, errCreate := ps.persisterFactory.Create(p.path)
 			if errCreate != nil {
+				ps.closePersistersOfFailedTransition(openedPersisters)
 				return errCreate
 			}
 
 			p.setPersisterAndIsClosed(db, false)
+			openedPersisters = append(openedPersisters, p)
 		}
 
-		// an active persister is no longer closed by the users that opened it on demand
-		p.isOpenedOnDemand = false
 		activePersisters = append(activePersisters, p)
 	}
 
+	// the transition succeeded, so the active persisters are no longer closed by the users that opened them on demand
+	for _, p := range activePersisters {
+		p.isOpenedOnDemand = false
+	}
 	ps.activePersisters = activePersisters
 
 	return nil
@@ -1111,10 +1116,10 @@ func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 	}
 
 	reOpenedPersisters := make([]*persisterData, 0)
+	openedPersisters := make([]*persisterData, 0, len(persisters))
 	for _, p := range persisters {
 		if p.isOpenedOnDemand {
-			// already open, but not active: it becomes active and is no longer closed by its on demand users
-			p.isOpenedOnDemand = false
+			// already open, but not active: it becomes active once the whole extension succeeds
 			reOpenedPersisters = append(reOpenedPersisters, p)
 			continue
 		}
@@ -1122,16 +1127,35 @@ func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 		if p.getIsClosed() {
 			persister, err := ps.persisterFactory.Create(p.path)
 			if err != nil {
+				ps.closePersistersOfFailedTransition(openedPersisters)
 				return err
 			}
-			reOpenedPersisters = append(reOpenedPersisters, p)
 			p.setPersisterAndIsClosed(persister, false)
+			openedPersisters = append(openedPersisters, p)
+			reOpenedPersisters = append(reOpenedPersisters, p)
 		}
 	}
 
+	// the extension succeeded, so the persisters opened on demand are no longer closed by their on demand users
+	for _, p := range reOpenedPersisters {
+		p.isOpenedOnDemand = false
+	}
 	ps.activePersisters = append(ps.activePersisters, reOpenedPersisters...)
 
 	return nil
+}
+
+// closePersistersOfFailedTransition closes the persisters opened by an epoch transition that failed before making
+// them active. The persisters opened on demand are not among them, so they stay owned by their on demand users.
+// should be called under mutex protection
+func (ps *PruningStorer) closePersistersOfFailedTransition(openedPersisters []*persisterData) {
+	for _, p := range openedPersisters {
+		err := p.Close()
+		if err != nil {
+			log.Warn("cannot close persister opened by a failed epoch transition",
+				"id", ps.identifier, "epoch", p.epoch, "error", err.Error())
+		}
+	}
 }
 
 // should be called under mutex protection

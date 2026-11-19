@@ -91,6 +91,8 @@ type trackingPersisterFactory struct {
 	allCreated  []*trackingPersister
 	blockers    map[string]*readBlocker
 	createErr   error
+	// createErrByPath fails only the creation of the persisters with the given path
+	createErrByPath map[string]error
 	// numCreatesAfterDestroy counts, for each destroyed path, the persisters created after its destroy
 	numCreatesAfterDestroy map[string]int
 	pathByPersister        map[*trackingPersister]string
@@ -102,6 +104,8 @@ func newTrackingPersisterFactory() *trackingPersisterFactory {
 		numCreates:  make(map[string]int),
 		lastCreated: make(map[string]*trackingPersister),
 		blockers:    make(map[string]*readBlocker),
+
+		createErrByPath: make(map[string]error),
 
 		numCreatesAfterDestroy: make(map[string]int),
 		pathByPersister:        make(map[*trackingPersister]string),
@@ -137,6 +141,9 @@ func (tpf *trackingPersisterFactory) create(path string) (storage.Persister, err
 	if tpf.createErr != nil {
 		return nil, tpf.createErr
 	}
+	if err := tpf.createErrByPath[path]; err != nil {
+		return nil, err
+	}
 
 	data, ok := tpf.dataByPath[path]
 	if !ok {
@@ -158,6 +165,12 @@ func (tpf *trackingPersisterFactory) create(path string) (storage.Persister, err
 func (tpf *trackingPersisterFactory) setCreateErr(err error) {
 	tpf.mut.Lock()
 	tpf.createErr = err
+	tpf.mut.Unlock()
+}
+
+func (tpf *trackingPersisterFactory) setCreateErrForPath(path string, err error) {
+	tpf.mut.Lock()
+	tpf.createErrByPath[path] = err
 	tpf.mut.Unlock()
 }
 
@@ -878,4 +891,102 @@ func testConcurrentOperationsOnEpochs(t *testing.T, shouldDestroy bool, shouldCl
 		require.Nil(t, err)
 		require.Equal(t, valOf(epoch), val)
 	}
+}
+
+func TestPruningStorer_FailedChangeEpochWithExistingShouldNotLeakPersisters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("persister opened on demand stays owned by its user", func(t *testing.T) {
+		t.Parallel()
+
+		ps, tpf := createPruningStorerWithTrackingPersisters(t, 2, 10, false, false)
+		putKeysInEpochs(t, ps, 3)
+		require.Equal(t, []uint32{3, 2}, ps.GetActivePersistersEpochs())
+		pathEpoch1 := pathOf(ps, 1)
+
+		br := startBlockedRead(ps, tpf, keyOf(1), 1)
+		tpf.setCreateErrForPath(pathOf(ps, 0), errors.New("open failed"))
+
+		// epoch 1 is handled first, then opening epoch 0 fails
+		require.Error(t, ps.ChangeEpochWithExisting(1))
+		assert.Equal(t, []uint32{3, 2}, ps.GetActivePersistersEpochs())
+		requireOnDemandState(t, ps, 1, true, 1)
+
+		readRes := br.finish()
+		require.Nil(t, readRes.err)
+		assert.Equal(t, valOf(1), readRes.val)
+		assert.True(t, tpf.isLastCreatedClosed(pathEpoch1))
+		requireNoLeakedPersisters(t, ps, tpf)
+	})
+	t.Run("persister opened by the failed attempt is closed", func(t *testing.T) {
+		t.Parallel()
+
+		ps, tpf := createPruningStorerWithTrackingPersisters(t, 2, 10, false, false)
+		putKeysInEpochs(t, ps, 3)
+		pathEpoch0 := pathOf(ps, 0)
+		pathEpoch1 := pathOf(ps, 1)
+		numCreatesEpoch1 := tpf.getNumCreates(pathEpoch1)
+
+		tpf.setCreateErrForPath(pathEpoch0, errors.New("open failed"))
+		require.Error(t, ps.ChangeEpochWithExisting(1))
+		assert.Equal(t, []uint32{3, 2}, ps.GetActivePersistersEpochs())
+
+		// epoch 1 was opened by the attempt, which has to close it
+		assert.Equal(t, numCreatesEpoch1+1, tpf.getNumCreates(pathEpoch1))
+		assert.True(t, tpf.isLastCreatedClosed(pathEpoch1))
+		requireNoLeakedPersisters(t, ps, tpf)
+
+		// a retry after the error cleared succeeds
+		tpf.setCreateErrForPath(pathEpoch0, nil)
+		require.Nil(t, ps.ChangeEpochWithExisting(1))
+		assert.Equal(t, []uint32{1, 0}, ps.GetActivePersistersEpochs())
+		assert.False(t, tpf.isLastCreatedClosed(pathEpoch1))
+		assert.False(t, tpf.isLastCreatedClosed(pathEpoch0))
+		requireNotOpenedOnDemand(t, ps, 1)
+		requireNotOpenedOnDemand(t, ps, 0)
+	})
+}
+
+func TestPruningStorer_FailedExtendActivePersistersShouldNotLeakPersisters(t *testing.T) {
+	t.Parallel()
+
+	t.Run("persister opened on demand stays owned by its user", func(t *testing.T) {
+		t.Parallel()
+
+		ps, tpf := createPruningStorerWithTrackingPersisters(t, 2, 10, false, false)
+		putKeysInEpochs(t, ps, 3)
+		pathEpoch1 := pathOf(ps, 1)
+
+		br := startBlockedRead(ps, tpf, keyOf(1), 1)
+		tpf.setCreateErrForPath(pathOf(ps, 0), errors.New("open failed"))
+
+		// a stuck shard extends the active persisters down to epoch 0: epoch 1 is handled first, then opening epoch 0
+		// fails, so the extension is dropped and the epoch change continues without it
+		require.Nil(t, ps.ChangeEpoch(createStuckShardMetaBlock(4, 0)))
+		assert.NotContains(t, ps.GetActivePersistersEpochs(), uint32(1))
+		requireOnDemandState(t, ps, 1, true, 1)
+
+		readRes := br.finish()
+		require.Nil(t, readRes.err)
+		assert.Equal(t, valOf(1), readRes.val)
+		assert.True(t, tpf.isLastCreatedClosed(pathEpoch1))
+		requireNoLeakedPersisters(t, ps, tpf)
+	})
+	t.Run("persister opened by the failed attempt is closed", func(t *testing.T) {
+		t.Parallel()
+
+		ps, tpf := createPruningStorerWithTrackingPersisters(t, 2, 10, false, false)
+		putKeysInEpochs(t, ps, 3)
+		pathEpoch1 := pathOf(ps, 1)
+		numCreatesEpoch1 := tpf.getNumCreates(pathEpoch1)
+
+		tpf.setCreateErrForPath(pathOf(ps, 0), errors.New("open failed"))
+		require.Nil(t, ps.ChangeEpoch(createStuckShardMetaBlock(4, 0)))
+		assert.NotContains(t, ps.GetActivePersistersEpochs(), uint32(1))
+
+		// epoch 1 was opened by the extension, which has to close it
+		assert.Equal(t, numCreatesEpoch1+1, tpf.getNumCreates(pathEpoch1))
+		assert.True(t, tpf.isLastCreatedClosed(pathEpoch1))
+		requireNoLeakedPersisters(t, ps, tpf)
+	})
 }
