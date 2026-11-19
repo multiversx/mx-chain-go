@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -822,7 +823,8 @@ func TestAccountsDBApi_ConcurrentLoadAccountAndBlockChangeKeepsDataTrieConsisten
 				default:
 				}
 
-				acc, errLoad := accountsApi.LoadAccount(addr)
+				// The test's JSON decoder can reuse the account's address buffer.
+				acc, errLoad := accountsApi.LoadAccount(bytes.Clone(addr))
 				if !assert.Nil(t, errLoad) {
 					return
 				}

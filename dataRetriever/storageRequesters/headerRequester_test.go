@@ -358,6 +358,14 @@ func createNonceIndexTestEnv(t *testing.T, delay time.Duration, missingNonces ..
 
 	hdReq, err := NewHeaderRequester(arg)
 	require.Nil(t, err)
+	t.Cleanup(func() {
+		hdReq.mutNonceMiss.Lock()
+		defer hdReq.mutNonceMiss.Unlock()
+		if hdReq.nonceMissTimer != nil {
+			hdReq.nonceMissTimer.Stop()
+			hdReq.nonceMissTimer = nil
+		}
+	})
 
 	return &nonceIndexTestEnv{
 		requester: hdReq,
@@ -421,6 +429,17 @@ func TestHeaderRequester_NonceIndexMiss_RepeatedMissesDoNotRestartTimer(t *testi
 	env.expectSignalWithin(t, delay/2)
 }
 
+func TestHeaderRequester_NonceIndexMiss_BelowPreviouslyFoundNonceDoesNotArmTimer(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 5)
+
+	require.NoError(t, env.requester.RequestDataFromNonce(6, 0))
+	require.NoError(t, env.requester.RequestDataFromNonce(4, 0))
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(5, 0), expectedErr)
+	require.Nil(t, env.requester.nonceMissTimer)
+}
+
 func TestHeaderRequester_NonceIndexMiss_HigherNonceCancelsAndNextMissRearms(t *testing.T) {
 	t.Parallel()
 
@@ -432,10 +451,12 @@ func TestHeaderRequester_NonceIndexMiss_HigherNonceCancelsAndNextMissRearms(t *t
 	assert.Nil(t, env.requester.RequestDataFromNonce(6, 0))
 	assert.Nil(t, env.requester.nonceMissTimer)
 
-	// nothing is pending any more
+	// Retrying the known gap must not start another timer.
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	assert.Nil(t, env.requester.nonceMissTimer)
 	env.expectNoSignalFor(t, 2*delay)
 
-	// the next miss re-arms the timer with its own nonce
+	// A miss beyond the highest hit can still end the import.
 	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(8, 0))
 	assert.Nil(t, env.requester.RequestDataFromNonce(7, 0))
 	argClose := env.expectSignalWithin(t, 2*delay)
@@ -443,7 +464,21 @@ func TestHeaderRequester_NonceIndexMiss_HigherNonceCancelsAndNextMissRearms(t *t
 	assert.Contains(t, argClose.Description, "nonce 8")
 }
 
-func TestHeaderRequester_NonceIndexMiss_SameOrLowerNonceDoesNotCancel(t *testing.T) {
+func TestHeaderRequester_NonceIndexMiss_CancelledCallbackDoesNotSignal(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 5, 8)
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(5, 0), expectedErr)
+	require.NoError(t, env.requester.RequestDataFromNonce(6, 0))
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(8, 0), expectedErr)
+	require.NotNil(t, env.requester.nonceMissTimer)
+
+	// Simulate a callback which had already started when the first timer was stopped.
+	env.requester.signalImportCompleteOnNonceMiss(5)
+	require.Empty(t, env.chanClose)
+}
+
+func TestHeaderRequester_NonceIndexMiss_LowerNonceDoesNotCancel(t *testing.T) {
 	t.Parallel()
 
 	delay := 200 * time.Millisecond
@@ -478,10 +513,9 @@ func TestHeaderRequester_NonceIndexMiss_ConcurrentHitsAndMisses(t *testing.T) {
 	}
 	wg.Wait()
 
-	// the last operation either cancelled or re-armed the timer; both states are consistent
+	// A higher successful lookup rules out completion at the gap regardless of request order.
+	assert.Nil(t, env.requester.nonceMissTimer)
 	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(100, 0))
-	assert.NotNil(t, env.requester.nonceMissTimer)
-	assert.Nil(t, env.requester.RequestDataFromNonce(200, 0))
 	assert.Nil(t, env.requester.nonceMissTimer)
 	env.expectNoSignalFor(t, 50*time.Millisecond)
 }

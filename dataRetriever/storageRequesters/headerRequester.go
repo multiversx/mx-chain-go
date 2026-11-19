@@ -40,10 +40,11 @@ type headerRequester struct {
 	hdrStorage       storage.Storer
 	hdrNoncesStorage storage.Storer
 
-	// nonceMissTimer closes the node after a nonce->hash index miss, unless a higher nonce gets found in the meantime
-	mutNonceMiss   sync.Mutex
-	nonceMissTimer *time.Timer
-	missedNonce    uint64
+	// A nonce index miss can end the import only beyond the highest nonce found for this requester.
+	mutNonceMiss      sync.Mutex
+	highestFoundNonce uint64
+	nonceMissTimer    *time.Timer
+	missedNonce       uint64
 }
 
 // NewHeaderRequester creates a new storage header resolver
@@ -113,18 +114,17 @@ func (hdrReq *headerRequester) RequestDataFromNonce(nonce uint64, epoch uint32) 
 		hdrReq.scheduleCloseOnNonceMiss(nonce, err)
 		return err
 	}
-	hdrReq.cancelCloseOnHigherNonce(nonce)
+	hdrReq.recordFoundNonce(nonce)
 
 	return hdrReq.RequestDataFromHash(hash, epoch)
 }
 
-// scheduleCloseOnNonceMiss starts the graceful close timer on a nonce->hash index miss, unless it is already running.
-// A hit for a higher nonce cancels it, as the index did not end at the missed nonce
+// scheduleCloseOnNonceMiss starts the timer for a possible end of the index. A miss at or below a known hit is a gap.
 func (hdrReq *headerRequester) scheduleCloseOnNonceMiss(nonce uint64, err error) {
 	hdrReq.mutNonceMiss.Lock()
 	defer hdrReq.mutNonceMiss.Unlock()
 
-	if hdrReq.nonceMissTimer != nil {
+	if nonce <= hdrReq.highestFoundNonce || hdrReq.nonceMissTimer != nil {
 		return
 	}
 
@@ -140,25 +140,34 @@ func (hdrReq *headerRequester) scheduleCloseOnNonceMiss(nonce uint64, err error)
 	})
 }
 
-// cancelCloseOnHigherNonce stops the pending graceful close when the index answers a nonce above the missed one
-func (hdrReq *headerRequester) cancelCloseOnHigherNonce(nonce uint64) {
+// recordFoundNonce remembers index hits even when no timer is pending.
+func (hdrReq *headerRequester) recordFoundNonce(nonce uint64) {
 	hdrReq.mutNonceMiss.Lock()
 	defer hdrReq.mutNonceMiss.Unlock()
 
-	if hdrReq.nonceMissTimer == nil || nonce <= hdrReq.missedNonce {
+	hdrReq.highestFoundNonce = max(hdrReq.highestFoundNonce, nonce)
+	if hdrReq.nonceMissTimer == nil || hdrReq.highestFoundNonce < hdrReq.missedNonce {
 		return
 	}
 
 	if hdrReq.nonceMissTimer.Stop() {
-		log.Debug("import source: higher nonce found after a nonce-to-hash miss, graceful close cancelled",
+		log.Debug("import source: nonce index hit invalidates pending miss, graceful close cancelled",
 			"topic", hdrReq.responseTopicName,
 			"missed nonce", hdrReq.missedNonce,
-			"found nonce", nonce)
+			"found nonce", hdrReq.highestFoundNonce)
 	}
 	hdrReq.nonceMissTimer = nil
 }
 
 func (hdrReq *headerRequester) signalImportCompleteOnNonceMiss(missedNonce uint64) {
+	hdrReq.mutNonceMiss.Lock()
+	defer hdrReq.mutNonceMiss.Unlock()
+
+	// Stop cannot prevent a callback that has already started. Recheck the pending miss before signaling.
+	if hdrReq.nonceMissTimer == nil || hdrReq.missedNonce != missedNonce || missedNonce <= hdrReq.highestFoundNonce {
+		return
+	}
+
 	argEndProcess := endProcess.ArgEndProcess{
 		Reason: common.ImportComplete,
 		Description: fmt.Sprintf("import ended: no header found for nonce %d on topic %s and no higher nonce was found within %s",
