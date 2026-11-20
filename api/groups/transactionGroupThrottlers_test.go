@@ -43,7 +43,7 @@ func TestTransactionGroup_ThrottledRoutesAreConfiguredInShippedConfig(t *testing
 			return &mock.ThrottlerStub{CanProcessCalled: func() bool { return false }}, true
 		},
 	}
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 	apiConfig, err := common.LoadApiConfig("../../cmd/node/config/api.toml")
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestTransactionGroup_FullPoolResponseIsWhatGinWouldRender(t *testing.T) {
 			return txPool, nil
 		},
 	}
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 	ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
 
@@ -151,7 +151,7 @@ func TestTransactionGroup_FullPoolClientThatIsGoneGets429WhileAComputationRuns(t
 			return &common.TransactionsPoolAPIResponse{NumRegularTransactions: 3}, nil
 		},
 	}
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 	ws := startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig())
 	serveAsync := func(ctx context.Context, url string) chan *httptest.ResponseRecorder {
@@ -216,7 +216,7 @@ func testPoolClientThatDoesNotReadReleasesItsSlot(t *testing.T, url string, thro
 			return poolThrottler, endpoint == throttlerName
 		},
 	}
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 	transactionGroup.SetTxPoolResponseWriteTimeout(200 * time.Millisecond)
 	server := httptest.NewServer(startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig()))

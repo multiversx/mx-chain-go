@@ -1312,7 +1312,7 @@ func getTransactionRoutesConfig() config.ApiRoutesConfig {
 func TestTransactionGroup_MaxBytesErrorReturns413(t *testing.T) {
 	t.Parallel()
 
-	transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{})
+	transactionGroup, err := groups.NewTransactionGroup(&mock.FacadeStub{}, groups.SendMultipleLimits{})
 	require.NoError(t, err)
 
 	routesConfig := config.ApiRoutesConfig{
