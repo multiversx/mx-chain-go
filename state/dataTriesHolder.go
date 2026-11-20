@@ -33,6 +33,15 @@ func (dth *dataTriesHolder) Replace(key []byte, tr common.Trie) {
 	dth.Put(key, tr)
 }
 
+// Remove deletes the trie pointer stored in the map at the given key, if any
+func (dth *dataTriesHolder) Remove(key []byte) {
+	log.Trace("remove trie from data tries holder", "key", key)
+
+	dth.mutex.Lock()
+	delete(dth.tries, string(key))
+	dth.mutex.Unlock()
+}
+
 // Get returns the trie pointer that is stored in the map at the given key
 func (dth *dataTriesHolder) Get(key []byte) common.Trie {
 	dth.mutex.Lock()
