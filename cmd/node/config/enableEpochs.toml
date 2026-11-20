@@ -401,7 +401,7 @@
     FixSystemSCsResourceLimitsEnableEpoch = 2
 
     # RequireDelegationOwnerFundsEnableEpoch represents the epoch when extra checks are applied for owner funds
-    RequireDelegationOwnerFundsEnableEpoch = 9999999
+    RequireDelegationOwnerFundsEnableEpoch = 2
 
     # KeepReturnDataOnAsyncTransferCallbackEnableEpoch represents the epoch when return data is preserved in async transfer callbacks
     KeepReturnDataOnAsyncTransferCallbackEnableEpoch = 2
