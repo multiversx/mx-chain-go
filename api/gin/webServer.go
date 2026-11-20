@@ -272,10 +272,15 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		middlewares = append(middlewares, sourceLimiter)
 	}
 
-	middlewares = append(middlewares,
-		middleware.NewResponseTransfer(ws.antiFloodConfig.TransferLimits),
-		middleware.NewRequestBodyBuffer(ws.antiFloodConfig.TransferLimits),
-	)
+	middlewares = append(middlewares, middleware.NewResponseTransfer(ws.antiFloodConfig.TransferLimits))
+	if ws.antiFloodConfig.WebServerAntifloodEnabled && ws.antiFloodConfig.MaxRequestBodySizeInBytes > 0 {
+		middlewares = append(middlewares, middleware.NewRequestBodySizeLimiter(ws.antiFloodConfig.MaxRequestBodySizeInBytes))
+	}
+	if ws.antiFloodConfig.MaxSendMultipleBodyBytes > 0 {
+		middlewares = append(middlewares, middleware.NewRequestBodySizeLimiterForRoute(
+			ws.antiFloodConfig.MaxSendMultipleBodyBytes, "/transaction/send-multiple"))
+	}
+	middlewares = append(middlewares, middleware.NewRequestBodyBuffer(ws.antiFloodConfig.TransferLimits))
 
 	if ws.antiFloodConfig.WebServerAntifloodEnabled {
 		globalLimiter, err := middleware.NewGlobalThrottler(ws.antiFloodConfig.SimultaneousRequests)
@@ -284,10 +289,6 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		}
 
 		middlewares = append(middlewares, globalLimiter)
-
-		if ws.antiFloodConfig.MaxRequestBodySizeInBytes > 0 {
-			middlewares = append(middlewares, middleware.NewRequestBodySizeLimiter(ws.antiFloodConfig.MaxRequestBodySizeInBytes))
-		}
 	}
 
 	middlewares = append(middlewares, middleware.NewTrieOperationsThrottler(ws.trieOperations))

@@ -1341,7 +1341,11 @@ func TestTransactionGroup_MaxBytesErrorReturns413(t *testing.T) {
 	}
 
 	for _, path := range postRoutes {
-		req, errReq := http.NewRequest(http.MethodPost, path, io.NopCloser(strings.NewReader(oversizedJSON)))
+		body := oversizedJSON
+		if path == "/transaction/send-multiple" {
+			body = "[" + body + "]"
+		}
+		req, errReq := http.NewRequest(http.MethodPost, path, io.NopCloser(strings.NewReader(body)))
 		require.NoError(t, errReq)
 		req.ContentLength = -1
 

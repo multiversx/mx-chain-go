@@ -3,7 +3,6 @@ package factory
 import (
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-go/common"
-	"github.com/multiversx/mx-chain-go/sharding"
 )
 
 type GossipTopicNames struct {
@@ -30,7 +29,11 @@ type GossipTopicNames struct {
 
 type topicPrefix string
 
-func (prefix topicPrefix) To(sc sharding.Coordinator, destination uint32) string {
+type communicationIdentifierProvider interface {
+	CommunicationIdentifier(destination uint32) string
+}
+
+func (prefix topicPrefix) To(sc communicationIdentifierProvider, destination uint32) string {
 	return string(prefix) + sc.CommunicationIdentifier(destination)
 }
 

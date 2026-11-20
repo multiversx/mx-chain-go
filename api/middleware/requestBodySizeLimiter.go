@@ -11,6 +11,7 @@ import (
 
 type requestBodySizeLimiter struct {
 	maxSizeBytes int64
+	route        string
 }
 
 // NewRequestBodySizeLimiter creates a new requestBodySizeLimiter
@@ -20,9 +21,19 @@ func NewRequestBodySizeLimiter(maxSizeBytes uint32) *requestBodySizeLimiter {
 	}
 }
 
+func NewRequestBodySizeLimiterForRoute(maxSizeBytes uint32, route string) *requestBodySizeLimiter {
+	limiter := NewRequestBodySizeLimiter(maxSizeBytes)
+	limiter.route = route
+	return limiter
+}
+
 // MiddlewareHandlerFunc returns the handler func used by the gin server
 func (rbsl *requestBodySizeLimiter) MiddlewareHandlerFunc() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if rbsl.route != "" && c.FullPath() != rbsl.route {
+			c.Next()
+			return
+		}
 		if c.Request != nil && rbsl.maxSizeBytes > 0 {
 			if c.Request.ContentLength > rbsl.maxSizeBytes {
 				c.Header("Connection", "close")

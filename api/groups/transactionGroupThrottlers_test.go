@@ -3,18 +3,13 @@ package groups_test
 import (
 	"bytes"
 	"context"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/multiversx/mx-chain-core-go/core"
-	"github.com/multiversx/mx-chain-core-go/core/throttler"
 	"github.com/multiversx/mx-chain-go/api/groups"
 	"github.com/multiversx/mx-chain-go/api/mock"
 	"github.com/multiversx/mx-chain-go/api/shared"
@@ -186,62 +181,4 @@ func TestTransactionGroup_FullPoolClientThatIsGoneGets429WhileAComputationRuns(t
 		require.Equal(t, http.StatusOK, resp.Code)
 		require.Equal(t, firstResponse.Body.String(), resp.Body.String())
 	}
-}
-
-func TestTransactionGroup_APoolClientThatDoesNotReadReleasesItsSlot(t *testing.T) {
-	t.Parallel()
-
-	t.Run("full pool", func(t *testing.T) {
-		t.Parallel()
-		testPoolClientThatDoesNotReadReleasesItsSlot(t, "/transaction/pool", "/transaction/pool/full")
-	})
-	t.Run("pool for sender", func(t *testing.T) {
-		t.Parallel()
-		testPoolClientThatDoesNotReadReleasesItsSlot(t, "/transaction/pool?by-sender=erd1address", "/transaction/pool")
-	})
-}
-
-func testPoolClientThatDoesNotReadReleasesItsSlot(t *testing.T, url string, throttlerName string) {
-	largeTxs := []common.Transaction{{TxFields: map[string]interface{}{"data": strings.Repeat("a", 16<<20)}}}
-	poolThrottler, err := throttler.NewNumGoRoutinesThrottler(1)
-	require.NoError(t, err)
-	facade := &mock.FacadeStub{
-		GetTransactionsPoolCalled: func(fields string) (*common.TransactionsPoolAPIResponse, error) {
-			return &common.TransactionsPoolAPIResponse{RegularTransactions: largeTxs}, nil
-		},
-		GetTransactionsPoolForSenderCalled: func(sender, fields string) (*common.TransactionsPoolForSenderApiResponse, error) {
-			return &common.TransactionsPoolForSenderApiResponse{Transactions: largeTxs}, nil
-		},
-		GetThrottlerForEndpointCalled: func(endpoint string) (core.Throttler, bool) {
-			return poolThrottler, endpoint == throttlerName
-		},
-	}
-	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
-	require.NoError(t, err)
-	transactionGroup.SetTxPoolResponseWriteTimeout(200 * time.Millisecond)
-	server := httptest.NewServer(startWebServer(transactionGroup, "transaction", getTransactionRoutesConfig()))
-	defer server.Close()
-
-	conn, err := net.Dial("tcp", server.Listener.Addr().String())
-	require.NoError(t, err)
-	defer func() {
-		_ = conn.Close()
-	}()
-	_, err = conn.Write([]byte("GET " + url + " HTTP/1.1\r\nHost: node\r\n\r\n"))
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		return !poolThrottler.CanProcess()
-	}, 20*time.Second, 10*time.Millisecond, "the unread request must hold the slot")
-
-	require.Eventually(t, func() bool {
-		resp, errGet := http.Get(server.URL + url)
-		if errGet != nil {
-			return false
-		}
-		defer func() {
-			_ = resp.Body.Close()
-		}()
-		_, _ = io.Copy(io.Discard, resp.Body)
-		return resp.StatusCode == http.StatusOK
-	}, 20*time.Second, 50*time.Millisecond, "the slot must be released once the write deadline passes")
 }

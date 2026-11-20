@@ -1901,3 +1901,63 @@ func TestFullHistoryPruningStorer_StuckShardExtensionIncludesEpochHeldOpenByTheP
 	require.NoError(t, err)
 	require.Equal(t, []byte("value"), value)
 }
+
+func TestFullHistoryPruningStorer_ExtensionRollbackPreservesPooledLease(t *testing.T) {
+	t.Parallel()
+	setup := &oldEpochsTestSetup{}
+	args := setup.newArgs(1, unlimitedColdOpenLimiter())
+	args.EpochsData.NumOfActivePersisters = 1
+	args.PersistersTracker = pruning.NewPersistersTracker(args.EpochsData)
+	factory := args.PersisterFactory.(*mock.PersisterFactoryStub)
+	create := factory.CreateCalled
+	var fail atomic.Bool
+	factory.CreateCalled = func(path string) (storage.Persister, error) {
+		if path == "21" && fail.Load() {
+			return nil, errors.New("open failed")
+		}
+		return create(path)
+	}
+	storer, err := pruning.NewFullHistoryPruningStorer(args)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, storer.Close()) })
+	for epoch := uint32(21); epoch <= 24; epoch++ {
+		require.NoError(t, storer.ChangeEpochSimple(epoch))
+	}
+	require.NoError(t, storer.PutInEpoch([]byte("key"), []byte("value"), 22))
+	leased, releaseLease, err := storer.GetPersisterForRead(22)
+	require.NoError(t, err)
+	release := sync.OnceFunc(releaseLease)
+	t.Cleanup(release)
+	require.NoError(t, storer.PrepareChangeEpoch(&block.MetaBlock{
+		Epoch:      25,
+		EpochStart: block.EpochStart{LastFinalizedHeaders: []block.EpochStartShardData{{Epoch: 21}}},
+	}))
+
+	var opened23 atomic.Int32
+	setup.setOnCreate(func(path string) {
+		if path == "23" {
+			opened23.Add(1)
+		}
+	})
+	fail.Store(true)
+	require.NoError(t, storer.ChangeEpochSimple(25))
+	require.Equal(t, []uint32{25}, storer.GetActivePersistersEpochs())
+	require.Equal(t, int32(1), opened23.Load())
+	require.False(t, setup.isPathOpen("23"), "the failed extension must close its own new handle")
+	require.True(t, setup.isPathOpen("22"), "the failed extension must preserve the pool's handle")
+	value, err := leased.Get([]byte("key"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("value"), value)
+
+	fail.Store(false)
+	require.NoError(t, storer.ChangeEpochSimple(25))
+	require.Equal(t, []uint32{25, 24, 23, 22, 21}, storer.GetActivePersistersEpochs())
+	require.NoError(t, storer.PutInEpoch([]byte("other"), []byte("other"), 5))
+	require.False(t, storer.GetOldEpochsActivePersisters().Has([]byte("22")))
+	release()
+	require.True(t, setup.isPathOpen("22"), "releasing the evicted lease must not close an active persister")
+	storer.ClearCache()
+	value, err = storer.Get([]byte("key"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("value"), value)
+}

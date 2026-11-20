@@ -5,7 +5,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
-	"net/http"
 
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 )
@@ -63,13 +62,4 @@ func initialSendMultipleCapacity(maxTransactions uint32) int {
 	}
 
 	return int(min(maxTransactions, defaultSendMultipleCapacity))
-}
-
-func statusForDecodeError(err error) int {
-	var maxBytesErr *http.MaxBytesError
-	if stderrors.As(err, &maxBytesErr) {
-		return http.StatusRequestEntityTooLarge
-	}
-
-	return http.StatusBadRequest
 }

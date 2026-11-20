@@ -132,8 +132,3 @@ func (w bodyWriter) Write(b []byte) (int, error) {
 	w.body.Write(b)
 	return w.ResponseWriter.Write(b)
 }
-
-// Unwrap lets http.ResponseController reach the connection, e.g. to set a write deadline
-func (w bodyWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}

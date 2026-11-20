@@ -5570,7 +5570,7 @@ func TestValidatorSC_Stake_MaxBLSKeysPerCall(t *testing.T) {
 	// When flag is disabled, it does not fail with "too many BLS keys in a single call"
 	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
 	eei.returnMessage = ""
-	retCode = sc.Execute(vmInput)
+	sc.Execute(vmInput)
 	assert.NotEqual(t, "too many BLS keys in a single call", eei.returnMessage)
 }
 

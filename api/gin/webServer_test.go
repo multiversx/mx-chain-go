@@ -236,10 +236,13 @@ func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T)
 
 func TestWebServer_MiddlewareOrderKeepsTransfersOutsideSlots(t *testing.T) {
 	t.Parallel()
+	const bodySizeLimiterType = "*middleware.requestBodySizeLimiter"
 
 	for _, antiflood := range []bool{true, false} {
 		args := createMockArgsNewWebServer()
 		args.AntiFloodConfig.WebServerAntifloodEnabled = antiflood
+		args.AntiFloodConfig.MaxRequestBodySizeInBytes = 2097152
+		args.AntiFloodConfig.MaxSendMultipleBodyBytes = 16777216
 		ws, err := NewGinWebServerHandler(args)
 		require.NoError(t, err)
 		processors, err := ws.createMiddlewareLimiters()
@@ -252,10 +255,11 @@ func TestWebServer_MiddlewareOrderKeepsTransfersOutsideSlots(t *testing.T) {
 			names = append(names, fmt.Sprintf("%T", processor))
 		}
 		expected := []string{"*middleware.trieOperationsTransport", "*middleware.sourceThrottler", "*middleware.responseTransfer",
+			bodySizeLimiterType, bodySizeLimiterType,
 			"*middleware.requestBodyBuffer", "*middleware.globalThrottler", "*middleware.trieOperationsThrottler",
 			"*middleware.responseLoggerMiddleware"}
 		if !antiflood {
-			expected = []string{"*middleware.trieOperationsTransport", "*middleware.responseTransfer",
+			expected = []string{"*middleware.trieOperationsTransport", "*middleware.responseTransfer", bodySizeLimiterType,
 				"*middleware.requestBodyBuffer", "*middleware.trieOperationsThrottler", "*middleware.responseLoggerMiddleware"}
 		}
 		require.Equal(t, expected, names)

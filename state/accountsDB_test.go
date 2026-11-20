@@ -3607,7 +3607,7 @@ func TestAccountsDB_RecreateAccountAfterRemoveAccountDoesNotReuseStaleDataTrie(t
 	require.Nil(t, err)
 
 	// block N+1: X loaded (T0 cached), removed, then re-created with balance only
-	acc, err = adb.LoadAccount(addr)
+	_, err = adb.LoadAccount(addr)
 	require.Nil(t, err)
 	require.Nil(t, adb.RemoveAccount(addr))
 

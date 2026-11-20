@@ -24,11 +24,6 @@ type VmValuesFacadeHandler interface {
 	vmValuesFacadeHandler
 }
 
-// SetTxPoolResponseWriteTimeout -
-func (tg *transactionGroup) SetTxPoolResponseWriteTimeout(timeout time.Duration) {
-	tg.txPoolResponseWriteTimeout = timeout
-}
-
 // AwaitValue fails the test if ch yields nothing within 5 seconds
 func AwaitValue[T any](t *testing.T, ch <-chan T) T {
 	select {

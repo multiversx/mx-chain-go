@@ -59,9 +59,8 @@ const (
 	queryParameterWithRelayer = "withRelayer"
 	queryParameterWithNonce   = "withNonce"
 
-	jsonContentType            = "application/json; charset=utf-8"
-	txPoolResponseMaxWait      = 2 * time.Second
-	txPoolResponseWriteTimeout = time.Minute
+	jsonContentType       = "application/json; charset=utf-8"
+	txPoolResponseMaxWait = 2 * time.Second
 )
 
 // transactionFacadeHandler defines the methods to be implemented by a facade for transaction requests
@@ -88,10 +87,9 @@ type transactionFacadeHandler interface {
 
 type transactionGroup struct {
 	*baseGroup
-	facade                     transactionFacadeHandler
-	mutFacade                  sync.RWMutex
-	txPoolResponses            *txPoolResponseSharer
-	txPoolResponseWriteTimeout time.Duration
+	facade             transactionFacadeHandler
+	mutFacade          sync.RWMutex
+	txPoolResponses    *txPoolResponseSharer
 	sendMultipleLimits SendMultipleLimits
 }
 
@@ -108,10 +106,9 @@ func NewTransactionGroup(facade transactionFacadeHandler, sendMultipleLimits Sen
 	}
 
 	tg := &transactionGroup{
-		facade:                     facade,
-		baseGroup:                  &baseGroup{},
-		txPoolResponses:            newTxPoolResponseSharer(txPoolResponseMaxWait),
-		txPoolResponseWriteTimeout: txPoolResponseWriteTimeout,
+		facade:             facade,
+		baseGroup:          &baseGroup{},
+		txPoolResponses:    newTxPoolResponseSharer(txPoolResponseMaxWait),
 		sendMultipleLimits: sendMultipleLimits,
 	}
 
@@ -788,16 +785,7 @@ func (tg *transactionGroup) getTxPool(fields string, c *gin.Context) {
 		return
 	}
 
-	tg.setPoolResponseWriteDeadline(c)
 	c.Data(http.StatusOK, jsonContentType, response)
-}
-
-// setPoolResponseWriteDeadline stops a client that does not read from holding the throttler slot and the response
-func (tg *transactionGroup) setPoolResponseWriteDeadline(c *gin.Context) {
-	err := http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(tg.txPoolResponseWriteTimeout))
-	if err != nil {
-		log.Debug("could not set the write deadline of the pool response", "error", err)
-	}
 }
 
 func getTransactionsPoolThrottlerName(c *gin.Context) string {
@@ -825,7 +813,6 @@ func (tg *transactionGroup) getTxPoolForSender(sender, fields string, c *gin.Con
 		return
 	}
 
-	tg.setPoolResponseWriteDeadline(c)
 	c.JSON(
 		http.StatusOK,
 		shared.GenericAPIResponse{
