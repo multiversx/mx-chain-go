@@ -199,3 +199,5 @@ require (
 replace github.com/gogo/protobuf => github.com/multiversx/protobuf v1.3.2
 
 replace github.com/ipfs/go-log/v2 => github.com/sstanculeanu/go-log/v2 v2.0.0-20260714113044-ce58d5968237
+
+replace github.com/multiversx/mx-chain-communication-go => github.com/multiversx/mx-chain-communication-go-ghsa-vcp6-8r29-jjfm v1.4.2-0.20261119150916-2644f86669d8
