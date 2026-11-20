@@ -1304,7 +1304,9 @@ type ChainParametersHandler interface {
 // ValidatorInfoSyncer defines the method needed for validatorInfoProcessing
 type ValidatorInfoSyncer interface {
 	SyncMiniBlocks(headerHandler data.HeaderHandler) ([][]byte, data.BodyHandler, error)
-	SyncValidatorsInfo(bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
+	SyncValidatorsInfo(candidateHash string, bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
+	HasRetainedValidatorInfo(hash string) bool
+	RetainValidatorsInfoForCandidates(candidateHashes map[string]struct{})
 	IsInterfaceNil() bool
 }
 

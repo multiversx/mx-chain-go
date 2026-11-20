@@ -1130,7 +1130,8 @@ func TestTrigger_SupernovaEpochStartRecovery(t *testing.T) {
 		}
 		var syncCalls atomic.Int32
 		args.PeerMiniBlocksSyncer = &mock.ValidatorInfoSyncerStub{
-			SyncValidatorsInfoCalled: func(_ data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
+			SyncValidatorsInfoCalled: func(candidateHash string, _ data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
+				assert.Equal(t, string(metaHash), candidateHash)
 				syncCalls.Add(1)
 				return [][]byte{[]byte("missing-validator-info")}, nil, errors.New("missing validator info")
 			},
@@ -2575,13 +2576,37 @@ func TestTrigger_UpdateMissingValidatorsInfo(t *testing.T) {
 		epochStartTrigger.mutMissingValidatorsInfo.RUnlock()
 	})
 
-	t.Run("update missing validators when there are missing validators", func(t *testing.T) {
+	t.Run("found validator info is removed from the retry list even after pool eviction", func(t *testing.T) {
 		t.Parallel()
 
 		svi1 := &state.ShardValidatorInfo{PublicKey: []byte("x")}
 		svi2 := &state.ShardValidatorInfo{PublicKey: []byte("y")}
 
 		args := createMockShardEpochStartTriggerArguments()
+		cInPool := true
+		validatorsInfoPool := &testscommon.ShardedDataStub{
+			SearchFirstDataCalled: func(key []byte) (interface{}, bool) {
+				switch string(key) {
+				case "a":
+					return svi1, true
+				case "b":
+					return svi2, true
+				case "c":
+					return svi2, cInPool
+				default:
+					return nil, false
+				}
+			},
+		}
+		syncerArgs := createDefaultArguments()
+		syncerArgs.ValidatorsInfoPool = validatorsInfoPool
+		syncer, err := NewPeerMiniBlockSyncer(syncerArgs)
+		require.NoError(t, err)
+		body := &block.Body{MiniBlocks: []*block.MiniBlock{{Type: block.PeerBlock, TxHashes: [][]byte{[]byte("c")}}}}
+		_, _, err = syncer.SyncValidatorsInfo("candidate", body)
+		require.NoError(t, err)
+		cInPool = false
+		args.PeerMiniBlocksSyncer = syncer
 
 		args.DataPool = &dataRetrieverMock.PoolsHolderStub{
 			HeadersCalled: func() dataRetriever.HeadersPool {
@@ -2594,39 +2619,82 @@ func TestTrigger_UpdateMissingValidatorsInfo(t *testing.T) {
 				return &vic.ValidatorInfoCacherStub{}
 			},
 			ValidatorsInfoCalled: func() dataRetriever.ShardedDataCacherNotifier {
-				return &testscommon.ShardedDataStub{
-					SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
-						if bytes.Equal(key, []byte("a")) {
-							return svi1, true
-						}
-						if bytes.Equal(key, []byte("b")) {
-							return svi2, true
-						}
-
-						return nil, false
-					},
-				}
+				return validatorsInfoPool
 			},
 			ProofsCalled: func() dataRetriever.ProofsPool {
 				return &dataRetrieverMock.ProofsPoolMock{}
 			},
 		}
 
-		epochStartTrigger, _ := NewEpochStartTrigger(args)
+		epochStartTrigger, err := NewEpochStartTrigger(args)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, epochStartTrigger.Close()) })
 
 		epochStartTrigger.mutMissingValidatorsInfo.Lock()
 		epochStartTrigger.mapMissingValidatorsInfo["a"] = 1
 		epochStartTrigger.mapMissingValidatorsInfo["b"] = 1
 		epochStartTrigger.mapMissingValidatorsInfo["c"] = 1
+		epochStartTrigger.mapMissingValidatorsInfo["d"] = 1
 		epochStartTrigger.mutMissingValidatorsInfo.Unlock()
 
 		epochStartTrigger.updateMissingValidatorsInfo()
 
 		epochStartTrigger.mutMissingValidatorsInfo.RLock()
 		assert.Equal(t, 1, len(epochStartTrigger.mapMissingValidatorsInfo))
-		assert.Equal(t, uint32(1), epochStartTrigger.mapMissingValidatorsInfo["c"])
+		assert.Equal(t, uint32(1), epochStartTrigger.mapMissingValidatorsInfo["d"])
 		epochStartTrigger.mutMissingValidatorsInfo.RUnlock()
 	})
+}
+
+func TestTrigger_ActivatesWithValidatorInfoLargerThanPool(t *testing.T) {
+	t.Parallel()
+
+	metaHash := []byte("epoch-start")
+	meta := newEpochStartMetaForTest(1, 1, 1, nil)
+	peerBlock := &block.MiniBlock{Type: block.PeerBlock, TxHashes: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}
+	meta.MiniBlockHeaders = []block.MiniBlockHeader{{Type: block.PeerBlock, Hash: []byte("peer-block")}}
+	args := createHeldFinalTriggerArgs(map[string]data.HeaderHandler{string(metaHash): meta}, map[string]struct{}{string(metaHash): {}}, false)
+	args.Validity = 0
+	args.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, _ uint32) bool {
+			return flag == common.AndromedaFlag || flag == common.RefactorPeersMiniBlocksFlag
+		},
+	}
+
+	var notifyAdded func([]byte, interface{})
+	var pooledHash []byte
+	var pooledInfo *state.ShardValidatorInfo
+	validatorPool := &testscommon.ShardedDataStub{
+		RegisterOnAddedCalled: func(notify func([]byte, interface{})) { notifyAdded = notify },
+		SearchFirstDataCalled: func(hash []byte) (interface{}, bool) { return pooledInfo, bytes.Equal(hash, pooledHash) },
+	}
+	miniBlocksPool := &cache.CacherStub{
+		PeekCalled: func(key []byte) (interface{}, bool) { return peerBlock, string(key) == "peer-block" },
+	}
+	pools := args.DataPool.(*dataRetrieverMock.PoolsHolderStub)
+	pools.ValidatorsInfoCalled = func() dataRetriever.ShardedDataCacherNotifier { return validatorPool }
+	pools.MiniBlocksCalled = func() storage.Cacher { return miniBlocksPool }
+	syncer, err := NewPeerMiniBlockSyncer(ArgPeerMiniBlockSyncer{
+		MiniBlocksPool: miniBlocksPool, ValidatorsInfoPool: validatorPool, RequestHandler: args.RequestHandler,
+	})
+	require.NoError(t, err)
+	args.PeerMiniBlocksSyncer = syncer
+	tr, err := NewEpochStartTrigger(args)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, tr.Close()) })
+	// Drive retry polls explicitly so each entry arrives in a separate round.
+	tr.cancelFunc()
+	tr.receivedMetaBlock(meta, metaHash)
+	require.False(t, tr.IsEpochStart())
+
+	for i, hash := range peerBlock.TxHashes {
+		pooledHash, pooledInfo = hash, &state.ShardValidatorInfo{PublicKey: hash}
+		notifyAdded(hash, pooledInfo)
+		tr.updateMissingValidatorsInfo()
+		require.Equal(t, i == len(peerBlock.TxHashes)-1, tr.IsEpochStart())
+	}
+	require.Equal(t, metaHash, tr.EpochStartMetaHdrHash())
+	require.False(t, syncer.HasRetainedValidatorInfo("a"), "finalization should release the pending candidate")
 }
 
 func TestTrigger_AddMissingValidatorsInfo(t *testing.T) {

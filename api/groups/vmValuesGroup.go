@@ -25,7 +25,9 @@ const (
 	intPath    = "/int"
 	queryPath  = "/query"
 
-	maxCallValueLength = 40
+	// maxNumericValueLength is the maximum length of a numeric value literal received through the API. EGLD amounts
+	// have at most 27 digits (the genesis supply has 26), so longer literals are rejected before any big.Int conversion
+	maxNumericValueLength = 40
 )
 
 // vmValuesFacadeHandler defines the methods to be implemented by a facade for vm-values requests
@@ -180,7 +182,7 @@ func extractBlockCoordinates(context *gin.Context) (core.OptionalUint64, []byte,
 }
 
 func (vvg *vmValuesGroup) createSCQuery(request *VMValueRequest) (*process.SCQuery, error) {
-	if len(request.CallValue) > maxCallValueLength {
+	if len(request.CallValue) > maxNumericValueLength {
 		return nil, errors.ErrCallValueTooLong
 	}
 

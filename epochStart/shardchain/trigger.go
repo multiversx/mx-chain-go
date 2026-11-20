@@ -509,10 +509,17 @@ func (t *trigger) requestMissingValidatorsInfo(ctx context.Context) {
 
 		missingValidatorsInfo := make([][]byte, 0, len(t.mapMissingValidatorsInfo))
 		for hash, epoch := range t.mapMissingValidatorsInfo {
+			if t.peerMiniBlocksSyncer.HasRetainedValidatorInfo(hash) {
+				continue
+			}
 			missingValidatorsInfo = append(missingValidatorsInfo, []byte(hash))
 			log.Trace("trigger.requestMissingValidatorsInfo", "epoch", epoch, "hash", []byte(hash))
 		}
 		t.mutMissingValidatorsInfo.RUnlock()
+		if len(missingValidatorsInfo) == 0 {
+			t.updateMissingValidatorsInfo()
+			continue
+		}
 		log.Debug("trigger.requestMissingValidatorsInfo", "num missing validators info", len(missingValidatorsInfo))
 
 		go t.requestHandler.RequestValidatorsInfo(missingValidatorsInfo)
@@ -551,6 +558,10 @@ func (t *trigger) updateMissingMiniBlocks() {
 func (t *trigger) updateMissingValidatorsInfo() {
 	t.mutMissingValidatorsInfo.Lock()
 	for hash := range t.mapMissingValidatorsInfo {
+		if t.peerMiniBlocksSyncer.HasRetainedValidatorInfo(hash) {
+			delete(t.mapMissingValidatorsInfo, hash)
+			continue
+		}
 		_, isValidatorInfoFound := t.validatorInfoPool.SearchFirstData([]byte(hash))
 		if isValidatorInfoFound {
 			delete(t.mapMissingValidatorsInfo, hash)
@@ -2483,6 +2494,14 @@ func (t *trigger) updateTriggerFromMeta() {
 			t.addLastFinalizedHeaderRequest(currMetaInfo.hdr)
 		}
 	}
+
+	pendingCandidates := make(map[string]struct{}, len(sortedMetaInfo))
+	for _, candidate := range sortedMetaInfo {
+		if _, finalized := t.mapFinalizedEpochs[candidate.hdr.GetEpoch()]; !finalized {
+			pendingCandidates[candidate.hash] = struct{}{}
+		}
+	}
+	t.peerMiniBlocksSyncer.RetainValidatorsInfoForCandidates(pendingCandidates)
 }
 
 func (t *trigger) saveEpochStartMeta(metaHdr data.HeaderHandler) {
@@ -2617,7 +2636,7 @@ func (t *trigger) checkIfTriggerCanBeActivated(hash string, metaHdr data.HeaderH
 	}
 
 	if t.enableEpochsHandler.IsFlagEnabledInEpoch(common.RefactorPeersMiniBlocksFlag, metaHdr.GetEpoch()) {
-		missingValidatorsInfoHashes, validatorsInfo, err := t.peerMiniBlocksSyncer.SyncValidatorsInfo(blockBody)
+		missingValidatorsInfoHashes, validatorsInfo, err := t.peerMiniBlocksSyncer.SyncValidatorsInfo(hash, blockBody)
 		if err != nil {
 			t.addMissingValidatorsInfo(metaHdr.GetEpoch(), missingValidatorsInfoHashes)
 			log.Debug("checkIfTriggerCanBeActivated.SyncValidatorsInfo", "num missing validators info", len(missingValidatorsInfoHashes), "error", err)
@@ -2850,6 +2869,7 @@ func (t *trigger) SetProcessed(header data.HeaderHandler, _ data.BodyHandler) {
 	t.mapEpochStartHdrs = make(map[string]data.HeaderHandler)
 	t.mapFinalizedEpochs = make(map[uint32]string)
 	t.mapPreparedEpochStartHdrs = make(map[string]struct{})
+	t.peerMiniBlocksSyncer.RetainValidatorsInfoForCandidates(nil)
 
 	t.saveCurrentState(header.GetRound())
 
@@ -3068,6 +3088,7 @@ func (t *trigger) RevertStateToBlock(header data.HeaderHandler) error {
 	t.mapEpochStartHdrs = make(map[string]data.HeaderHandler)
 	t.mapFinalizedEpochs = make(map[uint32]string)
 	t.mapPreparedEpochStartHdrs = make(map[string]struct{})
+	t.peerMiniBlocksSyncer.RetainValidatorsInfoForCandidates(nil)
 	t.resetMissingPreparationData()
 	t.resetPendingEpochStartData()
 	var registered bool
@@ -3413,6 +3434,7 @@ func (t *trigger) Close() error {
 func (t *trigger) waitForTriggerCallbacks() {
 	t.mutTrigger.Lock()
 	defer t.mutTrigger.Unlock()
+	t.peerMiniBlocksSyncer.RetainValidatorsInfoForCandidates(nil)
 }
 
 // IsInterfaceNil returns true if underlying object is nil

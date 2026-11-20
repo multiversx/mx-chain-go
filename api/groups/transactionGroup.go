@@ -92,10 +92,17 @@ type transactionGroup struct {
 	mutFacade                  sync.RWMutex
 	txPoolResponses            *txPoolResponseSharer
 	txPoolResponseWriteTimeout time.Duration
+	sendMultipleLimits SendMultipleLimits
+}
+
+// SendMultipleLimits holds the limits applied to a single send-multiple request; 0 means unlimited
+type SendMultipleLimits struct {
+	MaxTransactions uint32
+	MaxBodyBytes    uint32
 }
 
 // NewTransactionGroup returns a new instance of transactionGroup
-func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, error) {
+func NewTransactionGroup(facade transactionFacadeHandler, sendMultipleLimits SendMultipleLimits) (*transactionGroup, error) {
 	if check.IfNil(facade) {
 		return nil, fmt.Errorf("%w for transaction group", errors.ErrNilFacadeHandler)
 	}
@@ -105,6 +112,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 		baseGroup:                  &baseGroup{},
 		txPoolResponses:            newTxPoolResponseSharer(txPoolResponseMaxWait),
 		txPoolResponseWriteTimeout: txPoolResponseWriteTimeout,
+		sendMultipleLimits: sendMultipleLimits,
 	}
 
 	endpoints := []*shared.EndpointHandlerData{
@@ -255,15 +263,14 @@ type TxResponse struct {
 }
 
 func (tg *transactionGroup) simulateSCR(c *gin.Context) {
-	var scr = smartContractResult.SmartContractResult{}
-	err := c.ShouldBindJSON(&scr)
+	scr, err := decodeSCRCostRequest(c)
 	if err != nil {
 		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
 	start := time.Now()
-	executionResults, err := tg.getFacade().SimulateSCRExecutionCost(&scr)
+	executionResults, err := tg.getFacade().SimulateSCRExecutionCost(scr)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: SimulateSCRExecution")
 	if err != nil {
 		c.JSON(
@@ -428,8 +435,10 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 
 // sendMultipleTransactions will receive a number of transactions and will propagate them for processing
 func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
-	var ftxs []transaction.FrontendTransaction
-	err := c.ShouldBindJSON(&ftxs)
+	if tg.sendMultipleLimits.MaxBodyBytes > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, int64(tg.sendMultipleLimits.MaxBodyBytes))
+	}
+	ftxs, err := decodeSendMultipleTransactions(c.Request.Body, tg.sendMultipleLimits.MaxTransactions)
 	if err != nil {
 		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return

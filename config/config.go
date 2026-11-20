@@ -546,6 +546,8 @@ type WebServerAntifloodConfig struct {
 	MaxBytesInPoolResponse             uint64
 	VMQueryMaxNumArgs                  uint32
 	MaxRequestBodySizeInBytes          uint32
+	MaxTransactionsPerSendMultiple     uint32
+	MaxSendMultipleBodyBytes           uint32
 	VmQueryDelayAfterStartInSec        uint32
 	EndpointsThrottlers                []EndpointsThrottlersConfig
 }
