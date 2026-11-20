@@ -561,3 +561,17 @@ func TestEnableEpochsHandler_IsInterfaceNil(t *testing.T) {
 	handler, _ = NewEnableEpochsHandler(createEnableEpochsConfig(), &epochNotifier.EpochNotifierStub{})
 	require.False(t, handler.IsInterfaceNil())
 }
+
+func TestEnableEpochsHandler_RequireDelegationOwnerFunds(t *testing.T) {
+	cfg := createEnableEpochsConfig()
+	cfg.RequireDelegationOwnerFundsEnableEpoch = 200
+	handler, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
+	require.NoError(t, err)
+	require.True(t, handler.IsFlagDefined(common.RequireDelegationOwnerFundsFlag))
+	require.Equal(t, uint32(200), handler.GetActivationEpoch(common.RequireDelegationOwnerFundsFlag))
+	for _, epoch := range []uint32{199, 200, 201, 199} {
+		handler.EpochConfirmed(epoch, 0)
+		require.Equal(t, epoch >= 200, handler.IsFlagEnabled(common.RequireDelegationOwnerFundsFlag))
+		require.Equal(t, epoch >= 200, handler.IsFlagEnabledInEpoch(common.RequireDelegationOwnerFundsFlag, epoch))
+	}
+}

@@ -62,7 +62,8 @@ func (rlm *responseLoggerMiddleware) IsInterfaceNil() bool {
 func (rlm *responseLoggerMiddleware) logRequestAndResponse(c *gin.Context, duration time.Duration, status int, response string) {
 	request := "n/a"
 
-	if c.Request.Body != nil {
+	isLogRequest := c.Request.Method == http.MethodGet && c.FullPath() == "/log"
+	if c.Request.Body != nil && !isLogRequest {
 		reqBody := c.Request.Body
 		reqBodyBytes, err := io.ReadAll(reqBody)
 		if err != nil {
@@ -121,6 +122,10 @@ func removeWhitespacesFromString(str string) string {
 type bodyWriter struct {
 	gin.ResponseWriter
 	body *bytes.Buffer
+}
+
+func (w bodyWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (w bodyWriter) Write(b []byte) (int, error) {

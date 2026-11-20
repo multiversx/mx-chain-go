@@ -1375,6 +1375,7 @@ const (
 	FullShardDataValidationFlag                         core.EnableEpochFlag = "FullShardDataValidationFlag"
 	ConsumedGasInEconomicsFlag                          core.EnableEpochFlag = "ConsumedGasInEconomicsFlag"
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
+	RequireDelegationOwnerFundsFlag                     core.EnableEpochFlag = "RequireDelegationOwnerFundsFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
 	// FixRawHooksCopyGasLimitsFlag activates per-byte copy gas metering for raw VM hooks

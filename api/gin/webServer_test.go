@@ -111,6 +111,10 @@ func TestWebServer_StartHttpServer(t *testing.T) {
 
 		err := ws.StartHttpServer()
 		require.Nil(t, err)
+		server := ws.httpServer.(*httpServer).server.(*http.Server)
+		require.Equal(t, readRequestTimeout, server.ReadTimeout)
+		require.Equal(t, readHeaderTimeout, server.ReadHeaderTimeout)
+		require.Equal(t, readHeaderTimeout, server.IdleTimeout)
 
 		time.Sleep(2 * time.Second)
 
@@ -228,4 +232,32 @@ func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T)
 	require.NoError(t, err)
 
 	assert.Equal(t, len(limitersWithout)+1, len(limitersWith))
+}
+
+func TestWebServer_MiddlewareOrderKeepsTransfersOutsideSlots(t *testing.T) {
+	t.Parallel()
+
+	for _, antiflood := range []bool{true, false} {
+		args := createMockArgsNewWebServer()
+		args.AntiFloodConfig.WebServerAntifloodEnabled = antiflood
+		ws, err := NewGinWebServerHandler(args)
+		require.NoError(t, err)
+		processors, err := ws.createMiddlewareLimiters()
+		require.NoError(t, err)
+		if ws.cancelFunc != nil {
+			ws.cancelFunc()
+		}
+		names := make([]string, 0, len(processors))
+		for _, processor := range processors {
+			names = append(names, fmt.Sprintf("%T", processor))
+		}
+		expected := []string{"*middleware.trieOperationsTransport", "*middleware.sourceThrottler", "*middleware.responseTransfer",
+			"*middleware.requestBodyBuffer", "*middleware.globalThrottler", "*middleware.trieOperationsThrottler",
+			"*middleware.responseLoggerMiddleware"}
+		if !antiflood {
+			expected = []string{"*middleware.trieOperationsTransport", "*middleware.responseTransfer",
+				"*middleware.requestBodyBuffer", "*middleware.trieOperationsThrottler", "*middleware.responseLoggerMiddleware"}
+		}
+		require.Equal(t, expected, names)
+	}
 }

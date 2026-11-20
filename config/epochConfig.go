@@ -140,6 +140,7 @@ type EnableEpochs struct {
 	FullShardDataValidationEnableEpoch                       uint32
 	ConsumedGasInEconomicsFixEnableEpoch                     uint32
 	AttributeExtraGasUsageEnableEpoch                        uint32
+	RequireDelegationOwnerFundsEnableEpoch                   uint32
 	FixCorrectSmallIntAndGasLimitsEnableEpoch                uint32
 	OutputRollbackOnDestContextEnableEpoch                   uint32
 	FixRawHooksCopyGasLimitsEnableEpoch                      uint32

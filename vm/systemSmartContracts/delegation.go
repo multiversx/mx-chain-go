@@ -129,6 +129,7 @@ func NewDelegationSystemSC(args ArgsNewDelegation) (*delegation, error) {
 		common.FixDelegationChangeOwnerOnAccountFlag,
 		common.MultiClaimOnDelegationFlag,
 		common.FixSystemSCsResourceLimitsFlag,
+		common.RequireDelegationOwnerFundsFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -1211,6 +1212,20 @@ func (d *delegation) removeNodes(args *vmcommon.ContractCallInput) vmcommon.Retu
 	return vmcommon.Ok
 }
 
+func (d *delegation) checkOwnerFundsForNodeActivation() error {
+	if !d.enableEpochsHandler.IsFlagEnabled(common.RequireDelegationOwnerFundsFlag) {
+		return nil
+	}
+	cfg, err := d.getDelegationContractConfig()
+	if err != nil {
+		return err
+	}
+	if cfg.InitialOwnerFunds == nil || cfg.InitialOwnerFunds.Sign() <= 0 {
+		return vm.ErrNotEnoughInitialOwnerFunds
+	}
+	return nil
+}
+
 func (d *delegation) stakeNodes(args *vmcommon.ContractCallInput) vmcommon.ReturnCode {
 	returnCode := d.checkOwnerCallValueGasAndDuplicates(args)
 	if returnCode != vmcommon.Ok {
@@ -1219,6 +1234,10 @@ func (d *delegation) stakeNodes(args *vmcommon.ContractCallInput) vmcommon.Retur
 	if len(args.Arguments) == 0 {
 		d.eei.AddReturnMessage("not enough arguments")
 		return vmcommon.FunctionWrongSignature
+	}
+	if err := d.checkOwnerFundsForNodeActivation(); err != nil {
+		d.eei.AddReturnMessage(err.Error())
+		return vmcommon.UserError
 	}
 	status, err := d.getDelegationStatus()
 	if err != nil {
@@ -1367,6 +1386,10 @@ func (d *delegation) reStakeUnStakedNodes(args *vmcommon.ContractCallInput) vmco
 	if len(args.Arguments) == 0 {
 		d.eei.AddReturnMessage("not enough arguments")
 		return vmcommon.FunctionWrongSignature
+	}
+	if err := d.checkOwnerFundsForNodeActivation(); err != nil {
+		d.eei.AddReturnMessage(err.Error())
+		return vmcommon.UserError
 	}
 	status, err := d.getDelegationStatus()
 	if err != nil {

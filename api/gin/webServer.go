@@ -27,6 +27,7 @@ var log = logger.GetOrCreate("api/gin")
 
 const prometheusMetricsRoute = "/debug/metrics/prometheus"
 const readHeaderTimeout = 10 * time.Second
+const readRequestTimeout = 10 * time.Second
 
 // ArgsNewWebServer holds the arguments needed to create a new instance of webServer
 type ArgsNewWebServer struct {
@@ -135,6 +136,8 @@ func (ws *webServer) StartHttpServer() error {
 		Addr:              ws.facade.RestApiInterface(),
 		Handler:           engine,
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readRequestTimeout,
+		IdleTimeout:       readHeaderTimeout,
 	}
 	log.Debug("creating gin web sever", "interface", ws.facade.RestApiInterface())
 	ws.httpServer, err = NewHttpServer(server)
@@ -267,7 +270,14 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		go ws.sourceLimiterReset(ctx, sourceLimiter)
 
 		middlewares = append(middlewares, sourceLimiter)
+	}
 
+	middlewares = append(middlewares,
+		middleware.NewResponseTransfer(ws.antiFloodConfig.TransferLimits),
+		middleware.NewRequestBodyBuffer(ws.antiFloodConfig.TransferLimits),
+	)
+
+	if ws.antiFloodConfig.WebServerAntifloodEnabled {
 		globalLimiter, err := middleware.NewGlobalThrottler(ws.antiFloodConfig.SimultaneousRequests)
 		if err != nil {
 			return nil, err

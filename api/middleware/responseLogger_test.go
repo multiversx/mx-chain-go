@@ -191,3 +191,23 @@ func TestResponseLoggerMiddleware_WriteDeadlineReachesTheConnection(t *testing.T
 	_ = resp.Body.Close()
 	assert.Nil(t, <-chDeadlineErr)
 }
+
+func TestResponseLoggerMiddleware_LogRequestDoesNotReadBody(t *testing.T) {
+	t.Parallel()
+	middleware := NewResponseLoggerMiddleware(0)
+	var logged bool
+	middleware.printRequestFunc = func(_ string, path string, _ time.Duration, status int, request string, _ string) {
+		logged = true
+		assert.Equal(t, "/log", path)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "n/a", request)
+	}
+	engine := gin.New()
+	engine.Use(middleware.MiddlewareHandlerFunc())
+	engine.GET("/log", func(c *gin.Context) { c.Status(http.StatusBadRequest) })
+	body := strings.NewReader("unconsumed")
+	request := httptest.NewRequest(http.MethodGet, "/log", body)
+	engine.ServeHTTP(httptest.NewRecorder(), request)
+	assert.True(t, logged)
+	assert.Equal(t, len("unconsumed"), body.Len())
+}
