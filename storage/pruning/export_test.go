@@ -14,6 +14,34 @@ func (pd *persisterData) GetIsClosed() bool {
 	return pd.getIsClosed()
 }
 
+// GetPath -
+func (pd *persisterData) GetPath() string {
+	return pd.path
+}
+
+// GetPersister -
+func (pd *persisterData) GetPersister() storage.Persister {
+	return pd.getPersister()
+}
+
+// AcquirePersisterInEpoch -
+func (ps *PruningStorer) AcquirePersisterInEpoch(epoch uint32) (storage.Persister, func(), error) {
+	return ps.acquirePersisterInEpoch(epoch)
+}
+
+// GetOnDemandState returns if the persister of the provided epoch is opened on demand and its number of users
+func (ps *PruningStorer) GetOnDemandState(epoch uint32) (bool, int) {
+	ps.lock.RLock()
+	defer ps.lock.RUnlock()
+
+	pd, ok := ps.persistersMapByEpoch[epoch]
+	if !ok {
+		return false, 0
+	}
+
+	return pd.isOpenedOnDemand, pd.numUsers
+}
+
 // NewEmptyPruningStorer -
 func NewEmptyPruningStorer() *PruningStorer {
 	return &PruningStorer{

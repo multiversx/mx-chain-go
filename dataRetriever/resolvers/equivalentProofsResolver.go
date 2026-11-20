@@ -95,7 +95,7 @@ func checkArgEquivalentProofsResolver(args ArgEquivalentProofsResolver) error {
 func (res *equivalentProofsResolver) ProcessReceivedMessage(message p2p.MessageP2P, fromConnectedPeer core.PeerID, source p2p.MessageHandler) (msg []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			logTrieNodes.Error("panic recovered", "peer", fromConnectedPeer, "panic", r, "stack", string(debug.Stack()))
+			log.Error("panic recovered", "peer", fromConnectedPeer, "panic", r, "stack", string(debug.Stack()))
 			err = fmt.Errorf("panic in equivalentProofsResolver.ProcessReceivedMessage: %v", r)
 		}
 	}()

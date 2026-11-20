@@ -33,6 +33,8 @@ const maxNumEpochsToKeepIfAShardIsStuck = 5
 // it is useful for checking if any metablock of this kind is received
 const epochForDefaultEpochPrepareHdr = math.MaxUint32 - 7
 
+var errPersisterNotFound = errors.New("persister not found")
+
 // persisterData structure is used so the persister and its path can be kept in the same place
 type persisterData struct {
 	persister storage.Persister
@@ -40,6 +42,11 @@ type persisterData struct {
 	epoch     uint32
 	isClosed  bool
 	sync.RWMutex
+
+	// isOpenedOnDemand and numUsers are guarded by the PruningStorer lock; a persister opened on demand is
+	// not active and is closed when its last user releases it
+	isOpenedOnDemand bool
+	numUsers         int
 }
 
 func (pd *persisterData) getIsClosed() bool {
@@ -419,27 +426,16 @@ func (ps *PruningStorer) PutInEpoch(key, data []byte, epoch uint32) error {
 
 	ps.cacher.Put(key, data, len(data))
 
-	ps.lock.RLock()
-	pd, exists := ps.persistersMapByEpoch[epoch]
-	ps.lock.RUnlock()
-	if !exists {
+	persister, release, err := ps.acquirePersisterInEpoch(epoch)
+	if errors.Is(err, errPersisterNotFound) {
 		return fmt.Errorf("put in epoch: persister for epoch %d not found", epoch)
 	}
-
-	persister, closePersister, err := ps.createAndInitPersisterIfClosedProtected(pd)
 	if err != nil {
 		return err
 	}
-	defer closePersister()
+	defer release()
 
 	return ps.doPutInPersister(key, data, persister, epoch)
-}
-
-func (ps *PruningStorer) createAndInitPersisterIfClosedProtected(pd *persisterData) (storage.Persister, func(), error) {
-	ps.lock.Lock()
-	defer ps.lock.Unlock()
-
-	return ps.createAndInitPersisterIfClosedUnprotected(pd)
 }
 
 func (ps *PruningStorer) createAndInitPersisterIfClosedUnprotected(pd *persisterData) (storage.Persister, func(), error) {
@@ -475,6 +471,85 @@ func (ps *PruningStorer) createAndInitPersister(pd *persisterData) (storage.Pers
 	pd.setPersisterAndIsClosed(persister, false)
 
 	return persister, closeFunc, nil
+}
+
+// acquirePersisterInEpoch returns the persister of the provided epoch, opening it if it is closed.
+// A persister opened here is shared by all concurrent callers and is closed by the last one releasing it, unless it
+// became active in the meantime. The returned release function must be called once the persister is no longer used.
+func (ps *PruningStorer) acquirePersisterInEpoch(epoch uint32) (storage.Persister, func(), error) {
+	ps.lock.RLock()
+	pd, exists := ps.persistersMapByEpoch[epoch]
+	if exists && !pd.getIsClosed() && !pd.isOpenedOnDemand {
+		persister := pd.getPersister()
+		ps.lock.RUnlock()
+
+		return persister, func() {}, nil
+	}
+	ps.lock.RUnlock()
+
+	ps.lock.Lock()
+	defer ps.lock.Unlock()
+
+	// the persister has to be searched again, as it might have been removed meanwhile
+	pd, exists = ps.persistersMapByEpoch[epoch]
+	if !exists {
+		return nil, nil, errPersisterNotFound
+	}
+
+	if pd.getIsClosed() {
+		persister, err := ps.persisterFactory.Create(pd.path)
+		if err != nil {
+			log.Warn("acquirePersisterInEpoch: cannot open persister", "id", ps.identifier, "epoch", epoch, "error", err.Error())
+			return nil, nil, err
+		}
+
+		pd.setPersisterAndIsClosed(persister, false)
+		pd.isOpenedOnDemand = true
+	}
+
+	if !pd.isOpenedOnDemand {
+		return pd.getPersister(), func() {}, nil
+	}
+
+	pd.numUsers++
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			ps.releasePersisterOpenedOnDemand(pd)
+		})
+	}
+
+	return pd.getPersister(), release, nil
+}
+
+func (ps *PruningStorer) releasePersisterOpenedOnDemand(pd *persisterData) {
+	ps.lock.Lock()
+	defer ps.lock.Unlock()
+
+	pd.numUsers--
+	if pd.numUsers > 0 {
+		return
+	}
+
+	ps.closePersisterOpenedOnDemandUnprotected(pd)
+}
+
+// closePersisterOpenedOnDemandUnprotected closes the provided persister if it was opened on demand, regardless of its
+// current users, which will get a closed DB error
+func (ps *PruningStorer) closePersisterOpenedOnDemandUnprotected(pd *persisterData) {
+	if !pd.isOpenedOnDemand {
+		return
+	}
+	pd.isOpenedOnDemand = false
+
+	if pd.getIsClosed() {
+		return
+	}
+
+	err := pd.Close()
+	if err != nil {
+		log.Warn("cannot close persister opened on demand", "id", ps.identifier, "epoch", pd.epoch, "error", err.Error())
+	}
 }
 
 // Get searches the key in the cache. In case it is not found, the key may be in the db.
@@ -564,21 +639,17 @@ func (ps *PruningStorer) GetFromEpoch(key []byte, epoch uint32) ([]byte, error) 
 		return v.([]byte), nil
 	}
 
-	ps.lock.RLock()
-	pd, exists := ps.persistersMapByEpoch[epoch]
-	ps.lock.RUnlock()
-	if !exists {
+	persister, release, err := ps.acquirePersisterInEpoch(epoch)
+	if errors.Is(err, errPersisterNotFound) {
 		return nil, fmt.Errorf("key %s not found in %s",
 			hex.EncodeToString(key), ps.identifier)
 	}
-
-	persister, closePersister, err := ps.createAndInitPersisterIfClosedProtected(pd)
 	if err != nil {
 		return nil, err
 	}
-	defer closePersister()
+	defer release()
 
-	ps.stateStatsHandler.IncrPersister(pd.epoch)
+	ps.stateStatsHandler.IncrPersister(epoch)
 
 	res, err := persister.Get(key)
 	if err == nil {
@@ -597,21 +668,17 @@ func (ps *PruningStorer) GetFromEpoch(key []byte, epoch uint32) ([]byte, error) 
 
 // GetBulkFromEpoch will return a slice of keys only in the persister for the given epoch
 func (ps *PruningStorer) GetBulkFromEpoch(keys [][]byte, epoch uint32) ([]data.KeyValuePair, error) {
-	ps.lock.RLock()
-	pd, exists := ps.persistersMapByEpoch[epoch]
-	ps.lock.RUnlock()
-	if !exists {
+	persisterToRead, release, err := ps.acquirePersisterInEpoch(epoch)
+	if errors.Is(err, errPersisterNotFound) {
 		log.Warn("get from removed persister",
 			"id", ps.identifier,
 			"epoch", epoch)
 		return nil, errors.New("persister does not exist")
 	}
-
-	persisterToRead, closePersister, err := ps.createAndInitPersisterIfClosedProtected(pd)
 	if err != nil {
 		return nil, err
 	}
-	defer closePersister()
+	defer release()
 
 	results := make([]data.KeyValuePair, 0, len(keys))
 	for _, key := range keys {
@@ -623,7 +690,7 @@ func (ps *PruningStorer) GetBulkFromEpoch(keys [][]byte, epoch uint32) ([]data.K
 			continue
 		}
 
-		ps.stateStatsHandler.IncrPersister(pd.epoch)
+		ps.stateStatsHandler.IncrPersister(epoch)
 		res, errGet := persisterToRead.Get(key)
 		if errGet != nil {
 			log.Warn("cannot get from persister",
@@ -1012,19 +1079,26 @@ func (ps *PruningStorer) changeEpochWithExisting(epoch uint32) error {
 		persisters = append(persisters, p)
 	}
 
+	openedPersisters := make([]*persisterData, 0, len(persisters))
 	for _, p := range persisters {
 		if p.getIsClosed() {
 			db, errCreate := ps.persisterFactory.Create(p.path)
 			if errCreate != nil {
+				ps.closePersistersOfFailedTransition(openedPersisters)
 				return errCreate
 			}
 
 			p.setPersisterAndIsClosed(db, false)
+			openedPersisters = append(openedPersisters, p)
 		}
 
 		activePersisters = append(activePersisters, p)
 	}
 
+	// the transition succeeded, so the active persisters are no longer closed by the users that opened them on demand
+	for _, p := range activePersisters {
+		p.isOpenedOnDemand = false
+	}
 	ps.activePersisters = activePersisters
 
 	return nil
@@ -1042,20 +1116,46 @@ func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 	}
 
 	reOpenedPersisters := make([]*persisterData, 0)
+	openedPersisters := make([]*persisterData, 0, len(persisters))
 	for _, p := range persisters {
+		if p.isOpenedOnDemand {
+			// already open, but not active: it becomes active once the whole extension succeeds
+			reOpenedPersisters = append(reOpenedPersisters, p)
+			continue
+		}
+
 		if p.getIsClosed() {
 			persister, err := ps.persisterFactory.Create(p.path)
 			if err != nil {
+				ps.closePersistersOfFailedTransition(openedPersisters)
 				return err
 			}
-			reOpenedPersisters = append(reOpenedPersisters, p)
 			p.setPersisterAndIsClosed(persister, false)
+			openedPersisters = append(openedPersisters, p)
+			reOpenedPersisters = append(reOpenedPersisters, p)
 		}
 	}
 
+	// the extension succeeded, so the persisters opened on demand are no longer closed by their on demand users
+	for _, p := range reOpenedPersisters {
+		p.isOpenedOnDemand = false
+	}
 	ps.activePersisters = append(ps.activePersisters, reOpenedPersisters...)
 
 	return nil
+}
+
+// closePersistersOfFailedTransition closes the persisters opened by an epoch transition that failed before making
+// them active. The persisters opened on demand are not among them, so they stay owned by their on demand users.
+// should be called under mutex protection
+func (ps *PruningStorer) closePersistersOfFailedTransition(openedPersisters []*persisterData) {
+	for _, p := range openedPersisters {
+		err := p.Close()
+		if err != nil {
+			log.Warn("cannot close persister opened by a failed epoch transition",
+				"id", ps.identifier, "epoch", p.epoch, "error", err.Error())
+		}
+	}
 }
 
 // should be called under mutex protection
@@ -1092,7 +1192,12 @@ func (ps *PruningStorer) closeAndDestroyPersisters(epoch uint32) error {
 
 	for _, epochToRemove := range epochsToRemove {
 		persisterToRemove := ps.persistersMapByEpoch[epochToRemove]
-		if ps.customDatabaseRemover.ShouldRemove(persisterToRemove.path, epochToRemove) {
+		shouldDestroy := ps.customDatabaseRemover.ShouldRemove(persisterToRemove.path, epochToRemove)
+		if shouldDestroy || shouldRemoveFromMapDueToOldData {
+			// a persister opened on demand must be closed before it is destroyed or dropped from the map
+			ps.closePersisterOpenedOnDemandUnprotected(persisterToRemove)
+		}
+		if shouldDestroy {
 			log.Debug("destroying persister", "path", persisterToRemove.path)
 			err := persisterToRemove.getPersister().DestroyClosed()
 			if err != nil {
