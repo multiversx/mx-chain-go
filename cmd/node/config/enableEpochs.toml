@@ -397,6 +397,21 @@
     # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
     FixRawHooksCopyGasLimitsEnableEpoch = 2
 
+    # OpcodeV1_1EnableEpoch represents the epoch when opcodeV1.1 is enabled
+    OpcodeV1_1EnableEpoch = 2
+
+    # DisallowStartFunctionEnableEpoch represents the epoch when start function is disallowed
+    DisallowStartFunctionEnableEpoch = 2
+
+    # DisallowRefParamsEnableEpoch represents the epoch when reference parameters are disallowed
+    DisallowRefParamsEnableEpoch = 2
+
+    # MeterLocalsPerFunctionEnableEpoch represents the epoch when metering locals per function is enabled
+    MeterLocalsPerFunctionEnableEpoch = 2
+
+    # StackModelV1EnableEpoch represents the epoch when stack model v1 is enabled
+    StackModelV1EnableEpoch = 2
+
     # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
     FixSystemSCsResourceLimitsEnableEpoch = 2
 
