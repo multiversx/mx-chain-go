@@ -234,7 +234,7 @@ func (bicf *baseInterceptorsContainerFactory) generateTxInterceptors() error {
 	interceptorSlice := make([]process.Interceptor, noOfShards)
 
 	for idx := uint32(0); idx < noOfShards; idx++ {
-		identifierTx := factory.TransactionTopic + shardC.CommunicationIdentifier(idx)
+		identifierTx := factory.GossipTopics().Transactions.To(shardC, idx)
 
 		isCrossShard := idx != shardC.SelfId()
 		interceptor, err := bicf.createOneTxInterceptor(identifierTx, isCrossShard)
@@ -247,7 +247,7 @@ func (bicf *baseInterceptorsContainerFactory) generateTxInterceptors() error {
 	}
 
 	// tx interceptor for metachain topic
-	identifierTx := factory.TransactionTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierTx := factory.GossipTopics().Transactions.To(shardC, core.MetachainShardId)
 
 	isCrossShard := core.MetachainShardId != shardC.SelfId()
 	interceptor, err := bicf.createOneTxInterceptor(identifierTx, isCrossShard)
@@ -476,7 +476,7 @@ func (bicf *baseInterceptorsContainerFactory) generateHeaderInterceptors() error
 	}
 
 	// compose header shard topic, for example: shardBlocks_0_META
-	identifierHdr := factory.ShardBlocksTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierHdr := factory.GossipTopics().ShardHeaders.To(shardC, core.MetachainShardId)
 
 	interceptedDataVerifier, err := bicf.interceptedDataVerifierFactory.Create(identifierHdr)
 	if err != nil {
@@ -519,7 +519,7 @@ func (bicf *baseInterceptorsContainerFactory) generateMiniBlocksInterceptors() e
 	interceptorsSlice := make([]process.Interceptor, noOfShards+2)
 
 	for idx := uint32(0); idx < noOfShards; idx++ {
-		identifierMiniBlocks := factory.MiniBlocksTopic + shardC.CommunicationIdentifier(idx)
+		identifierMiniBlocks := factory.GossipTopics().MiniBlocks.To(shardC, idx)
 
 		isCrossShard := idx != shardC.SelfId()
 		interceptor, err := bicf.createOneMiniBlocksInterceptor(identifierMiniBlocks, isCrossShard)
@@ -531,7 +531,7 @@ func (bicf *baseInterceptorsContainerFactory) generateMiniBlocksInterceptors() e
 		interceptorsSlice[int(idx)] = interceptor
 	}
 
-	identifierMiniBlocks := factory.MiniBlocksTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierMiniBlocks := factory.GossipTopics().MiniBlocks.To(shardC, core.MetachainShardId)
 
 	isCrossShard := core.MetachainShardId != shardC.SelfId()
 	interceptor, err := bicf.createOneMiniBlocksInterceptor(identifierMiniBlocks, isCrossShard)
@@ -542,7 +542,7 @@ func (bicf *baseInterceptorsContainerFactory) generateMiniBlocksInterceptors() e
 	keys[noOfShards] = identifierMiniBlocks
 	interceptorsSlice[noOfShards] = interceptor
 
-	identifierAllShardsMiniBlocks := factory.MiniBlocksTopic + shardC.CommunicationIdentifier(core.AllShardId)
+	identifierAllShardsMiniBlocks := factory.GossipTopics().MiniBlocksToAll.To(shardC, core.AllShardId)
 
 	allShardsMiniBlocksInterceptor, err := bicf.createOneMiniBlocksInterceptor(identifierAllShardsMiniBlocks, true)
 	if err != nil {
@@ -640,7 +640,7 @@ func (bicf *baseInterceptorsContainerFactory) createCache() (storage.Cacher, err
 // ------- MetachainHeader interceptors
 
 func (bicf *baseInterceptorsContainerFactory) generateMetachainHeaderInterceptors() error {
-	identifierHdr := factory.MetachainBlocksTopic
+	identifierHdr := factory.GossipTopics().MetachainBlocks
 
 	argsInterceptedMetaHeaderFactory := interceptorFactory.ArgInterceptedMetaHeaderFactory{
 		ArgInterceptedDataFactory: *bicf.argInterceptorFactory,
@@ -764,7 +764,7 @@ func (bicf *baseInterceptorsContainerFactory) generateUnsignedTxsInterceptors() 
 	interceptorsSlice := make([]process.Interceptor, noOfShards, noOfShards+1)
 
 	for idx := uint32(0); idx < noOfShards; idx++ {
-		identifierScr := factory.UnsignedTransactionTopic + shardC.CommunicationIdentifier(idx)
+		identifierScr := factory.GossipTopics().UnsignedTransactions.To(shardC, idx)
 		isCrossShard := idx != shardC.SelfId()
 		interceptor, err := bicf.createOneUnsignedTxInterceptor(identifierScr, isCrossShard)
 		if err != nil {
@@ -775,7 +775,7 @@ func (bicf *baseInterceptorsContainerFactory) generateUnsignedTxsInterceptors() 
 		interceptorsSlice[int(idx)] = interceptor
 	}
 
-	identifierScr := factory.UnsignedTransactionTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierScr := factory.GossipTopics().UnsignedTransactions.To(shardC, core.MetachainShardId)
 	isCrossShard := core.MetachainShardId != shardC.SelfId()
 	interceptor, err := bicf.createOneUnsignedTxInterceptor(identifierScr, isCrossShard)
 	if err != nil {
@@ -791,7 +791,7 @@ func (bicf *baseInterceptorsContainerFactory) generateUnsignedTxsInterceptors() 
 // ------- PeerAuthentication interceptor
 
 func (bicf *baseInterceptorsContainerFactory) generatePeerAuthenticationInterceptor() error {
-	identifierPeerAuthentication := common.PeerAuthenticationTopic
+	identifierPeerAuthentication := factory.GossipTopics().PeerAuthentication
 
 	internalMarshaller := bicf.argInterceptorFactory.CoreComponents.InternalMarshalizer()
 	argProcessor := processor.ArgPeerAuthenticationInterceptorProcessor{
@@ -847,7 +847,7 @@ func (bicf *baseInterceptorsContainerFactory) generatePeerAuthenticationIntercep
 
 func (bicf *baseInterceptorsContainerFactory) generateHeartbeatInterceptor() error {
 	shardC := bicf.shardCoordinator
-	identifierHeartbeat := common.HeartbeatV2Topic + shardC.CommunicationIdentifier(shardC.SelfId())
+	identifierHeartbeat := factory.GossipTopics().Heartbeat.To(shardC, shardC.SelfId())
 
 	interceptor, err := bicf.createHeartbeatV2Interceptor(identifierHeartbeat, bicf.dataPool.Heartbeats(), bicf.mainPeerShardMapper)
 	if err != nil {
@@ -906,7 +906,7 @@ func (bicf *baseInterceptorsContainerFactory) createHeartbeatV2Interceptor(
 // ------- PeerShard interceptor
 
 func (bicf *baseInterceptorsContainerFactory) generatePeerShardInterceptor() error {
-	identifier := common.ConnectionTopic
+	identifier := factory.GossipTopics().Connection
 
 	interceptor, err := bicf.createPeerShardInterceptor(identifier, bicf.mainPeerShardMapper)
 	if err != nil {
@@ -960,7 +960,7 @@ func (bicf *baseInterceptorsContainerFactory) createPeerShardInterceptor(
 }
 
 func (bicf *baseInterceptorsContainerFactory) generateValidatorInfoInterceptor() error {
-	identifier := common.ValidatorInfoTopic
+	identifier := factory.GossipTopics().ValidatorInfo
 
 	interceptedValidatorInfoFactory, err := interceptorFactory.NewInterceptedValidatorInfoDataFactory(*bicf.argInterceptorFactory)
 	if err != nil {
