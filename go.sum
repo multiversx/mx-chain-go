@@ -433,8 +433,8 @@ github.com/multiformats/go-varint v0.1.0 h1:i2wqFp4sdl3IcIxfAonHQV9qU5OsZ4Ts9IOo
 github.com/multiformats/go-varint v0.1.0/go.mod h1:5KVAVXegtfmNQQm/lCY+ATvDzvJJhSkUlGQV9wgObdI=
 github.com/multiversx/concurrent-map v0.1.4 h1:hdnbM8VE4b0KYJaGY5yJS2aNIW9TFFsUYwbO0993uPI=
 github.com/multiversx/concurrent-map v0.1.4/go.mod h1:8cWFRJDOrWHOTNSqgYCUvwT7c7eFQ4U2vKMOp4A/9+o=
-github.com/multiversx/mx-chain-communication-go v1.4.1 h1:rM0pTHFJYOCtO7x6O9LUIPkFgVrUNbVGwJvzp/apfbE=
-github.com/multiversx/mx-chain-communication-go v1.4.1/go.mod h1:MouVOCFBj6h0MS5MLGL+Ez46B3lkWd+Liqx8xpt63Gc=
+github.com/multiversx/mx-chain-communication-go-ghsa-vcp6-8r29-jjfm v1.4.2-0.20261119150916-2644f86669d8 h1:Y3UY1uWVEq4JA1iStYD7IcX9Zyp5Vc6EZWJRyErWILk=
+github.com/multiversx/mx-chain-communication-go-ghsa-vcp6-8r29-jjfm v1.4.2-0.20261119150916-2644f86669d8/go.mod h1:yMunSZso07KgbsLg8+xMtaaH1a8fOHRDM1VWPiytDig=
 github.com/multiversx/mx-chain-core-go v1.5.1 h1:VG6axsPG6KbeEUGZCxVtgb0qexb35b3zW/Vq/Ykgwrg=
 github.com/multiversx/mx-chain-core-go v1.5.1/go.mod h1:xEQ823/jcHNqHsMUoxStOCczO09/EDEbZl35A3esT6Q=
 github.com/multiversx/mx-chain-crypto-go v1.3.3 h1:TcVIFKefHH07uQ/bolsqsYbhTqkMIDS2+LhMj5BqRRg=
