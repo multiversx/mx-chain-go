@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/stretchr/testify/assert"
@@ -142,6 +143,11 @@ func createEnableEpochsConfig() config.EnableEpochs {
 		FixCorrectSmallIntAndGasLimitsEnableEpoch:                122,
 		OutputRollbackOnDestContextEnableEpoch:                   123,
 		FixRawHooksCopyGasLimitsEnableEpoch:                      124,
+		OpcodeV1_1EnableEpoch:                                    129,
+		DisallowStartFunctionEnableEpoch:                         130,
+		DisallowRefParamsEnableEpoch:                             131,
+		MeterLocalsPerFunctionEnableEpoch:                        132,
+		StackModelV1EnableEpoch:                                  133,
 		FixSystemSCsResourceLimitsEnableEpoch:                    125,
 		FixAsyncCallbackReturnDataEnableEpoch:                    126,
 		SupernovaEnableEpoch:                                     127,
@@ -521,6 +527,11 @@ func TestEnableEpochsHandler_GetActivationEpoch(t *testing.T) {
 	require.Equal(t, cfg.FixCorrectSmallIntAndGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixCorrectSmallIntAndGasLimitsFlag))
 	require.Equal(t, cfg.OutputRollbackOnDestContextEnableEpoch, handler.GetActivationEpoch(common.OutputRollbackOnDestContextFlag))
 	require.Equal(t, cfg.FixRawHooksCopyGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixRawHooksCopyGasLimitsFlag))
+	require.Equal(t, cfg.OpcodeV1_1EnableEpoch, handler.GetActivationEpoch(common.OpcodeV1_1Flag))
+	require.Equal(t, cfg.DisallowStartFunctionEnableEpoch, handler.GetActivationEpoch(common.DisallowStartFunctionFlag))
+	require.Equal(t, cfg.DisallowRefParamsEnableEpoch, handler.GetActivationEpoch(common.DisallowRefParamsFlag))
+	require.Equal(t, cfg.MeterLocalsPerFunctionEnableEpoch, handler.GetActivationEpoch(common.MeterLocalsPerFunctionFlag))
+	require.Equal(t, cfg.StackModelV1EnableEpoch, handler.GetActivationEpoch(common.StackModelV1Flag))
 	require.Equal(t, cfg.FixSystemSCsResourceLimitsEnableEpoch, handler.GetActivationEpoch(common.FixSystemSCsResourceLimitsFlag))
 	require.Equal(t, cfg.FixAsyncCallbackReturnDataEnableEpoch, handler.GetActivationEpoch(common.FixAsyncCallbackReturnDataFlag))
 	require.Equal(t, cfg.SupernovaEnableEpoch, handler.GetActivationEpoch(common.SupernovaFlag))
@@ -573,5 +584,38 @@ func TestEnableEpochsHandler_RequireDelegationOwnerFunds(t *testing.T) {
 		handler.EpochConfirmed(epoch, 0)
 		require.Equal(t, epoch >= 200, handler.IsFlagEnabled(common.RequireDelegationOwnerFundsFlag))
 		require.Equal(t, epoch >= 200, handler.IsFlagEnabledInEpoch(common.RequireDelegationOwnerFundsFlag, epoch))
+	}
+}
+
+func TestEnableEpochsHandler_VMExecutionFlags(t *testing.T) {
+	t.Parallel()
+	cfg := createEnableEpochsConfig()
+	tests := []struct {
+		flag            core.EnableEpochFlag
+		activationEpoch uint32
+	}{
+		{common.OpcodeV1_1Flag, cfg.OpcodeV1_1EnableEpoch},
+		{common.DisallowStartFunctionFlag, cfg.DisallowStartFunctionEnableEpoch},
+		{common.DisallowRefParamsFlag, cfg.DisallowRefParamsEnableEpoch},
+		{common.MeterLocalsPerFunctionFlag, cfg.MeterLocalsPerFunctionEnableEpoch},
+		{common.StackModelV1Flag, cfg.StackModelV1EnableEpoch},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.flag), func(t *testing.T) {
+			t.Parallel()
+			handler, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
+			require.NoError(t, err)
+			require.True(t, handler.IsFlagDefined(tt.flag))
+			for _, epoch := range []uint32{0, tt.activationEpoch - 1, tt.activationEpoch, tt.activationEpoch + 1, math.MaxUint32, tt.activationEpoch - 1} {
+				handler.EpochConfirmed(epoch, 0)
+				require.Equal(t, epoch >= tt.activationEpoch, handler.IsFlagEnabled(tt.flag))
+				require.Equal(t, epoch >= tt.activationEpoch, handler.IsFlagEnabledInEpoch(tt.flag, epoch))
+				require.False(t, handler.IsFlagEnabledInEpoch(tt.flag, tt.activationEpoch-1))
+				require.True(t, handler.IsFlagEnabledInEpoch(tt.flag, tt.activationEpoch))
+			}
+			genesisHandler, err := NewEnableEpochsHandler(config.EnableEpochs{}, &epochNotifier.EpochNotifierStub{})
+			require.NoError(t, err)
+			require.True(t, genesisHandler.IsFlagEnabled(tt.flag))
+		})
 	}
 }

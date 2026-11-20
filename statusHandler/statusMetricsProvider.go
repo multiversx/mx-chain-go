@@ -411,6 +411,11 @@ func (sm *statusMetrics) EnableEpochsMetrics() (map[string]interface{}, error) {
 	enableEpochsMetrics[common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch]
 	enableEpochsMetrics[common.MetricOutputRollbackOnDestContextEnableEpoch] = sm.uint64Metrics[common.MetricOutputRollbackOnDestContextEnableEpoch]
 	enableEpochsMetrics[common.MetricFixRawHooksCopyGasLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixRawHooksCopyGasLimitsEnableEpoch]
+	enableEpochsMetrics[common.MetricOpcodeV1_1EnableEpoch] = sm.uint64Metrics[common.MetricOpcodeV1_1EnableEpoch]
+	enableEpochsMetrics[common.MetricDisallowStartFunctionEnableEpoch] = sm.uint64Metrics[common.MetricDisallowStartFunctionEnableEpoch]
+	enableEpochsMetrics[common.MetricDisallowRefParamsEnableEpoch] = sm.uint64Metrics[common.MetricDisallowRefParamsEnableEpoch]
+	enableEpochsMetrics[common.MetricMeterLocalsPerFunctionEnableEpoch] = sm.uint64Metrics[common.MetricMeterLocalsPerFunctionEnableEpoch]
+	enableEpochsMetrics[common.MetricStackModelV1EnableEpoch] = sm.uint64Metrics[common.MetricStackModelV1EnableEpoch]
 	enableEpochsMetrics[common.MetricFixSystemSCsResourceLimitsEnableEpoch] = sm.uint64Metrics[common.MetricFixSystemSCsResourceLimitsEnableEpoch]
 	enableEpochsMetrics[common.MetricFixAsyncCallbackReturnDataEnableEpoch] = sm.uint64Metrics[common.MetricFixAsyncCallbackReturnDataEnableEpoch]
 

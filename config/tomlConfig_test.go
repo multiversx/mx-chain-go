@@ -1330,6 +1330,12 @@ func TestEnableEpochConfig(t *testing.T) {
     # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
     FixRawHooksCopyGasLimitsEnableEpoch = 118
 
+    OpcodeV1_1EnableEpoch = 123
+    DisallowStartFunctionEnableEpoch = 124
+    DisallowRefParamsEnableEpoch = 125
+    MeterLocalsPerFunctionEnableEpoch = 126
+    StackModelV1EnableEpoch = 127
+
     # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
     FixSystemSCsResourceLimitsEnableEpoch = 119
 
@@ -1479,6 +1485,11 @@ func TestEnableEpochConfig(t *testing.T) {
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                116,
 			OutputRollbackOnDestContextEnableEpoch:                   117,
 			FixRawHooksCopyGasLimitsEnableEpoch:                      118,
+			OpcodeV1_1EnableEpoch:                                    123,
+			DisallowStartFunctionEnableEpoch:                         124,
+			DisallowRefParamsEnableEpoch:                             125,
+			MeterLocalsPerFunctionEnableEpoch:                        126,
+			StackModelV1EnableEpoch:                                  127,
 			FixSystemSCsResourceLimitsEnableEpoch:                    119,
 			FixAsyncCallbackReturnDataEnableEpoch:                    120,
 			SupernovaEnableEpoch:                                     121,

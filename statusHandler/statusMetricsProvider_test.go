@@ -459,6 +459,11 @@ func TestStatusMetrics_EnableEpochMetrics(t *testing.T) {
 	sm.SetUInt64Value(common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch, uint64(4))
 	sm.SetUInt64Value(common.MetricOutputRollbackOnDestContextEnableEpoch, uint64(4))
 	sm.SetUInt64Value(common.MetricFixRawHooksCopyGasLimitsEnableEpoch, uint64(4))
+	sm.SetUInt64Value(common.MetricOpcodeV1_1EnableEpoch, uint64(5))
+	sm.SetUInt64Value(common.MetricDisallowStartFunctionEnableEpoch, uint64(6))
+	sm.SetUInt64Value(common.MetricDisallowRefParamsEnableEpoch, uint64(7))
+	sm.SetUInt64Value(common.MetricMeterLocalsPerFunctionEnableEpoch, uint64(8))
+	sm.SetUInt64Value(common.MetricStackModelV1EnableEpoch, uint64(9))
 	sm.SetUInt64Value(common.MetricFixSystemSCsResourceLimitsEnableEpoch, uint64(4))
 	sm.SetUInt64Value(common.MetricFixAsyncCallbackReturnDataEnableEpoch, uint64(4))
 
@@ -606,6 +611,11 @@ func TestStatusMetrics_EnableEpochMetrics(t *testing.T) {
 		common.MetricFixCorrectSmallIntAndGasLimitsEnableEpoch:                uint64(4),
 		common.MetricOutputRollbackOnDestContextEnableEpoch:                   uint64(4),
 		common.MetricFixRawHooksCopyGasLimitsEnableEpoch:                      uint64(4),
+		common.MetricOpcodeV1_1EnableEpoch:                                    uint64(5),
+		common.MetricDisallowStartFunctionEnableEpoch:                         uint64(6),
+		common.MetricDisallowRefParamsEnableEpoch:                             uint64(7),
+		common.MetricMeterLocalsPerFunctionEnableEpoch:                        uint64(8),
+		common.MetricStackModelV1EnableEpoch:                                  uint64(9),
 		common.MetricFixSystemSCsResourceLimitsEnableEpoch:                    uint64(4),
 		common.MetricFixAsyncCallbackReturnDataEnableEpoch:                    uint64(4),
 		common.MetricMaxNodesChangeEnableEpoch: []map[string]interface{}{

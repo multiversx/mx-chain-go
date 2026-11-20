@@ -842,6 +842,12 @@ const (
 	// MetricFixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
 	MetricFixRawHooksCopyGasLimitsEnableEpoch = "erd_fix_raw_hooks_copy_gas_limits_enable_epoch"
 
+	MetricOpcodeV1_1EnableEpoch             = "erd_opcode_v1_1_enable_epoch"
+	MetricDisallowStartFunctionEnableEpoch  = "erd_disallow_start_function_enable_epoch"
+	MetricDisallowRefParamsEnableEpoch      = "erd_disallow_ref_params_enable_epoch"
+	MetricMeterLocalsPerFunctionEnableEpoch = "erd_meter_locals_per_function_enable_epoch"
+	MetricStackModelV1EnableEpoch           = "erd_stack_model_v1_enable_epoch"
+
 	// MetricFixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
 	MetricFixSystemSCsResourceLimitsEnableEpoch = "erd_fix_system_scs_resource_limits_enable_epoch"
 
@@ -1380,6 +1386,11 @@ const (
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
 	// FixRawHooksCopyGasLimitsFlag activates per-byte copy gas metering for raw VM hooks
 	FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+	OpcodeV1_1Flag               core.EnableEpochFlag = "OpcodeV1_1Flag"
+	DisallowStartFunctionFlag    core.EnableEpochFlag = "DisallowStartFunctionFlag"
+	DisallowRefParamsFlag        core.EnableEpochFlag = "DisallowRefParamsFlag"
+	MeterLocalsPerFunctionFlag   core.EnableEpochFlag = "MeterLocalsPerFunctionFlag"
+	StackModelV1Flag             core.EnableEpochFlag = "StackModelV1Flag"
 	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
 	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
