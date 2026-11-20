@@ -736,7 +736,7 @@ type RequestHandler interface {
 	RequestInterval() time.Duration
 	SetNumPeersToQuery(key string, intra int, cross int) error
 	GetNumPeersToQuery(key string) (int, int, error)
-	RequestTrieNode(requestHash []byte, topic string, chunkIndex uint32)
+	RequestTrieNodeFromPeer(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32)
 	CreateTrieNodeIdentifier(requestHash []byte, chunkIndex uint32) []byte
 	RequestPeerAuthenticationsByHashes(destShardID uint32, hashes [][]byte)
 	RequestValidatorInfo(hash []byte)
@@ -1492,7 +1492,7 @@ type CheckedChunkResult struct {
 
 // InterceptedChunksProcessor defines the component that is able to process chunks of intercepted data
 type InterceptedChunksProcessor interface {
-	CheckBatch(b *batch.Batch, whiteListHandler WhiteListHandler, broadcastMethod p2p.BroadcastMethod) (CheckedChunkResult, error)
+	CheckBatch(b *batch.Batch, whiteListHandler WhiteListHandler, broadcastMethod p2p.BroadcastMethod, originator core.PeerID) (CheckedChunkResult, error)
 	MarkVerified(b *batch.Batch, broadcastMethod p2p.BroadcastMethod)
 	Close() error
 	IsInterfaceNil() bool

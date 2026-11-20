@@ -95,6 +95,7 @@ type ResolversContainerFactory interface {
 type TopicRequestSender interface {
 	SendOnRequestTopic(rd *RequestData, originalHashes [][]byte) error
 	SendOnRequestTopicIncludingMainPeers(rd *RequestData, originalHashes [][]byte) error
+	SendOnRequestTopicToPeer(rd *RequestData, originalHashes [][]byte, peer core.PeerID) error
 	SetNumPeersToQuery(intra int, cross int)
 	NumPeersToQuery() (int, int)
 	RequestTopic() string

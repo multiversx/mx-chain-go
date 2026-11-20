@@ -259,6 +259,8 @@ func CreateApiResolver(args *ApiResolverArgs) (facade.ApiResolver, error) {
 		ChainHandler:             args.DataComponents.Blockchain(),
 		TxProcessor:              args.ProcessComponents.TransactionProcessor(),
 		RoundExclusionHandler:    roundExclusionHandler,
+		MaxNumTxsInPoolResponse:  args.Configs.GeneralConfig.WebServerAntiflood.MaxNumTxsInPoolResponse,
+		MaxBytesInPoolResponse:   args.Configs.GeneralConfig.WebServerAntiflood.MaxBytesInPoolResponse,
 	}
 	apiTransactionProcessor, err := transactionAPI.NewAPITransactionProcessor(argsAPITransactionProc)
 	if err != nil {

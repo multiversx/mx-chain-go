@@ -737,6 +737,7 @@ func (bicf *baseInterceptorsContainerFactory) createOneTrieNodesInterceptor(topi
 		ChunksCacher:           bicf.dataPool.TrieNodesChunks(),
 		RequestInterval:        chunksProcessorRequestInterval,
 		RequestHandler:         bicf.requestHandler,
+		AntifloodHandler:       bicf.antifloodHandler,
 		Topic:                  topic,
 		MaxAllowedChunks:       bicf.maxAllowedTrieNodeChunks,
 		ChunkInactivityTimeout: bicf.trieNodeChunksInactivityTimeout,
