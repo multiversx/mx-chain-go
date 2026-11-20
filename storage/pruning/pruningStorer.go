@@ -126,7 +126,7 @@ func NewPruningStorer(args StorerArgs) (*PruningStorer, error) {
 		return nil, err
 	}
 
-	ps.registerHandler(args.Notifier)
+	ps.registerHandler(args.Notifier, ps.changeEpoch)
 
 	return ps, nil
 }
@@ -340,29 +340,6 @@ func computeOldestEpochActiveAndToKeep(args EpochArgs) (int64, int64) {
 	)
 
 	return oldestEpochActive, oldestEpochKeep
-}
-
-func (ps *PruningStorer) onEvicted(key interface{}, value interface{}) {
-	pd, ok := value.(*persisterData)
-	if ok {
-		// since the put operation on oldEpochsActivePersistersCache is already done under the mutex we shall not lock
-		// the same mutex again here. It is safe to proceed without lock.
-
-		for _, active := range ps.activePersisters {
-			if active.epoch == pd.epoch {
-				return
-			}
-		}
-
-		if pd.getIsClosed() {
-			return
-		}
-
-		err := pd.Close()
-		if err != nil {
-			log.Warn("initFullHistoryPruningStorer - onEvicted", "key", key, "err", err.Error())
-		}
-	}
 }
 
 // Put adds data to both cache and persistence medium
@@ -889,11 +866,11 @@ func (ps *PruningStorer) DestroyUnit() error {
 	return nil
 }
 
-// registerHandler will register a new function to the epoch start notifier
-func (ps *PruningStorer) registerHandler(handler EpochStartNotifier) {
+// registerHandler will register a new function to the epoch start notifier, changing the epoch with changeEpoch
+func (ps *PruningStorer) registerHandler(handler EpochStartNotifier, changeEpoch func(header data.HeaderHandler) error) {
 	subscribeHandler := notifier.NewHandlerForEpochStart(
 		func(hdr data.HeaderHandler) {
-			err := ps.changeEpoch(hdr)
+			err := changeEpoch(hdr)
 			if err != nil {
 				log.Warn("change epoch in storer", "error", err.Error())
 			}
@@ -1107,7 +1084,8 @@ func (ps *PruningStorer) changeEpochWithExisting(epoch uint32) error {
 // should be called under mutex protection
 func (ps *PruningStorer) extendActivePersisters(from uint32, to uint32) error {
 	persisters := make([]*persisterData, 0)
-	for e := int(to); e >= int(from); e-- {
+	// the persister of epoch "to" is the oldest active one
+	for e := int(to) - 1; e >= int(from); e-- {
 		p, ok := ps.persistersMapByEpoch[uint32(e)]
 		if !ok {
 			continue

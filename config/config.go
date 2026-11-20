@@ -327,6 +327,9 @@ type StoragePruningConfig struct {
 	NumActivePersisters                  uint64
 	AssumedPeersNumActivePersisters      uint32
 	FullArchiveNumActivePersisters       uint32
+	FullHistoryMaxConcurrentColdOpens    uint32
+	FullHistoryColdOpensPerSecond        uint32
+	FullHistoryColdOpensBurst            uint32
 }
 
 // HeaderBodyCacheConfig will hold settings related with header body cache
