@@ -1121,6 +1121,13 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.FixAsyncCallbackReturnDataEnableEpoch,
 			activationEpochName: "FixAsyncCallbackReturnDataEnableEpoch",
 		},
+		common.RelayedTransactionsV3FixChecksFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.RelayedTransactionsV3FixChecksEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.RelayedTransactionsV3FixChecksEnableEpoch,
+			activationEpochName: "RelayedTransactionsV3FixChecksEnableEpoch",
+		},
 	}
 }
 

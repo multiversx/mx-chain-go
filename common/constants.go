@@ -1380,7 +1380,8 @@ const (
 	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
 	// FixAsyncCallbackReturnDataFlag activates delivery of return data to cross-shard ESDT async transfer callbacks on success
-	FixAsyncCallbackReturnDataFlag core.EnableEpochFlag = "FixAsyncCallbackReturnDataFlag"
+	FixAsyncCallbackReturnDataFlag     core.EnableEpochFlag = "FixAsyncCallbackReturnDataFlag"
+	RelayedTransactionsV3FixChecksFlag core.EnableEpochFlag = "RelayedTransactionsV3FixChecksFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
 

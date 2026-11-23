@@ -152,6 +152,7 @@ func createEnableEpochsConfig() config.EnableEpochs {
 		FixAsyncCallbackReturnDataEnableEpoch:                    126,
 		SupernovaEnableEpoch:                                     127,
 		FixEpochChangeProposedCurrentEpochEnableEpoch:            128,
+		RelayedTransactionsV3FixChecksEnableEpoch:                134,
 	}
 }
 
@@ -536,6 +537,7 @@ func TestEnableEpochsHandler_GetActivationEpoch(t *testing.T) {
 	require.Equal(t, cfg.FixAsyncCallbackReturnDataEnableEpoch, handler.GetActivationEpoch(common.FixAsyncCallbackReturnDataFlag))
 	require.Equal(t, cfg.SupernovaEnableEpoch, handler.GetActivationEpoch(common.SupernovaFlag))
 	require.Equal(t, cfg.FixEpochChangeProposedCurrentEpochEnableEpoch, handler.GetActivationEpoch(common.FixEpochChangeProposedCurrentEpochFlag))
+	require.Equal(t, cfg.RelayedTransactionsV3FixChecksEnableEpoch, handler.GetActivationEpoch(common.RelayedTransactionsV3FixChecksFlag))
 }
 
 func TestEnableEpochsHandler_GetAllEnableEpochs(t *testing.T) {

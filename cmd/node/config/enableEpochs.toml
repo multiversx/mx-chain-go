@@ -424,6 +424,9 @@
     # FixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
     FixAsyncCallbackReturnDataEnableEpoch = 2
 
+    # RelayedTransactionsV3FixChecksEnableEpoch represents the epoch when the fix for relayed transactions v3 checks will be enabled
+    RelayedTransactionsV3FixChecksEnableEpoch = 2
+
     # BLSMultiSignerEnableEpoch represents the activation epoch for different types of BLS multi-signers
     BLSMultiSignerEnableEpoch = [
         { EnableEpoch = 0, Type = "no-KOSK" },

@@ -57,6 +57,7 @@ func getMetaDataFromAcc(t *testing.T, testContext *vm.VMTestContext, accWithMeta
 	esdtData := &esdt.ESDigitalToken{}
 	err = testContext.Marshalizer.Unmarshal(esdtData, esdtDataBytes)
 	require.Nil(t, err)
+	require.NotNil(t, esdtData.TokenMetaData)
 
 	return esdtData.TokenMetaData
 }
@@ -129,10 +130,14 @@ func setTokenTypeTx(
 		[]byte("@"),
 	)
 
+	// shard 0 receiver used by vmContext.SendGlobalSettingToAll
+	receiver := bytes.Clone(core.SystemAccountAddress)
+	receiver[len(receiver)-1] = 0
+
 	return &transaction.Transaction{
 		Nonce:    0,
 		SndAddr:  sndAddr,
-		RcvAddr:  core.SystemAccountAddress,
+		RcvAddr:  receiver,
 		GasLimit: gasLimit,
 		GasPrice: gasPrice,
 

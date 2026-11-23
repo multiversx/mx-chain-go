@@ -152,6 +152,7 @@ type EnableEpochs struct {
 	FixSystemSCsResourceLimitsEnableEpoch                    uint32
 	KeepReturnDataOnAsyncTransferCallbackEnableEpoch         uint32
 	FixAsyncCallbackReturnDataEnableEpoch                    uint32
+	RelayedTransactionsV3FixChecksEnableEpoch                uint32
 	BLSMultiSignerEnableEpoch                                []MultiSignerConfig
 }
 
