@@ -839,21 +839,6 @@ const (
 	// MetricOutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
 	MetricOutputRollbackOnDestContextEnableEpoch = "erd_output_rollback_on_dest_context_enable_epoch"
 
-	// MetricFixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
-	MetricFixRawHooksCopyGasLimitsEnableEpoch = "erd_fix_raw_hooks_copy_gas_limits_enable_epoch"
-
-	MetricOpcodeV1_1EnableEpoch             = "erd_opcode_v1_1_enable_epoch"
-	MetricDisallowStartFunctionEnableEpoch  = "erd_disallow_start_function_enable_epoch"
-	MetricDisallowRefParamsEnableEpoch      = "erd_disallow_ref_params_enable_epoch"
-	MetricMeterLocalsPerFunctionEnableEpoch = "erd_meter_locals_per_function_enable_epoch"
-	MetricStackModelV1EnableEpoch           = "erd_stack_model_v1_enable_epoch"
-
-	// MetricFixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
-	MetricFixSystemSCsResourceLimitsEnableEpoch = "erd_fix_system_scs_resource_limits_enable_epoch"
-
-	// MetricFixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
-	MetricFixAsyncCallbackReturnDataEnableEpoch = "erd_fix_async_callback_return_data_enable_epoch"
-
 	// MetricTailInflationEnableEpoch represents the epoch when tail inflation is enabled
 	MetricTailInflationEnableEpoch = "erd_tail_inflation_enable_epoch"
 
