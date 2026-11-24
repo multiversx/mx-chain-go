@@ -2341,14 +2341,9 @@ func (bp *baseProcessor) saveTxsToStorage(dataPool dataRetriever.ShardedDataCach
 func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDataCacherNotifier, storer storage.Storer, miniBlock *block.MiniBlock) error {
 	hashes := miniBlock.TxHashes
 	for _, hash := range hashes {
-		val, ok := dataPool.SearchFirstData(hash)
-		if !ok {
-			return dataRetriever.ErrValidatorInfoNotFound
-		}
-
-		validatorInfo, ok := val.(*state.ShardValidatorInfo)
-		if !ok {
-			return fmt.Errorf("%w for hash %s", process.ErrInvalidTxInPool, hex.EncodeToString(hash))
+		validatorInfo, err := bp.getValidatorInfoToSave(dataPool, hash)
+		if err != nil {
+			return err
 		}
 
 		buff, err := bp.marshalizer.Marshal(validatorInfo)
@@ -2363,6 +2358,30 @@ func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDat
 	}
 
 	return nil
+}
+
+func (bp *baseProcessor) getValidatorInfoToSave(validatorsInfoPool dataRetriever.ShardedDataCacherNotifier, hash []byte) (*state.ShardValidatorInfo, error) {
+	val, ok := validatorsInfoPool.SearchFirstData(hash)
+	if ok {
+		validatorInfo, isValidatorInfo := val.(*state.ShardValidatorInfo)
+		if !isValidatorInfo {
+			return nil, fmt.Errorf("%w for hash %s", process.ErrInvalidTxInPool, hex.EncodeToString(hash))
+		}
+
+		return validatorInfo, nil
+	}
+
+	currentEpochValidatorInfo := bp.dataPool.CurrentEpochValidatorInfo()
+	if check.IfNil(currentEpochValidatorInfo) {
+		return nil, dataRetriever.ErrValidatorInfoNotFound
+	}
+
+	validatorInfo, err := currentEpochValidatorInfo.GetValidatorInfo(hash)
+	if err != nil {
+		return nil, dataRetriever.ErrValidatorInfoNotFound
+	}
+
+	return validatorInfo, nil
 }
 
 func (bp *baseProcessor) saveShardHeader(header data.HeaderHandler, headerHash []byte, marshalizedHeader []byte) {

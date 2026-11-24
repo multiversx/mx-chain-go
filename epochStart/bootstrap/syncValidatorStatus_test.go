@@ -12,9 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/dataRetriever"
 	"github.com/multiversx/mx-chain-go/epochStart/mock"
 	"github.com/multiversx/mx-chain-go/sharding/nodesCoordinator"
+	"github.com/multiversx/mx-chain-go/state"
 	"github.com/multiversx/mx-chain-go/storage"
 	"github.com/multiversx/mx-chain-go/testscommon"
 	epochStartMocks "github.com/multiversx/mx-chain-go/testscommon/bootstrapMocks/epochStart"
@@ -26,6 +28,7 @@ import (
 	"github.com/multiversx/mx-chain-go/testscommon/hashingMocks"
 	"github.com/multiversx/mx-chain-go/testscommon/nodeTypeProviderMock"
 	"github.com/multiversx/mx-chain-go/testscommon/shardingMocks"
+	"github.com/multiversx/mx-chain-go/testscommon/syncer"
 	vic "github.com/multiversx/mx-chain-go/testscommon/validatorInfoCacher"
 )
 
@@ -248,6 +251,58 @@ func TestSyncValidatorStatus_getPeerBlockBodyForMeta(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, expectedBody, body)
 	require.Equal(t, expectedBody.MiniBlocks, miniBlocks)
+}
+
+func TestSyncValidatorStatus_getPeerBlockBodyForMetaShouldAddValidatorInfoForMetaBlockEpoch(t *testing.T) {
+	t.Parallel()
+
+	validatorInfoHash := "validator-info"
+	addedEpochs := make([]uint32, 0)
+	args := getSyncValidatorStatusArgs()
+	args.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, _ uint32) bool {
+			return flag == common.RefactorPeersMiniBlocksFlag
+		},
+	}
+	args.DataPool.(*dataRetrieverMock.PoolsHolderStub).CurrEpochValidatorInfoCalled = func() dataRetriever.ValidatorInfoCacher {
+		return &vic.ValidatorInfoCacherStub{
+			AddValidatorInfoCalled: func(hash []byte, _ *state.ShardValidatorInfo, epoch uint32) {
+				require.Equal(t, validatorInfoHash, string(hash))
+				addedEpochs = append(addedEpochs, epoch)
+			},
+		}
+	}
+
+	mbHeaderHash := []byte("mb-hash")
+	metaBlock := &block.MetaBlock{
+		Nonce: 37,
+		Epoch: 7,
+		MiniBlockHeaders: []block.MiniBlockHeader{
+			{
+				Hash: mbHeaderHash,
+				Type: block.PeerBlock,
+			},
+		},
+	}
+
+	svs, err := NewSyncValidatorStatus(args)
+	require.NoError(t, err)
+	svs.miniBlocksSyncer = &epochStartMocks.PendingMiniBlockSyncHandlerStub{
+		GetMiniBlocksCalled: func() (map[string]*block.MiniBlock, error) {
+			return map[string]*block.MiniBlock{
+				string(mbHeaderHash): {Type: block.PeerBlock},
+			}, nil
+		},
+	}
+	svs.transactionsSyncer = &syncer.TransactionsSyncHandlerMock{
+		GetValidatorsInfoCalled: func() (map[string]*state.ShardValidatorInfo, error) {
+			return map[string]*state.ShardValidatorInfo{validatorInfoHash: {}}, nil
+		},
+	}
+
+	_, _, err = svs.getPeerBlockBodyForMeta(metaBlock)
+	require.NoError(t, err)
+	require.Equal(t, []uint32{metaBlock.GetEpoch()}, addedEpochs)
 }
 
 func getSyncValidatorStatusArgs() ArgsNewSyncValidatorStatus {

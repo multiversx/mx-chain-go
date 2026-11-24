@@ -2644,7 +2644,7 @@ func (t *trigger) checkIfTriggerCanBeActivated(hash string, metaHdr data.HeaderH
 		}
 
 		for validatorInfoHash, validatorInfo := range validatorsInfo {
-			t.currentEpochValidatorInfoPool.AddValidatorInfo([]byte(validatorInfoHash), validatorInfo)
+			t.currentEpochValidatorInfoPool.AddValidatorInfo([]byte(validatorInfoHash), validatorInfo, metaHdr.GetEpoch())
 		}
 	}
 

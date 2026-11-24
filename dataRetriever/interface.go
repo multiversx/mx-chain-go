@@ -246,7 +246,7 @@ type TransactionCacher interface {
 type ValidatorInfoCacher interface {
 	Clean()
 	GetValidatorInfo(validatorInfoHash []byte) (*state.ShardValidatorInfo, error)
-	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo)
+	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32)
 	IsInterfaceNil() bool
 }
 
