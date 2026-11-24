@@ -2340,8 +2340,13 @@ func (bp *baseProcessor) saveTxsToStorage(dataPool dataRetriever.ShardedDataCach
 
 func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDataCacherNotifier, storer storage.Storer, miniBlock *block.MiniBlock) error {
 	hashes := miniBlock.TxHashes
+	numMissing := 0
 	for _, hash := range hashes {
 		validatorInfo, err := bp.getValidatorInfoToSave(dataPool, hash)
+		if errors.Is(err, dataRetriever.ErrValidatorInfoNotFound) {
+			numMissing++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -2355,6 +2360,13 @@ func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDat
 		if err != nil {
 			return err
 		}
+	}
+
+	if numMissing > 0 {
+		log.Warn("baseProcessor.savePeerInfoToStorage cannot get validator info from pools",
+			"num missing", numMissing,
+			"num validator info", len(hashes),
+		)
 	}
 
 	return nil

@@ -6736,7 +6736,7 @@ func TestBaseProcessor_saveProposedTxsToStorage(t *testing.T) {
 		require.Equal(t, marshalledValidatorInfos[string(keys[1])], val)
 	})
 
-	t.Run("headerV3 should return error if peer info not found in cache", func(t *testing.T) {
+	t.Run("headerV3 should skip peer info not found in cache", func(t *testing.T) {
 		t.Parallel()
 
 		coreComponents, dataComponents, bootstrapComponents, statusComponents := createComponentHolderMocks()
@@ -6757,7 +6757,9 @@ func TestBaseProcessor_saveProposedTxsToStorage(t *testing.T) {
 		header := &block.HeaderV3{}
 
 		err = bp.SaveProposedTxsToStorage(header, blockBody)
-		require.Equal(t, dataRetriever.ErrValidatorInfoNotFound, err)
+		require.Nil(t, err)
+		_, err = dataComponents.Storage.Get(dataRetriever.UnsignedTransactionUnit, key)
+		require.Error(t, err)
 	})
 
 	t.Run("headerV3 should save peer info from the current epoch validator info pool", func(t *testing.T) {
@@ -6798,7 +6800,7 @@ func TestBaseProcessor_saveProposedTxsToStorage(t *testing.T) {
 		}
 	})
 
-	t.Run("headerV3 should return error if peer info is in neither pool", func(t *testing.T) {
+	t.Run("headerV3 should skip peer info in neither pool and save the next one", func(t *testing.T) {
 		t.Parallel()
 
 		coreComponents, dataComponents, bootstrapComponents, statusComponents := createComponentHolderMocks()
@@ -6808,18 +6810,29 @@ func TestBaseProcessor_saveProposedTxsToStorage(t *testing.T) {
 		bp, err := blproc.NewShardProcessor(arguments)
 		require.NoError(t, err)
 
-		currentEpochValidatorInfo.AddValidatorInfo([]byte("peer2"), &state.ShardValidatorInfo{PublicKey: []byte("pubKey2")}, 0)
+		missingKey := []byte("peer1")
+		savedKey := []byte("peer2")
+		savedValidatorInfo := &state.ShardValidatorInfo{PublicKey: []byte("pubKey2")}
+		currentEpochValidatorInfo.AddValidatorInfo(savedKey, savedValidatorInfo, 0)
 		blockBody := &block.Body{
 			MiniBlocks: []*block.MiniBlock{
 				{
-					TxHashes: [][]byte{[]byte("peer1")},
+					TxHashes: [][]byte{missingKey, savedKey},
 					Type:     block.PeerBlock,
 				},
 			},
 		}
 
 		err = bp.SaveProposedTxsToStorage(&block.HeaderV3{}, blockBody)
-		require.Equal(t, dataRetriever.ErrValidatorInfoNotFound, err)
+		require.Nil(t, err)
+		_, err = dataComponents.Storage.Get(dataRetriever.UnsignedTransactionUnit, missingKey)
+		require.Error(t, err)
+
+		expected, err := coreComponents.IntMarsh.Marshal(savedValidatorInfo)
+		require.NoError(t, err)
+		val, err := dataComponents.Storage.Get(dataRetriever.UnsignedTransactionUnit, savedKey)
+		require.NoError(t, err)
+		require.Equal(t, expected, val)
 	})
 
 	t.Run("headerV3 should return error if invalid type in cache for peer block", func(t *testing.T) {
