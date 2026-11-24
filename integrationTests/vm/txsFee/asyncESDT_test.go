@@ -27,7 +27,7 @@ func TestAsyncESDTCallShouldWork(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -199,7 +199,7 @@ func TestAsyncMultiTransferOnCallback(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -590,7 +590,7 @@ func TestAsyncESDTCallWithAdvisoryFlagsEnabledShouldWork(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             0,
+		VMHardeningV1EnableEpoch:                        0,
 		FixAsyncCallbackReturnDataEnableEpoch:           0,
 	}, 1)
 	require.Nil(t, err)

@@ -3246,13 +3246,13 @@ func TestBlockChainHookImpl_ConcurrencyTimeOperations(t *testing.T) {
 
 }
 
-func TestNewBlockChainHookImpl_MissingFixRawHooksCopyGasLimitsFlag(t *testing.T) {
+func TestNewBlockChainHookImpl_MissingVMHardeningV1Flag(t *testing.T) {
 	t.Parallel()
 
 	args := createMockBlockChainHookArgs()
 	args.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
 		IsFlagDefinedCalled: func(flag core.EnableEpochFlag) bool {
-			return flag != common.FixRawHooksCopyGasLimitsFlag
+			return flag != common.VMHardeningV1Flag
 		},
 	}
 
@@ -3308,7 +3308,7 @@ func TestBlockChainHookImpl_GetESDTToken_ProcessMaxReadsCountersUnderFlag(t *tes
 		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(
 			common.MaxBlockchainHookCountersFlag,
 			common.FixCorrectSmallIntAndGasLimitsFlag,
-			common.FixRawHooksCopyGasLimitsFlag,
+			common.VMHardeningV1Flag,
 			common.OptimizeNFTStoreFlag,
 		)
 		args.Counter = &testscommon.BlockChainHookCounterStub{
@@ -3335,7 +3335,7 @@ func TestBlockChainHookImpl_GetESDTToken_ProcessMaxReadsCountersUnderFlag(t *tes
 		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(
 			common.MaxBlockchainHookCountersFlag,
 			common.FixCorrectSmallIntAndGasLimitsFlag,
-			common.FixRawHooksCopyGasLimitsFlag,
+			common.VMHardeningV1Flag,
 		)
 		args.Counter = &testscommon.BlockChainHookCounterStub{
 			ProcessCrtNumberOfTrieReadsCounterCalled: func() error {

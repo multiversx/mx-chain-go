@@ -143,12 +143,7 @@ type EnableEpochs struct {
 	RequireDelegationOwnerFundsEnableEpoch                   uint32
 	FixCorrectSmallIntAndGasLimitsEnableEpoch                uint32
 	OutputRollbackOnDestContextEnableEpoch                   uint32
-	FixRawHooksCopyGasLimitsEnableEpoch                      uint32
-	OpcodeV1_1EnableEpoch                                    uint32
-	DisallowStartFunctionEnableEpoch                         uint32
-	DisallowRefParamsEnableEpoch                             uint32
-	MeterLocalsPerFunctionEnableEpoch                        uint32
-	StackModelV1EnableEpoch                                  uint32
+	VMHardeningV1EnableEpoch                                 uint32
 	FixSystemSCsResourceLimitsEnableEpoch                    uint32
 	KeepReturnDataOnAsyncTransferCallbackEnableEpoch         uint32
 	FixAsyncCallbackReturnDataEnableEpoch                    uint32

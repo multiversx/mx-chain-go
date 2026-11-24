@@ -220,7 +220,7 @@ func checkForNil(args ArgBlockChainHook) error {
 		common.OptimizeNFTStoreFlag,
 		common.MaxBlockchainHookCountersFlag,
 		common.FixEpochChangeProposedCurrentEpochFlag,
-		common.FixRawHooksCopyGasLimitsFlag,
+		common.VMHardeningV1Flag,
 	})
 	if err != nil {
 		return err
@@ -784,7 +784,7 @@ func (bh *BlockChainHookImpl) GetESDTToken(address []byte, tokenID []byte, nonce
 		}
 	}
 
-	if bh.enableEpochsHandler.IsFlagEnabled(common.FixRawHooksCopyGasLimitsFlag) {
+	if bh.enableEpochsHandler.IsFlagEnabled(common.VMHardeningV1Flag) {
 		err := bh.processMaxReadsCounters()
 		if err != nil {
 			return nil, err

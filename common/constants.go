@@ -1369,13 +1369,11 @@ const (
 	RequireDelegationOwnerFundsFlag                     core.EnableEpochFlag = "RequireDelegationOwnerFundsFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
-	// FixRawHooksCopyGasLimitsFlag activates per-byte copy gas metering for raw VM hooks
+	// VMHardeningV1Flag activates the VM hardening v1
+	VMHardeningV1Flag core.EnableEpochFlag = "VMHardeningV1Flag"
+	// FixRawHooksCopyGasLimitsFlag is the vm-common name of VMHardeningV1Flag
+	// TODO: remove it once vm-common uses VMHardeningV1Flag
 	FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
-	OpcodeV1_1Flag               core.EnableEpochFlag = "OpcodeV1_1Flag"
-	DisallowStartFunctionFlag    core.EnableEpochFlag = "DisallowStartFunctionFlag"
-	DisallowRefParamsFlag        core.EnableEpochFlag = "DisallowRefParamsFlag"
-	MeterLocalsPerFunctionFlag   core.EnableEpochFlag = "MeterLocalsPerFunctionFlag"
-	StackModelV1Flag             core.EnableEpochFlag = "StackModelV1Flag"
 	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
 	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
 	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"

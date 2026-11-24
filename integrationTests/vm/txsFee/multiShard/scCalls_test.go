@@ -18,7 +18,7 @@ func TestScCallExecuteOnSourceAndDstShardShouldWork(t *testing.T) {
 	}
 
 	enableEpochs := config.EnableEpochs{
-		FixRawHooksCopyGasLimitsEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
 	}
 
 	testContextSource, err := vm.CreatePreparedTxProcessorWithVMsMultiShard(0, enableEpochs, 1)

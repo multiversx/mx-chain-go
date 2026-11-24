@@ -93,7 +93,7 @@ func TestScCallShouldWork(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -302,7 +302,7 @@ func TestScCallAndGasChangeShouldWork(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()

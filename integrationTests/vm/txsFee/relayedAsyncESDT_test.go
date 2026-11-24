@@ -22,7 +22,7 @@ func TestRelayedAsyncESDTCallShouldWork(t *testing.T) {
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
 		RelayedTransactionsV1V2DisableEpoch:             integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()

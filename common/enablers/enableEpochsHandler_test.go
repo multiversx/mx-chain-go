@@ -142,12 +142,7 @@ func createEnableEpochsConfig() config.EnableEpochs {
 		AttributeExtraGasUsageEnableEpoch:                        121,
 		FixCorrectSmallIntAndGasLimitsEnableEpoch:                122,
 		OutputRollbackOnDestContextEnableEpoch:                   123,
-		FixRawHooksCopyGasLimitsEnableEpoch:                      124,
-		OpcodeV1_1EnableEpoch:                                    129,
-		DisallowStartFunctionEnableEpoch:                         130,
-		DisallowRefParamsEnableEpoch:                             131,
-		MeterLocalsPerFunctionEnableEpoch:                        132,
-		StackModelV1EnableEpoch:                                  133,
+		VMHardeningV1EnableEpoch:                                 124,
 		FixSystemSCsResourceLimitsEnableEpoch:                    125,
 		FixAsyncCallbackReturnDataEnableEpoch:                    126,
 		SupernovaEnableEpoch:                                     127,
@@ -527,12 +522,8 @@ func TestEnableEpochsHandler_GetActivationEpoch(t *testing.T) {
 	require.Equal(t, cfg.AttributeExtraGasUsageEnableEpoch, handler.GetActivationEpoch(common.AttributeExtraGasUsageFlag))
 	require.Equal(t, cfg.FixCorrectSmallIntAndGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixCorrectSmallIntAndGasLimitsFlag))
 	require.Equal(t, cfg.OutputRollbackOnDestContextEnableEpoch, handler.GetActivationEpoch(common.OutputRollbackOnDestContextFlag))
-	require.Equal(t, cfg.FixRawHooksCopyGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixRawHooksCopyGasLimitsFlag))
-	require.Equal(t, cfg.OpcodeV1_1EnableEpoch, handler.GetActivationEpoch(common.OpcodeV1_1Flag))
-	require.Equal(t, cfg.DisallowStartFunctionEnableEpoch, handler.GetActivationEpoch(common.DisallowStartFunctionFlag))
-	require.Equal(t, cfg.DisallowRefParamsEnableEpoch, handler.GetActivationEpoch(common.DisallowRefParamsFlag))
-	require.Equal(t, cfg.MeterLocalsPerFunctionEnableEpoch, handler.GetActivationEpoch(common.MeterLocalsPerFunctionFlag))
-	require.Equal(t, cfg.StackModelV1EnableEpoch, handler.GetActivationEpoch(common.StackModelV1Flag))
+	require.Equal(t, cfg.VMHardeningV1EnableEpoch, handler.GetActivationEpoch(common.VMHardeningV1Flag))
+	require.Equal(t, cfg.VMHardeningV1EnableEpoch, handler.GetActivationEpoch(common.FixRawHooksCopyGasLimitsFlag))
 	require.Equal(t, cfg.FixSystemSCsResourceLimitsEnableEpoch, handler.GetActivationEpoch(common.FixSystemSCsResourceLimitsFlag))
 	require.Equal(t, cfg.FixAsyncCallbackReturnDataEnableEpoch, handler.GetActivationEpoch(common.FixAsyncCallbackReturnDataFlag))
 	require.Equal(t, cfg.SupernovaEnableEpoch, handler.GetActivationEpoch(common.SupernovaFlag))
@@ -596,11 +587,8 @@ func TestEnableEpochsHandler_VMExecutionFlags(t *testing.T) {
 		flag            core.EnableEpochFlag
 		activationEpoch uint32
 	}{
-		{common.OpcodeV1_1Flag, cfg.OpcodeV1_1EnableEpoch},
-		{common.DisallowStartFunctionFlag, cfg.DisallowStartFunctionEnableEpoch},
-		{common.DisallowRefParamsFlag, cfg.DisallowRefParamsEnableEpoch},
-		{common.MeterLocalsPerFunctionFlag, cfg.MeterLocalsPerFunctionEnableEpoch},
-		{common.StackModelV1Flag, cfg.StackModelV1EnableEpoch},
+		{common.VMHardeningV1Flag, cfg.VMHardeningV1EnableEpoch},
+		{common.FixRawHooksCopyGasLimitsFlag, cfg.VMHardeningV1EnableEpoch},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.flag), func(t *testing.T) {

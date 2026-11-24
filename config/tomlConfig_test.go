@@ -1327,14 +1327,8 @@ func TestEnableEpochConfig(t *testing.T) {
     # OutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
     OutputRollbackOnDestContextEnableEpoch = 117
 
-    # FixRawHooksCopyGasLimitsEnableEpoch represents the epoch when per-byte copy gas limits for raw hooks is enabled
-    FixRawHooksCopyGasLimitsEnableEpoch = 118
-
-    OpcodeV1_1EnableEpoch = 123
-    DisallowStartFunctionEnableEpoch = 124
-    DisallowRefParamsEnableEpoch = 125
-    MeterLocalsPerFunctionEnableEpoch = 126
-    StackModelV1EnableEpoch = 127
+    # VMHardeningV1EnableEpoch represents the epoch when the VM hardening v1 is enabled
+    VMHardeningV1EnableEpoch = 118
 
     # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
     FixSystemSCsResourceLimitsEnableEpoch = 119
@@ -1484,12 +1478,7 @@ func TestEnableEpochConfig(t *testing.T) {
 			AttributeExtraGasUsageEnableEpoch:                        115,
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                116,
 			OutputRollbackOnDestContextEnableEpoch:                   117,
-			FixRawHooksCopyGasLimitsEnableEpoch:                      118,
-			OpcodeV1_1EnableEpoch:                                    123,
-			DisallowStartFunctionEnableEpoch:                         124,
-			DisallowRefParamsEnableEpoch:                             125,
-			MeterLocalsPerFunctionEnableEpoch:                        126,
-			StackModelV1EnableEpoch:                                  127,
+			VMHardeningV1EnableEpoch:                                 118,
 			FixSystemSCsResourceLimitsEnableEpoch:                    119,
 			FixAsyncCallbackReturnDataEnableEpoch:                    120,
 			SupernovaEnableEpoch:                                     121,

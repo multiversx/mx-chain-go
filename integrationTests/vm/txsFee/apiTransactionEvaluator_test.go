@@ -31,7 +31,7 @@ func TestSCCallCostTransactionCost(t *testing.T) {
 	}
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
-		FixRawHooksCopyGasLimitsEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -58,7 +58,7 @@ func TestScDeployTransactionCost(t *testing.T) {
 	}
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
-		FixRawHooksCopyGasLimitsEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -80,7 +80,7 @@ func TestAsyncCallsTransactionCost(t *testing.T) {
 	}
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
-		FixRawHooksCopyGasLimitsEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -139,7 +139,7 @@ func TestESDTTransfer(t *testing.T) {
 	}
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
-		FixRawHooksCopyGasLimitsEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
@@ -165,7 +165,7 @@ func TestAsyncESDTTransfer(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
-		FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()

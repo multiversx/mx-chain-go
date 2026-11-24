@@ -284,11 +284,8 @@ func TestVmContainerFactory_CreateWithConfiguredVMFlags(t *testing.T) {
 		flag            core.EnableEpochFlag
 		activationEpoch uint32
 	}{
-		{vmhost.OpcodeV1_1Flag, epochsConfig.EnableEpochs.OpcodeV1_1EnableEpoch},
-		{vmhost.DisallowStartFunctionFlag, epochsConfig.EnableEpochs.DisallowStartFunctionEnableEpoch},
-		{vmhost.DisallowRefParamsFlag, epochsConfig.EnableEpochs.DisallowRefParamsEnableEpoch},
-		{vmhost.MeterLocalsPerFunctionFlag, epochsConfig.EnableEpochs.MeterLocalsPerFunctionEnableEpoch},
-		{vmhost.StackModelV1Flag, epochsConfig.EnableEpochs.StackModelV1EnableEpoch},
+		{vmhost.VMHardeningV1Flag, epochsConfig.EnableEpochs.VMHardeningV1EnableEpoch},
+		{vmcommonBuiltInFunctions.FixRawHooksCopyGasLimitsFlag, epochsConfig.EnableEpochs.VMHardeningV1EnableEpoch},
 	}
 	for _, startEpoch := range []uint32{0, 2} {
 		t.Run(fmt.Sprintf("start epoch %d", startEpoch), func(t *testing.T) {

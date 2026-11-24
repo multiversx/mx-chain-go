@@ -1058,47 +1058,12 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.OutputRollbackOnDestContextEnableEpoch,
 			activationEpochName: "OutputRollbackOnDestContextEnableEpoch",
 		},
-		common.FixRawHooksCopyGasLimitsFlag: {
+		common.VMHardeningV1Flag: {
 			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.FixRawHooksCopyGasLimitsEnableEpoch
+				return epoch >= handler.enableEpochsConfig.VMHardeningV1EnableEpoch
 			},
-			activationEpoch:     handler.enableEpochsConfig.FixRawHooksCopyGasLimitsEnableEpoch,
-			activationEpochName: "FixRawHooksCopyGasLimitsEnableEpoch",
-		},
-		common.OpcodeV1_1Flag: {
-			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.OpcodeV1_1EnableEpoch
-			},
-			activationEpoch:     handler.enableEpochsConfig.OpcodeV1_1EnableEpoch,
-			activationEpochName: "OpcodeV1_1EnableEpoch",
-		},
-		common.DisallowStartFunctionFlag: {
-			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.DisallowStartFunctionEnableEpoch
-			},
-			activationEpoch:     handler.enableEpochsConfig.DisallowStartFunctionEnableEpoch,
-			activationEpochName: "DisallowStartFunctionEnableEpoch",
-		},
-		common.DisallowRefParamsFlag: {
-			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.DisallowRefParamsEnableEpoch
-			},
-			activationEpoch:     handler.enableEpochsConfig.DisallowRefParamsEnableEpoch,
-			activationEpochName: "DisallowRefParamsEnableEpoch",
-		},
-		common.MeterLocalsPerFunctionFlag: {
-			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.MeterLocalsPerFunctionEnableEpoch
-			},
-			activationEpoch:     handler.enableEpochsConfig.MeterLocalsPerFunctionEnableEpoch,
-			activationEpochName: "MeterLocalsPerFunctionEnableEpoch",
-		},
-		common.StackModelV1Flag: {
-			isActiveInEpoch: func(epoch uint32) bool {
-				return epoch >= handler.enableEpochsConfig.StackModelV1EnableEpoch
-			},
-			activationEpoch:     handler.enableEpochsConfig.StackModelV1EnableEpoch,
-			activationEpochName: "StackModelV1EnableEpoch",
+			activationEpoch:     handler.enableEpochsConfig.VMHardeningV1EnableEpoch,
+			activationEpochName: "VMHardeningV1EnableEpoch",
 		},
 		common.FixSystemSCsResourceLimitsFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
@@ -1129,6 +1094,7 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpochName: "RelayedTransactionsV3FixChecksEnableEpoch",
 		},
 	}
+	handler.allFlagsDefined[common.FixRawHooksCopyGasLimitsFlag] = handler.allFlagsDefined[common.VMHardeningV1Flag]
 }
 
 // EpochConfirmed is called whenever a new epoch is confirmed

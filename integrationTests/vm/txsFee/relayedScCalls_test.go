@@ -34,7 +34,7 @@ func testRelayedScCallShouldWork(
 			DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
 			FixRelayedBaseCostEnableEpoch:                   relayedFixActivationEpoch,
 			RelayedTransactionsV1V2DisableEpoch:             integrationTests.UnreachableEpoch,
-			FixRawHooksCopyGasLimitsEnableEpoch:             integrationTests.UnreachableEpoch,
+			VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 		}, gasPriceModifier)
 		require.Nil(t, err)
 		defer testContext.Close()
