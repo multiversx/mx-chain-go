@@ -394,6 +394,9 @@
     # OutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
     OutputRollbackOnDestContextEnableEpoch = 2
 
+    # KeepReturnDataOnAsyncTransferCallbackEnableEpoch represents the epoch when return data is preserved in async transfer callbacks
+    KeepReturnDataOnAsyncTransferCallbackEnableEpoch = 2
+
     # VMHardeningV1EnableEpoch represents the epoch when the VM hardening v1 is enabled
     VMHardeningV1EnableEpoch = 2
 
@@ -402,9 +405,6 @@
 
     # RequireDelegationOwnerFundsEnableEpoch represents the epoch when extra checks are applied for owner funds
     RequireDelegationOwnerFundsEnableEpoch = 2
-
-    # KeepReturnDataOnAsyncTransferCallbackEnableEpoch represents the epoch when return data is preserved in async transfer callbacks
-    KeepReturnDataOnAsyncTransferCallbackEnableEpoch = 2
 
     # FixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
     FixAsyncCallbackReturnDataEnableEpoch = 2
