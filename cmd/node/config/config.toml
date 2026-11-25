@@ -623,7 +623,7 @@
 [UnsignedTransactionDataPool]
     Name = "UnsignedTransactionDataPool"
     Capacity = 75000        # per each pair (sourceShard, destinationShard)
-    SizeInBytes = 31457280  # 30MB per each pair (sourceShard, destinationShard)
+    SizeInBytes = 52428800  # 50MB per each pair (sourceShard, destinationShard)
     Shards = 4
 
 [RewardTransactionDataPool]
