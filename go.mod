@@ -202,6 +202,6 @@ replace github.com/ipfs/go-log/v2 => github.com/sstanculeanu/go-log/v2 v2.0.0-20
 
 replace github.com/multiversx/mx-chain-vm-common-go => github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261125113612-3e1ad6955559
 
-replace github.com/multiversx/mx-chain-vm-go => github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261125114957-a80984db730e
+replace github.com/multiversx/mx-chain-vm-go => github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261127023930-59e16a9ea690
 
 replace github.com/multiversx/mx-chain-communication-go => github.com/multiversx/mx-chain-communication-go-ghsa-vcp6-8r29-jjfm v1.4.2-0.20261119150916-2644f86669d8
