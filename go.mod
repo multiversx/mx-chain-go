@@ -16,15 +16,15 @@ require (
 	github.com/libp2p/go-libp2p v0.48.0
 	github.com/libp2p/go-libp2p-pubsub v0.16.0
 	github.com/mitchellh/mapstructure v1.5.0
-	github.com/multiversx/mx-chain-communication-go v1.4.1
+	github.com/multiversx/mx-chain-communication-go v1.4.2
 	github.com/multiversx/mx-chain-core-go v1.5.1
 	github.com/multiversx/mx-chain-crypto-go v1.3.3
 	github.com/multiversx/mx-chain-es-indexer-go v1.10.3
 	github.com/multiversx/mx-chain-logger-go v1.2.0
 	github.com/multiversx/mx-chain-scenario-go v1.8.0
 	github.com/multiversx/mx-chain-storage-go v1.2.0
-	github.com/multiversx/mx-chain-vm-common-go v1.7.3
-	github.com/multiversx/mx-chain-vm-go v1.5.53
+	github.com/multiversx/mx-chain-vm-common-go v1.7.4
+	github.com/multiversx/mx-chain-vm-go v1.5.54
 	github.com/multiversx/mx-chain-vm-v1_2-go v1.2.70
 	github.com/multiversx/mx-chain-vm-v1_3-go v1.3.71
 	github.com/multiversx/mx-chain-vm-v1_4-go v1.4.100
@@ -199,9 +199,3 @@ require (
 replace github.com/gogo/protobuf => github.com/multiversx/protobuf v1.3.2
 
 replace github.com/ipfs/go-log/v2 => github.com/sstanculeanu/go-log/v2 v2.0.0-20260714113044-ce58d5968237
-
-replace github.com/multiversx/mx-chain-vm-common-go => github.com/multiversx/mx-chain-vm-common-go-ghsa-37wj-hm6p-8wm2 v1.7.4-0.20261125113612-3e1ad6955559
-
-replace github.com/multiversx/mx-chain-vm-go => github.com/multiversx/mx-chain-vm-go-ghsa-xmfh-wjhj-jfwg v1.5.53-0.20261127122951-7c840c302443
-
-replace github.com/multiversx/mx-chain-communication-go => github.com/multiversx/mx-chain-communication-go-ghsa-vcp6-8r29-jjfm v1.4.2-0.20261119150916-2644f86669d8
