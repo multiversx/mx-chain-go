@@ -2,6 +2,7 @@ package block
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -336,6 +337,7 @@ func (mp *metaProcessor) VerifyBlockProposal(
 
 // ProcessBlockProposal processes the proposed block. It returns nil if all ok or the specific error
 func (mp *metaProcessor) ProcessBlockProposal(
+	ctx context.Context,
 	headerHandler data.HeaderHandler,
 	headerHash []byte,
 	bodyHandler data.BodyHandler,
@@ -422,10 +424,10 @@ func (mp *metaProcessor) ProcessBlockProposal(
 	mp.txCoordinator.RequestBlockTransactions(body)
 	mp.hdrsForCurrBlock.RequestShardHeaders(header)
 
-	// although we can have a long time for processing, it being decoupled from consensus,
-	// we still give some reasonable timeout
+	// the budget bounds the wait for block data; a committed block's execution stops only when canceled
 	proposalStartTime := time.Now()
-	haveTime := getHaveTimeForProposal(proposalStartTime, mp.processConfigsHandler.GetMaxBlockProcessingTime(headerHandler.GetRound()))
+	budget := mp.processConfigsHandler.GetMaxBlockProcessingTime(headerHandler.GetRound())
+	haveTime := getHaveTimeForProposal(ctx, proposalStartTime, budget)
 
 	err = mp.txCoordinator.IsDataPreparedForProcessing(haveTime)
 	if err != nil {
@@ -438,7 +440,7 @@ func (mp *metaProcessor) ProcessBlockProposal(
 	}
 
 	startTime := time.Now()
-	err = mp.txCoordinator.ProcessBlockTransaction(header, body, haveTime)
+	err = mp.txCoordinator.ProcessBlockTransaction(header, body, getHaveTimeForExecution(ctx))
 	elapsedTime := time.Since(startTime)
 	log.Debug("elapsed time to process block transaction",
 		"time [s]", elapsedTime,
@@ -446,6 +448,7 @@ func (mp *metaProcessor) ProcessBlockProposal(
 	if err != nil {
 		return nil, err
 	}
+	warnIfExecutionExceededBudget(header, time.Since(proposalStartTime), budget)
 
 	err = mp.txCoordinator.VerifyCreatedBlockTransactions(header, body)
 	if err != nil {

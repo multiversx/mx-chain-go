@@ -4,10 +4,13 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/multiversx/mx-chain-go/common"
 	errorsMx "github.com/multiversx/mx-chain-go/errors"
 	networkComp "github.com/multiversx/mx-chain-go/factory/network"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/testscommon"
 	componentsMock "github.com/multiversx/mx-chain-go/testscommon/components"
+	statusHandlerMock "github.com/multiversx/mx-chain-go/testscommon/statusHandler"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,6 +35,20 @@ func TestNewNetworkComponentsFactory(t *testing.T) {
 		ncf, err := networkComp.NewNetworkComponentsFactory(args)
 		require.Nil(t, ncf)
 		require.True(t, errors.Is(err, process.ErrNilCoreComponentsHolder))
+	})
+	t.Run("nil genesis nodes setup should error", func(t *testing.T) {
+		coreComps := componentsMock.GetDefaultCoreComponents()
+		coreComps.NodesConfig = nil
+		coreComps.ProcessConfigsHandlerField = &testscommon.ProcessConfigsHandlerStub{}
+
+		ncf, err := networkComp.NewNetworkComponentsFactory(networkComp.NetworkComponentsFactoryArgs{
+			CoreComponents:    coreComps,
+			CryptoComponents:  componentsMock.GetDefaultCryptoComponents(),
+			StatusHandler:     statusHandlerMock.NewAppStatusHandlerMock(),
+			NodeOperationMode: common.NormalOperation,
+		})
+		require.Nil(t, ncf)
+		require.ErrorIs(t, err, errorsMx.ErrNilGenesisNodesSetupHandler)
 	})
 	t.Run("nil Marshalizer should error", func(t *testing.T) {
 		t.Parallel()

@@ -2,6 +2,7 @@ package block_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -5256,7 +5257,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(nil, []byte("headerHash"), &block.Body{})
+		_, err = mp.ProcessBlockProposal(context.Background(), nil, []byte("headerHash"), &block.Body{})
 		require.Equal(t, process.ErrNilBlockHeader, err)
 	})
 
@@ -5269,7 +5270,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{}, []byte("headerHash"), nil)
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{}, []byte("headerHash"), nil)
 		require.Equal(t, process.ErrNilBlockBody, err)
 	})
 
@@ -5282,7 +5283,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlock{}, []byte("headerHash"), &block.Body{})
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlock{}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, process.ErrInvalidHeader, err)
 	})
 
@@ -5308,7 +5309,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.HeaderV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.HeaderV3{
 			Round: 2,
 			Epoch: 2,
 		}, []byte("headerHash"), &block.Body{})
@@ -5345,7 +5346,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{}, []byte("headerHash"), &block.Body{})
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{}, []byte("headerHash"), &block.Body{})
 		require.True(t, errors.Is(err, process.ErrAccountStateDirty))
 	})
 
@@ -5367,7 +5368,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			PrevHash: []byte("wrongHash"),
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, process.ErrBlockHashDoesNotMatch, err)
@@ -5405,7 +5406,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5437,7 +5438,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5474,7 +5475,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5499,7 +5500,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce:               1,
 			EpochChangeProposed: true,
 		}, []byte("headerHash"), &block.Body{
@@ -5535,7 +5536,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5566,7 +5567,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5597,10 +5598,49 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
+	})
+
+	t.Run("transaction execution is not bounded by the block budget, only by cancellation", func(t *testing.T) {
+		t.Parallel()
+
+		coreComponents, dataComponents, boostrapComponents, statusComponents := createMockComponentHolders()
+		dataComponents.BlockChain = &testscommon.ChainHandlerStub{
+			GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+				return &block.MetaBlockV3{}
+			},
+			GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+				return &block.MetaExecutionResult{
+					ExecutionResult: &block.BaseMetaExecutionResult{},
+				}
+			},
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		arguments := createMockMetaArguments(coreComponents, dataComponents, boostrapComponents, statusComponents)
+		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
+			ProcessBlockTransactionCalled: func(header data.HeaderHandler, body *block.Body, haveTime func() time.Duration) error {
+				if haveTime() < time.Hour {
+					return expectedErr
+				}
+				cancel()
+				if haveTime() >= 0 {
+					return expectedErr
+				}
+				return context.Canceled
+			},
+		}
+
+		mp, err := blproc.NewMetaProcessor(arguments)
+		require.Nil(t, err)
+
+		_, err = mp.ProcessBlockProposal(ctx, &block.MetaBlockV3{
+			Nonce: 1,
+		}, []byte("headerHash"), &block.Body{})
+		require.Equal(t, context.Canceled, err)
 	})
 
 	t.Run("if verifying created block fails, the error should be returned", func(t *testing.T) {
@@ -5628,7 +5668,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5658,7 +5698,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5689,7 +5729,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5740,7 +5780,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 
 		newBlock := defaultMetaBlockV3
 		newBlock.Nonce = 1
-		_, err = mp.ProcessBlockProposal(&newBlock, []byte("headerHash"), &block.Body{})
+		_, err = mp.ProcessBlockProposal(context.Background(), &newBlock, []byte("headerHash"), &block.Body{})
 		require.Nil(t, err)
 		require.False(t, commitCalled)
 
@@ -5778,7 +5818,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 
 		newBlock := defaultMetaBlockV3
 		newBlock.Nonce = 1
-		_, err = mp.ProcessBlockProposal(&newBlock, []byte("headerHash"), &block.Body{})
+		_, err = mp.ProcessBlockProposal(context.Background(), &newBlock, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
 	})
 
@@ -5810,7 +5850,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		_, err = mp.ProcessBlockProposal(&block.MetaBlockV3{
+		_, err = mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 		}, []byte("headerHash"), &block.Body{})
 		require.Equal(t, expectedErr, err)
@@ -5850,7 +5890,7 @@ func TestMetaProcessor_ProcessBlockProposal(t *testing.T) {
 		mp, err := blproc.NewMetaProcessor(arguments)
 		require.Nil(t, err)
 
-		executionResult, err := mp.ProcessBlockProposal(&block.MetaBlockV3{
+		executionResult, err := mp.ProcessBlockProposal(context.Background(), &block.MetaBlockV3{
 			Nonce: 1,
 			LastExecutionResult: &block.MetaExecutionResultInfo{
 				ExecutionResult: &block.BaseMetaExecutionResult{

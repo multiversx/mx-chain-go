@@ -5,7 +5,7 @@ import "github.com/multiversx/mx-chain-go/state"
 // ValidatorInfoCacherStub -
 type ValidatorInfoCacherStub struct {
 	CleanCalled            func()
-	AddValidatorInfoCalled func(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo)
+	AddValidatorInfoCalled func(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32)
 	GetValidatorInfoCalled func(validatorInfoHash []byte) (*state.ShardValidatorInfo, error)
 }
 
@@ -26,9 +26,9 @@ func (vics *ValidatorInfoCacherStub) GetValidatorInfo(validatorInfoHash []byte) 
 }
 
 // AddValidatorInfo -
-func (vics *ValidatorInfoCacherStub) AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo) {
+func (vics *ValidatorInfoCacherStub) AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32) {
 	if vics.AddValidatorInfoCalled != nil {
-		vics.AddValidatorInfoCalled(validatorInfoHash, validatorInfo)
+		vics.AddValidatorInfoCalled(validatorInfoHash, validatorInfo, epoch)
 	}
 }
 

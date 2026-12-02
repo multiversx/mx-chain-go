@@ -122,7 +122,7 @@ func NewValidatorSmartContract(
 		common.MultiClaimOnDelegationFlag,
 		common.DelegationManagerFlag,
 		common.UnBondTokensV2Flag,
-		common.FixEmptyValidatorRegistrationFlag,
+		common.FixSystemSCsResourceLimitsFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -716,6 +716,9 @@ func (v *validatorSC) getVerifiedBLSKeysFromArgs(txPubKey []byte, args [][]byte)
 			invalidBlsKeys = append(invalidBlsKeys, hex.EncodeToString(blsKey))
 			v.eei.Finish(blsKey)
 			v.eei.Finish([]byte{invalidKey})
+			if v.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+				break
+			}
 			continue
 		}
 
@@ -1012,6 +1015,10 @@ func (v *validatorSC) stake(args *vmcommon.ContractCallInput) vmcommon.ReturnCod
 	maxNodesToRun := big.NewInt(0).SetBytes(args.Arguments[0]).Uint64()
 	if maxNodesToRun == 0 {
 		v.eei.AddReturnMessage("number of nodes argument must be greater than zero")
+		return vmcommon.UserError
+	}
+	if v.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && maxNodesToRun > MaxBLSKeysPerCall {
+		v.eei.AddReturnMessage("too many BLS keys in a single call")
 		return vmcommon.UserError
 	}
 
@@ -1333,7 +1340,14 @@ func (v *validatorSC) unStake(args *vmcommon.ContractCallInput) vmcommon.ReturnC
 
 	// continue by unstaking tokens as well
 	validatorConfig := v.getConfig(v.eei.BlockChainHook().CurrentEpoch())
-	returnCode = v.processUnStakeTokensFromNodes(registrationData, validatorConfig, numSuccessFromWaiting, 0)
+	epochWaiting := uint32(0)
+	if numSuccessFromWaiting > 0 {
+		epochWaiting, returnCode = v.getEpochWithGovernanceCooldown(args.CallerAddr)
+		if returnCode != vmcommon.Ok {
+			return returnCode
+		}
+	}
+	returnCode = v.processUnStakeTokensFromNodes(registrationData, validatorConfig, numSuccessFromWaiting, epochWaiting)
 	if returnCode != vmcommon.Ok {
 		return returnCode
 	}
@@ -1637,7 +1651,10 @@ func (v *validatorSC) unStakeTokens(args *vmcommon.ContractCallInput) vmcommon.R
 	unStakeValue := big.NewInt(0).SetBytes(args.Arguments[0])
 	unStakedEpoch := v.eei.BlockChainHook().CurrentEpoch()
 	if registrationData.NumRegistered == 0 {
-		unStakedEpoch = 0
+		unStakedEpoch, returnCode = v.getEpochWithGovernanceCooldown(args.CallerAddr)
+		if returnCode != vmcommon.Ok {
+			return returnCode
+		}
 	}
 	returnCode = v.processUnStakeValue(registrationData, unStakeValue, unStakedEpoch)
 	if returnCode != vmcommon.Ok {
@@ -1656,6 +1673,23 @@ func (v *validatorSC) unStakeTokens(args *vmcommon.ContractCallInput) vmcommon.R
 	}
 
 	return vmcommon.Ok
+}
+
+func (v *validatorSC) getEpochWithGovernanceCooldown(caller []byte) (uint32, vmcommon.ReturnCode) {
+	if !v.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+		return 0, vmcommon.Ok
+	}
+
+	hasActive, errHasActive := hasActiveGovernanceVote(v.eei, v.marshalizer, v.governanceSCAddress, caller)
+	if errHasActive != nil {
+		v.eei.AddReturnMessage(errHasActive.Error())
+		return 0, vmcommon.UserError
+	}
+	if hasActive {
+		return v.eei.BlockChainHook().CurrentEpoch(), vmcommon.Ok
+	}
+
+	return 0, vmcommon.Ok
 }
 
 func (v *validatorSC) getMinUnStakeTokensValue() (*big.Int, error) {

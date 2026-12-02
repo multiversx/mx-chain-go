@@ -47,5 +47,8 @@ var ErrEmptyGasConfigs = errors.New("empty gas configs")
 // ErrTooManyAddressesInBulk signals that there are too many addresses present in a bulk request
 var ErrTooManyAddressesInBulk = errors.New("too many addresses in the bulk request")
 
+// ErrTooManyArguments signals that there are too many arguments present in a query
+var ErrTooManyArguments = errors.New("too many arguments in query")
+
 // ErrNilStatusMetrics signals that a nil status metrics was provided
 var ErrNilStatusMetrics = errors.New("nil status metrics handler")

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/stretchr/testify/assert"
@@ -141,8 +142,12 @@ func createEnableEpochsConfig() config.EnableEpochs {
 		AttributeExtraGasUsageEnableEpoch:                        121,
 		FixCorrectSmallIntAndGasLimitsEnableEpoch:                122,
 		OutputRollbackOnDestContextEnableEpoch:                   123,
-		SupernovaEnableEpoch:                                     124,
-		FixEpochChangeProposedCurrentEpochEnableEpoch:            125,
+		VMHardeningV1EnableEpoch:                                 124,
+		FixSystemSCsResourceLimitsEnableEpoch:                    125,
+		FixAsyncCallbackReturnDataEnableEpoch:                    126,
+		SupernovaEnableEpoch:                                     127,
+		FixEpochChangeProposedCurrentEpochEnableEpoch:            128,
+		RelayedTransactionsV3FixChecksEnableEpoch:                134,
 	}
 }
 
@@ -517,8 +522,13 @@ func TestEnableEpochsHandler_GetActivationEpoch(t *testing.T) {
 	require.Equal(t, cfg.AttributeExtraGasUsageEnableEpoch, handler.GetActivationEpoch(common.AttributeExtraGasUsageFlag))
 	require.Equal(t, cfg.FixCorrectSmallIntAndGasLimitsEnableEpoch, handler.GetActivationEpoch(common.FixCorrectSmallIntAndGasLimitsFlag))
 	require.Equal(t, cfg.OutputRollbackOnDestContextEnableEpoch, handler.GetActivationEpoch(common.OutputRollbackOnDestContextFlag))
+	require.Equal(t, cfg.VMHardeningV1EnableEpoch, handler.GetActivationEpoch(common.VMHardeningV1Flag))
+	require.Equal(t, cfg.VMHardeningV1EnableEpoch, handler.GetActivationEpoch(common.FixRawHooksCopyGasLimitsFlag))
+	require.Equal(t, cfg.FixSystemSCsResourceLimitsEnableEpoch, handler.GetActivationEpoch(common.FixSystemSCsResourceLimitsFlag))
+	require.Equal(t, cfg.FixAsyncCallbackReturnDataEnableEpoch, handler.GetActivationEpoch(common.FixAsyncCallbackReturnDataFlag))
 	require.Equal(t, cfg.SupernovaEnableEpoch, handler.GetActivationEpoch(common.SupernovaFlag))
 	require.Equal(t, cfg.FixEpochChangeProposedCurrentEpochEnableEpoch, handler.GetActivationEpoch(common.FixEpochChangeProposedCurrentEpochFlag))
+	require.Equal(t, cfg.RelayedTransactionsV3FixChecksEnableEpoch, handler.GetActivationEpoch(common.RelayedTransactionsV3FixChecksFlag))
 }
 
 func TestEnableEpochsHandler_GetAllEnableEpochs(t *testing.T) {
@@ -556,19 +566,46 @@ func TestEnableEpochsHandler_IsInterfaceNil(t *testing.T) {
 	require.False(t, handler.IsInterfaceNil())
 }
 
-func TestEnableEpochsHandler_FixEmptyValidatorRegistrationFlag(t *testing.T) {
-	t.Parallel()
+func TestEnableEpochsHandler_RequireDelegationOwnerFunds(t *testing.T) {
+	cfg := createEnableEpochsConfig()
+	cfg.RequireDelegationOwnerFundsEnableEpoch = 200
+	handler, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
+	require.NoError(t, err)
+	require.True(t, handler.IsFlagDefined(common.RequireDelegationOwnerFundsFlag))
+	require.Equal(t, uint32(200), handler.GetActivationEpoch(common.RequireDelegationOwnerFundsFlag))
+	for _, epoch := range []uint32{199, 200, 201, 199} {
+		handler.EpochConfirmed(epoch, 0)
+		require.Equal(t, epoch >= 200, handler.IsFlagEnabled(common.RequireDelegationOwnerFundsFlag))
+		require.Equal(t, epoch >= 200, handler.IsFlagEnabledInEpoch(common.RequireDelegationOwnerFundsFlag, epoch))
+	}
+}
 
-	for _, activation := range []uint32{0, 2233, 2240} {
-		cfg := createEnableEpochsConfig()
-		cfg.FixEpochChangeProposedCurrentEpochEnableEpoch = activation
-		handler, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
-		require.NoError(t, err)
-		require.Equal(t, activation, handler.GetActivationEpoch(common.FixEmptyValidatorRegistrationFlag))
-		if activation > 0 {
-			require.False(t, handler.IsFlagEnabledInEpoch(common.FixEmptyValidatorRegistrationFlag, activation-1))
-		}
-		require.True(t, handler.IsFlagEnabledInEpoch(common.FixEmptyValidatorRegistrationFlag, activation))
-		require.True(t, handler.IsFlagEnabledInEpoch(common.FixEmptyValidatorRegistrationFlag, activation+1))
+func TestEnableEpochsHandler_VMExecutionFlags(t *testing.T) {
+	t.Parallel()
+	cfg := createEnableEpochsConfig()
+	tests := []struct {
+		flag            core.EnableEpochFlag
+		activationEpoch uint32
+	}{
+		{common.VMHardeningV1Flag, cfg.VMHardeningV1EnableEpoch},
+		{common.FixRawHooksCopyGasLimitsFlag, cfg.VMHardeningV1EnableEpoch},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.flag), func(t *testing.T) {
+			t.Parallel()
+			handler, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
+			require.NoError(t, err)
+			require.True(t, handler.IsFlagDefined(tt.flag))
+			for _, epoch := range []uint32{0, tt.activationEpoch - 1, tt.activationEpoch, tt.activationEpoch + 1, math.MaxUint32, tt.activationEpoch - 1} {
+				handler.EpochConfirmed(epoch, 0)
+				require.Equal(t, epoch >= tt.activationEpoch, handler.IsFlagEnabled(tt.flag))
+				require.Equal(t, epoch >= tt.activationEpoch, handler.IsFlagEnabledInEpoch(tt.flag, epoch))
+				require.False(t, handler.IsFlagEnabledInEpoch(tt.flag, tt.activationEpoch-1))
+				require.True(t, handler.IsFlagEnabledInEpoch(tt.flag, tt.activationEpoch))
+			}
+			genesisHandler, err := NewEnableEpochsHandler(config.EnableEpochs{}, &epochNotifier.EpochNotifierStub{})
+			require.NoError(t, err)
+			require.True(t, genesisHandler.IsFlagEnabled(tt.flag))
+		})
 	}
 }

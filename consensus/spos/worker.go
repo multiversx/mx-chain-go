@@ -622,7 +622,32 @@ func (wrk *Worker) shouldBlacklistPeer(err error) bool {
 }
 
 func (wrk *Worker) doJobOnMessageWithBlockBody(cnsMsg *consensus.Message) error {
-	return wrk.addBlockToPool(cnsMsg.GetBody())
+	body, err := wrk.decodeAndCheckBlockBody(cnsMsg.GetBody())
+	if err != nil {
+		return err
+	}
+
+	// only the current round's leader may write into the shared miniblocks pool, otherwise any eligible
+	// validator could flush it; other bodies are still delivered to the subround, which handles them
+	if !wrk.isMessageFromCurrentRoundLeader(cnsMsg) {
+		log.Trace("doJobOnMessageWithBlockBody: block body not from the current round's leader, not adding it to pool",
+			"pubKey", cnsMsg.PubKey,
+			"msg round", cnsMsg.RoundIndex,
+			"round", wrk.consensusState.GetRoundIndex(),
+		)
+		return nil
+	}
+
+	return wrk.addMiniBlocksToPool(body)
+}
+
+func (wrk *Worker) isMessageFromCurrentRoundLeader(cnsMsg *consensus.Message) bool {
+	if cnsMsg.RoundIndex != wrk.consensusState.GetRoundIndex() {
+		// the leader of another round is not known yet
+		return false
+	}
+
+	return wrk.consensusState.IsNodeLeaderInCurrentRound(string(cnsMsg.PubKey))
 }
 
 func (wrk *Worker) doJobOnMessageWithHeader(cnsMsg *consensus.Message) error {
@@ -726,21 +751,25 @@ func (wrk *Worker) doJobOnMessageWithSignature(cnsMsg *consensus.Message, p2pMsg
 	return true
 }
 
-func (wrk *Worker) addBlockToPool(bodyBytes []byte) error {
+func (wrk *Worker) decodeAndCheckBlockBody(bodyBytes []byte) (*block.Body, error) {
 	bodyHandler := wrk.blockProcessor.DecodeBlockBody(bodyBytes)
 	body, ok := bodyHandler.(*block.Body)
 	if !ok {
-		return ErrInvalidBody
+		return nil, ErrInvalidBody
 	}
 
 	for _, miniblock := range body.MiniBlocks {
 		err := process.CheckMiniBlock(miniblock, wrk.shardCoordinator)
 		if err != nil {
-			log.Debug("addBlockToPool: invalid miniblock in received consensus body", "error", err.Error())
-			return err
+			log.Debug("decodeAndCheckBlockBody: invalid miniblock in received consensus body", "error", err.Error())
+			return nil, err
 		}
 	}
 
+	return body, nil
+}
+
+func (wrk *Worker) addMiniBlocksToPool(body *block.Body) error {
 	for _, miniblock := range body.MiniBlocks {
 		hash, err := core.CalculateHash(wrk.marshalizer, wrk.hasher, miniblock)
 		if err != nil {
@@ -748,7 +777,7 @@ func (wrk *Worker) addBlockToPool(bodyBytes []byte) error {
 		}
 		if miniblock.SenderShardID != wrk.shardCoordinator.SelfId() &&
 			!wrk.whiteListHandler.IsWhiteListedAtLeastOne([][]byte{hash}) {
-			log.Trace("addBlockToPool: skipping non-whitelisted cross-shard mini block", "hash", hash)
+			log.Trace("addMiniBlocksToPool: skipping non-whitelisted cross-shard mini block", "hash", hash)
 			continue
 		}
 		wrk.poolAdder.Put(hash, miniblock, miniblock.Size())

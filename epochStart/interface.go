@@ -169,7 +169,7 @@ type TransactionCacher interface {
 // ValidatorInfoCacher defines the methods for the local validator info cacher, needed for the current epoch
 type ValidatorInfoCacher interface {
 	GetValidatorInfo(validatorInfoHash []byte) (*state.ShardValidatorInfo, error)
-	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo)
+	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32)
 	IsInterfaceNil() bool
 }
 

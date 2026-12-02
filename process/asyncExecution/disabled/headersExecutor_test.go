@@ -15,7 +15,7 @@ func TestHeadersExecutor(t *testing.T) {
 
 	// Call all methods to ensure 100% coverage
 	he.StartExecution()
-	he.PauseExecution()
+	he.PauseExecution(0)
 	he.ResumeExecution()
 
 	err := he.Close()

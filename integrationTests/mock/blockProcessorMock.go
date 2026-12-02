@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"context"
 	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -14,7 +15,7 @@ type BlockProcessorMock struct {
 	NumCommitBlockCalled             uint32
 	Marshalizer                      marshal.Marshalizer
 	ProcessBlockCalled               func(header data.HeaderHandler, body data.BodyHandler, haveTime func() time.Duration) error
-	ProcessBlockProposalCalled       func(header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
+	ProcessBlockProposalCalled       func(ctx context.Context, header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
 	CommitBlockProposalStateCalled   func(headerHandler data.HeaderHandler, headerHash []byte) error
 	DiscardStateAccessesCalled       func(headerHash []byte)
 	RevertBlockProposalStateCalled   func()
@@ -57,9 +58,9 @@ func (bpm *BlockProcessorMock) ProcessBlock(header data.HeaderHandler, body data
 }
 
 // ProcessBlockProposal mocks processing a block
-func (bpm *BlockProcessorMock) ProcessBlockProposal(header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+func (bpm *BlockProcessorMock) ProcessBlockProposal(ctx context.Context, header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 	if bpm.ProcessBlockProposalCalled != nil {
-		return bpm.ProcessBlockProposalCalled(header, headerHash, body)
+		return bpm.ProcessBlockProposalCalled(ctx, header, headerHash, body)
 	}
 
 	return nil, nil

@@ -165,7 +165,14 @@ func NewSmartContractProcessorV2(args scrCommon.ArgsNewSmartContractProcessor) (
 	if check.IfNil(args.EnableEpochsHandler) {
 		return nil, process.ErrNilEnableEpochsHandler
 	}
-	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{})
+	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
+		common.ConsumedGasInEconomicsFlag,
+		common.RelayedTransactionsV3FixESDTTransferFlag,
+		common.KeepReturnDataOnAsyncTransferCallbackFlag,
+		common.FixCorrectSmallIntAndGasLimitsFlag,
+		common.FixAsyncCallbackReturnDataFlag,
+		common.FixRawHooksCopyGasLimitsFlag,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +218,7 @@ func NewSmartContractProcessorV2(args scrCommon.ArgsNewSmartContractProcessor) (
 		executableCheckers:  scrCommon.CreateExecutableCheckersMap(args.BuiltInFunctions),
 	}
 
-	sc.esdtTransferParser, err = parsers.NewESDTTransferParser(args.Marshalizer)
+	sc.esdtTransferParser, err = parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, args.EnableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}
@@ -1315,7 +1322,7 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 	vmOutput *vmcommon.VMOutput,
 	parsedTransfer *vmcommon.ParsedESDTTransfers,
 ) *vmcommon.ContractCallInput {
-	arguments := [][]byte{contexts.ReturnCodeToBytes(vmOutput.ReturnCode)}
+	var arguments [][]byte
 	gasLimit := vmOutput.GasRemaining
 
 	outAcc, ok := vmOutput.OutputAccounts[string(vmInput.RecipientAddr)]
@@ -1327,6 +1334,13 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 		args, err := sc.argsParser.ParseArguments(string(outAcc.OutputTransfers[0].Data))
 		log.LogIfError(err, "function", "createVMInputWithAsyncCallBackAfterBuiltIn.ParseArguments")
 		arguments = append(arguments, args...)
+	} else if sc.enableEpochsHandler.IsFlagEnabled(common.FixAsyncCallbackReturnDataFlag) &&
+		parsedTransfer != nil && len(parsedTransfer.CallFunction) == 0 && len(parsedTransfer.CallArgs) > 0 {
+		arguments = make([][]byte, 0, 1+len(parsedTransfer.CallArgs))
+		arguments = append(arguments, contexts.ReturnCodeToBytes(vmOutput.ReturnCode))
+		arguments = append(arguments, parsedTransfer.CallArgs...)
+	} else {
+		arguments = [][]byte{contexts.ReturnCodeToBytes(vmOutput.ReturnCode)}
 	}
 
 	newVMInput := &vmcommon.ContractCallInput{
@@ -1351,7 +1365,9 @@ func (sc *scProcessor) createVMInputWithAsyncCallBackAfterBuiltIn(
 		Function:          "callBack",
 		AllowInitFunction: false,
 	}
-	newVMInput.ESDTTransfers = parsedTransfer.ESDTTransfers
+	if parsedTransfer != nil {
+		newVMInput.ESDTTransfers = parsedTransfer.ESDTTransfers
+	}
 
 	return newVMInput
 }

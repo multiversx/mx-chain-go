@@ -716,6 +716,7 @@ func (pcf *processComponentsFactory) Create() (*processComponents, error) {
 		ExecutionTracker:            executionResultsTracker,
 		BlockProcessor:              blockProcessorComponents.blockProcessor,
 		BlockChain:                  pcf.data.Blockchain(),
+		ProcessConfigsHandler:       pcf.coreData.ProcessConfigsHandler(),
 		SignalProcessCompletionChan: signalProcessCompletionChan,
 	}
 	headersExecutor, err := asyncExecution.NewHeadersExecutor(argsHeadersExecutor)

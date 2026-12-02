@@ -433,8 +433,8 @@ github.com/multiformats/go-varint v0.1.0 h1:i2wqFp4sdl3IcIxfAonHQV9qU5OsZ4Ts9IOo
 github.com/multiformats/go-varint v0.1.0/go.mod h1:5KVAVXegtfmNQQm/lCY+ATvDzvJJhSkUlGQV9wgObdI=
 github.com/multiversx/concurrent-map v0.1.4 h1:hdnbM8VE4b0KYJaGY5yJS2aNIW9TFFsUYwbO0993uPI=
 github.com/multiversx/concurrent-map v0.1.4/go.mod h1:8cWFRJDOrWHOTNSqgYCUvwT7c7eFQ4U2vKMOp4A/9+o=
-github.com/multiversx/mx-chain-communication-go v1.4.1 h1:rM0pTHFJYOCtO7x6O9LUIPkFgVrUNbVGwJvzp/apfbE=
-github.com/multiversx/mx-chain-communication-go v1.4.1/go.mod h1:MouVOCFBj6h0MS5MLGL+Ez46B3lkWd+Liqx8xpt63Gc=
+github.com/multiversx/mx-chain-communication-go v1.4.2 h1:NhkMgxnzPw94IPlcKbtyJ62XmMXnC5rJUlMXwyqBuhU=
+github.com/multiversx/mx-chain-communication-go v1.4.2/go.mod h1:yMunSZso07KgbsLg8+xMtaaH1a8fOHRDM1VWPiytDig=
 github.com/multiversx/mx-chain-core-go v1.5.1 h1:VG6axsPG6KbeEUGZCxVtgb0qexb35b3zW/Vq/Ykgwrg=
 github.com/multiversx/mx-chain-core-go v1.5.1/go.mod h1:xEQ823/jcHNqHsMUoxStOCczO09/EDEbZl35A3esT6Q=
 github.com/multiversx/mx-chain-crypto-go v1.3.3 h1:TcVIFKefHH07uQ/bolsqsYbhTqkMIDS2+LhMj5BqRRg=
@@ -447,10 +447,10 @@ github.com/multiversx/mx-chain-scenario-go v1.8.0 h1:1gKP5z5K3faHHwjUuImkovGgjBF
 github.com/multiversx/mx-chain-scenario-go v1.8.0/go.mod h1:w3pCtJYeey67WPQB0m3YgJDI8lJKR58ckRAtNQMAaSU=
 github.com/multiversx/mx-chain-storage-go v1.2.0 h1:c+T7NJdsnbZza5k7ez/pUEHeAT9BoytLvTphRaO7ZiA=
 github.com/multiversx/mx-chain-storage-go v1.2.0/go.mod h1:jzaisAV6n/TdrQpYiMX/+A35yl9Cd8LAG+4Afqi6J5s=
-github.com/multiversx/mx-chain-vm-common-go v1.7.3 h1:vuxVaf02XV6rt2EOiF4HMGEVqYfykNghCD0chBSw+vA=
-github.com/multiversx/mx-chain-vm-common-go v1.7.3/go.mod h1:Lk2ZNxVCThYFbFhjXxy1S8PwqjcEnF7uvTQ0QvA4BbQ=
-github.com/multiversx/mx-chain-vm-go v1.5.52 h1:bOCUzFZMQewwioV42kL4oUe8+iN/1JYrirdFWoug9AA=
-github.com/multiversx/mx-chain-vm-go v1.5.52/go.mod h1:PCJ4limX/H0/PXYC2z2bf2HJgqRt7JQlAGFDYE9tUBw=
+github.com/multiversx/mx-chain-vm-common-go v1.7.4 h1:C0I8ACtSZu+WI0QHBfmIl2pc3u6jHzH7JkZEyLrRDiQ=
+github.com/multiversx/mx-chain-vm-common-go v1.7.4/go.mod h1:Lk2ZNxVCThYFbFhjXxy1S8PwqjcEnF7uvTQ0QvA4BbQ=
+github.com/multiversx/mx-chain-vm-go v1.5.54 h1:G7RJLY8rHa5jUAYAyjiArdG2RcfJQ+vA+VFr2v0LR2g=
+github.com/multiversx/mx-chain-vm-go v1.5.54/go.mod h1:tDgFotIyfQa2ND9L7a+NppWV7rkjvpxEfB4Vz9iFb1k=
 github.com/multiversx/mx-chain-vm-v1_2-go v1.2.70 h1:qwEqmynUoxzErFgpw6MPnkCTiZhzTYTXnIu29MjfHG0=
 github.com/multiversx/mx-chain-vm-v1_2-go v1.2.70/go.mod h1:iW0obcZE0oxQIgWEy+e3isNxU29wu6zKfqe1vFy5tnE=
 github.com/multiversx/mx-chain-vm-v1_3-go v1.3.71 h1:Pc23fdVXOOPpn3KUfXPkcqJ70yR2URWceDFgSgAang8=

@@ -1,6 +1,7 @@
 package block
 
 import (
+	"context"
 	"math"
 	"math/big"
 	"sync"
@@ -358,10 +359,11 @@ func NewShardProcessorEmptyWith3shards(
 	}
 
 	argsHeaderExecutor := asyncExecution.ArgsHeadersExecutor{
-		BlocksCache:      blocksCache,
-		ExecutionTracker: executionResultsTracker,
-		BlockProcessor:   shardProc,
-		BlockChain:       dataComponents.BlockChain,
+		BlocksCache:           blocksCache,
+		ExecutionTracker:      executionResultsTracker,
+		BlockProcessor:        shardProc,
+		BlockChain:            dataComponents.BlockChain,
+		ProcessConfigsHandler: &testscommon.ProcessConfigsHandlerStub{},
 	}
 	headersExecutor, err := asyncExecution.NewHeadersExecutor(argsHeaderExecutor)
 	if err != nil {
@@ -1231,8 +1233,13 @@ func (bp *baseProcessor) CacheIntraShardMiniBlocks(headerHash []byte, mbs block.
 }
 
 // GetHaveTimeForProposal -
-func GetHaveTimeForProposal(startTime time.Time, maxDuration time.Duration) func() time.Duration {
-	return getHaveTimeForProposal(startTime, maxDuration)
+func GetHaveTimeForProposal(ctx context.Context, startTime time.Time, maxDuration time.Duration) func() time.Duration {
+	return getHaveTimeForProposal(ctx, startTime, maxDuration)
+}
+
+// GetHaveTimeForExecution -
+func GetHaveTimeForExecution(ctx context.Context) func() time.Duration {
+	return getHaveTimeForExecution(ctx)
 }
 
 // ConstructPartialShardBlockProcessorForTest -
@@ -1524,4 +1531,9 @@ func (sp *shardProcessor) CancelPruneForDismissedExecutionResults(batches []exec
 // CancelPruneForDismissedExecutionResults -
 func (mp *metaProcessor) CancelPruneForDismissedExecutionResults(batches []executionTrack.DismissedBatch) {
 	mp.cancelPruneForDismissedExecutionResults(batches)
+}
+
+// WarnIfExecutionExceededBudget -
+func WarnIfExecutionExceededBudget(header data.HeaderHandler, elapsed time.Duration, budget time.Duration) {
+	warnIfExecutionExceededBudget(header, elapsed, budget)
 }

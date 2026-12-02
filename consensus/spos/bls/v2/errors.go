@@ -34,3 +34,9 @@ var ErrPublicKeyMismatch = errors.New("public key does not match the message sen
 
 // ErrSignerNotInConsensusGroup signals that the signer is not part of the current consensus group
 var ErrSignerNotInConsensusGroup = errors.New("signer is not part of the consensus group")
+
+// ErrDuplicatedInvalidSigner signals that an invalid signers message names the same signer more than once
+var ErrDuplicatedInvalidSigner = errors.New("duplicated invalid signer")
+
+// ErrSelfReportedInvalidSigner signals that an invalid signers message names its own sender as invalid signer
+var ErrSelfReportedInvalidSigner = errors.New("invalid signers message names its own sender")

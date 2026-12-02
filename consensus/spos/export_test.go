@@ -203,6 +203,15 @@ func (wrk *Worker) AddBlockToPool(bodyBytes []byte) {
 	_ = wrk.addBlockToPool(bodyBytes)
 }
 
+func (wrk *Worker) addBlockToPool(bodyBytes []byte) error {
+	body, err := wrk.decodeAndCheckBlockBody(bodyBytes)
+	if err != nil {
+		return err
+	}
+
+	return wrk.addMiniBlocksToPool(body)
+}
+
 // AddFutureHeaderToProcessIfNeeded -
 func (wrk *Worker) AddFutureHeaderToProcessIfNeeded(header data.HeaderHandler) {
 	wrk.addFutureHeaderToProcessIfNeeded(header)
