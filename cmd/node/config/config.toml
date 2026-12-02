@@ -202,6 +202,12 @@
     # it is a good idea to increase the maximum number of opened files allowed by the operating system
     FullArchiveNumActivePersisters = 10
 
+    # Limits for opening old epoch databases on behalf of API and peer requests, on full archive and db lookup nodes.
+    # A refused read fails immediately and is reported by a warning at most once per minute. 0 means the default.
+    FullHistoryMaxConcurrentColdOpens = 4
+    FullHistoryColdOpensPerSecond = 16
+    FullHistoryColdOpensBurst = 32
+
 [MiniBlocksStorage]
     [MiniBlocksStorage.Cache]
         Name = "MiniBlocksStorage"
@@ -617,7 +623,7 @@
 [UnsignedTransactionDataPool]
     Name = "UnsignedTransactionDataPool"
     Capacity = 75000        # per each pair (sourceShard, destinationShard)
-    SizeInBytes = 31457280  # 30MB per each pair (sourceShard, destinationShard)
+    SizeInBytes = 52428800  # 50MB per each pair (sourceShard, destinationShard)
     Shards = 4
 
 [RewardTransactionDataPool]
@@ -866,13 +872,46 @@
     TrieOperationsDeadlineMilliseconds = 10000
     # GetAddressesBulkMaxSize represents the maximum number of addresses to be fetched in a bulk per API request. 0 means unlimited
     GetAddressesBulkMaxSize = 100
+    # VMQueryMaxNumArgs represents the maximum number of arguments allowed in a VM query request. 0 means unlimited
+    VMQueryMaxNumArgs = 100
+    # MaxRequestBodySizeInBytes represents the maximum allowed size in bytes for a REST request body. 0 means unlimited
+    MaxRequestBodySizeInBytes = 2097152
+    # MaxNumTxsInPoolResponse represents the maximum number of transactions returned per category (regular transactions,
+    # smart contract results, rewards) by /transaction/pool for the whole pool (by-sender queries are not limited). The
+    # response also carries the total number of transactions of each category. 0 means unlimited
+    MaxNumTxsInPoolResponse = 10000
+    # MaxBytesInPoolResponse caps, per category, the size of the transactions returned by /transaction/pool for the whole
+    # pool. 0 means unlimited
+    MaxBytesInPoolResponse = 20971520
+    # MaxTransactionsPerSendMultiple represents the maximum number of transactions accepted by one /transaction/send-multiple request. 0 means unlimited
+    MaxTransactionsPerSendMultiple = 100
+    # MaxSendMultipleBodyBytes represents the maximum size in bytes of one /transaction/send-multiple request body. 0 means unlimited
+    MaxSendMultipleBodyBytes = 16777216
     # VmQueryDelayAfterStartInSec represents the number of seconds to wait when starting node before accepting vm query requests
     VmQueryDelayAfterStartInSec = 120
     # EndpointsThrottlers represents a map for maximum simultaneous go routines for an endpoint
     EndpointsThrottlers = [{ Endpoint = "/transaction/:hash", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/scrs-by-tx-hash/:txhash", MaxNumGoRoutines = 10 },
                            { Endpoint = "/transaction/send", MaxNumGoRoutines = 2 },
                            { Endpoint = "/transaction/simulate", MaxNumGoRoutines = 1 },
-                           { Endpoint = "/transaction/send-multiple", MaxNumGoRoutines = 2 }]
+                           { Endpoint = "/transaction/send-multiple", MaxNumGoRoutines = 2 },
+                           { Endpoint = "/transaction/cost", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/cost-scr", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/pool", MaxNumGoRoutines = 10 },
+                           { Endpoint = "/transaction/pool/full", MaxNumGoRoutines = 5 },
+                           { Endpoint = "/transaction/pool/simulate-selection", MaxNumGoRoutines = 1 },
+                           { Endpoint = "/transaction/pool/:address/virtual-nonce", MaxNumGoRoutines = 10 }]
+    # TransferLimits keep slow uploads and downloads out of the throttler slots, zero values use these defaults
+    [WebServerAntiflood.TransferLimits]
+        # BufferedRequestBodiesMaxBytes is the total size of request bodies read before the request takes a slot
+        BufferedRequestBodiesMaxBytes = 67108864 #64MB
+        # Every response is sent after its slots are released. HeldResponsesMaxBytes is the total size of the responses
+        # above SmallResponseMaxBytes held for sending; a response that does not fit gets 503. Small responses are never refused
+        HeldResponsesMaxBytes = 268435456 #256MB
+        SmallResponseMaxBytes = 16384
+        # Sending a response may take max(ResponseWriteMinTimeoutMilliseconds, size / ResponseWriteMinBytesPerSecond)
+        ResponseWriteMinTimeoutMilliseconds = 10000
+        ResponseWriteMinBytesPerSecond = 1048576
 
 [AddressPubkeyConverter]
     Length = 32
@@ -1003,7 +1042,7 @@
         # The following values define the maximum amount of gas to be allocated for VM Queries coming from API
         # If set to 0, then MaxUInt64 will be used
         ShardMaxGasPerVmQuery = 1500000000  #1.5b
-        MetaMaxGasPerVmQuery = 0  #unlimited
+        MetaMaxGasPerVmQuery = 1500000000   #1.5b
 
 [BuiltInFunctions]
     AutomaticCrawlerAddresses =[
@@ -1030,8 +1069,8 @@
 #     Hash = ""
 
 [Hardfork]
-    EnableTrigger = true
-    EnableTriggerFromP2P = true
+    EnableTrigger = false
+    EnableTriggerFromP2P = false
     PublicKeyToListenFrom = "153dae6cb3963260f309959bf285537b77ae16d82e9933147be7827f7394de8dc97d9d9af41e970bc72aecb44b77e819621081658c37f7000d21e2d0e8963df83233407bde9f46369ba4fcd03b57f40b80b06c191a428cfb5c447ec510e79307"
     CloseAfterExportInMinutes = 10000
     AfterHardFork = false

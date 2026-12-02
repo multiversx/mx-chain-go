@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 
 	apiErrors "github.com/multiversx/mx-chain-go/api/errors"
 	"github.com/multiversx/mx-chain-go/api/groups"
+	"github.com/multiversx/mx-chain-go/api/middleware"
 	"github.com/multiversx/mx-chain-go/api/mock"
 	"github.com/multiversx/mx-chain-go/api/shared"
 	"github.com/multiversx/mx-chain-go/config"
@@ -640,5 +642,41 @@ func getVmValuesRoutesConfig() config.ApiRoutesConfig {
 				},
 			},
 		},
+	}
+}
+
+func TestVmValuesGroup_MaxBytesErrorReturns413(t *testing.T) {
+	t.Parallel()
+
+	group, err := groups.NewVmValuesGroup(&mock.FacadeStub{})
+	require.NoError(t, err)
+
+	ws := gin.New()
+	ws.Use(middleware.NewRequestBodySizeLimiter(32).MiddlewareHandlerFunc())
+	routes := ws.Group("/vm-values")
+	group.RegisterRoutes(routes, getVmValuesRoutesConfig())
+
+	oversizedJSON := fmt.Sprintf(`{"scAddress":%q}`, strings.Repeat("a", 64))
+	postRoutes := []string{
+		"/vm-values/hex",
+		"/vm-values/string",
+		"/vm-values/int",
+		"/vm-values/query",
+	}
+
+	for _, path := range postRoutes {
+		req, errReq := http.NewRequest(http.MethodPost, path, io.NopCloser(strings.NewReader(oversizedJSON)))
+		require.NoError(t, errReq)
+		req.ContentLength = -1
+
+		resp := httptest.NewRecorder()
+		ws.ServeHTTP(resp, req)
+
+		require.Equal(t, http.StatusRequestEntityTooLarge, resp.Code, path)
+
+		var apiResp shared.GenericAPIResponse
+		loadResponse(resp.Body, &apiResp)
+		require.Equal(t, shared.ReturnCodeRequestError, apiResp.Code, path)
+		require.NotEmpty(t, apiResp.Error, path)
 	}
 }

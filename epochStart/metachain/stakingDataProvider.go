@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"sync"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/epochStart"
@@ -64,6 +65,14 @@ func NewStakingDataProvider(args StakingDataProviderArgs) (*stakingDataProvider,
 	}
 	if check.IfNil(args.EnableEpochsHandler) {
 		return nil, epochStart.ErrNilEnableEpochsHandler
+	}
+	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
+		common.StakingV4StartedFlag,
+		common.StakingV4Step2Flag,
+		common.FixSystemSCsResourceLimitsFlag,
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	nodePrice, ok := big.NewInt(0).SetString(args.MinNodePrice, 10)
@@ -173,6 +182,10 @@ func (sdp *stakingDataProvider) processStakingData() {
 		ownerEligibleStake := big.NewInt(0).Mul(ownerStakePerNode, ownerEligibleNodes)
 		owner.eligibleBaseStake = big.NewInt(0).Mul(ownerEligibleNodes, sdp.minNodePrice)
 		owner.eligibleTopUpStake = big.NewInt(0).Sub(ownerEligibleStake, owner.eligibleBaseStake)
+		if sdp.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) &&
+			owner.eligibleTopUpStake.Cmp(zero) < 0 {
+			owner.eligibleTopUpStake.Set(zero)
+		}
 
 		totalEligibleStake.Add(totalEligibleStake, ownerEligibleStake)
 		totalEligibleTopUpStake.Add(totalEligibleTopUpStake, owner.eligibleTopUpStake)

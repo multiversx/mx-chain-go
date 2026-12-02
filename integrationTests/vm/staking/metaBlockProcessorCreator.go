@@ -224,10 +224,11 @@ func createMetaBlockProcessor(
 	metaProc, _ := blproc.NewMetaProcessor(args)
 
 	argHeadersExecutor := asyncExecution.ArgsHeadersExecutor{
-		BlocksCache:      blocksCache,
-		ExecutionTracker: executionResultsTracker,
-		BlockProcessor:   metaProc,
-		BlockChain:       dataComponents.Blockchain(),
+		BlocksCache:           blocksCache,
+		ExecutionTracker:      executionResultsTracker,
+		BlockProcessor:        metaProc,
+		BlockChain:            dataComponents.Blockchain(),
+		ProcessConfigsHandler: coreComponents.ProcessConfigsHandler(),
 	}
 	headersExecutor, _ := asyncExecution.NewHeadersExecutor(argHeadersExecutor)
 	_ = execManager.SetHeadersExecutor(headersExecutor)

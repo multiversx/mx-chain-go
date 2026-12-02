@@ -10,7 +10,9 @@ import (
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
+	"github.com/multiversx/mx-chain-go/testscommon/marshallerMock"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+	"github.com/multiversx/mx-chain-vm-common-go/parsers"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -38,6 +40,13 @@ func TestNewUsageCounter(t *testing.T) {
 		counter, err := NewUsageCounter(&testscommon.ESDTTransferParserStub{}, nil)
 		assert.True(t, check.IfNil(counter))
 		assert.Equal(t, process.ErrNilEnableEpochsHandler, err)
+	})
+	t.Run("invalid enable epochs handler should error", func(t *testing.T) {
+		t.Parallel()
+
+		counter, err := NewUsageCounter(&testscommon.ESDTTransferParserStub{}, enableEpochsHandlerMock.NewEnableEpochsHandlerStubWithNoFlagsDefined())
+		assert.True(t, check.IfNil(counter))
+		assert.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
 	})
 	t.Run("valid parameters should work", func(t *testing.T) {
 		t.Parallel()
@@ -259,5 +268,42 @@ func TestUsageCounter_ProcessMaxBuiltInCounters(t *testing.T) {
 
 		err := counter.ProcessMaxBuiltInCounters(vmInput)
 		assert.Nil(t, err)
+	})
+	t.Run("real parser counts multi-transfer with uint64-shaped dest under FixRawHooksCopyGasLimitsFlag", func(t *testing.T) {
+		t.Parallel()
+
+		epochs := enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.FixRawHooksCopyGasLimitsFlag)
+		parser, err := parsers.NewESDTTransferParserWithEnableEpochs(&marshallerMock.MarshalizerMock{}, epochs)
+		assert.Nil(t, err)
+
+		counter, err := NewUsageCounter(parser, epochs)
+		assert.Nil(t, err)
+		values := generateMapsOfValues(2)
+		values[maxBuiltinCalls] = 100
+		counter.SetMaximumValues(values)
+
+		sender := make([]byte, 32)
+		sender[0] = 0x11
+		uint64Dest := make([]byte, 32)
+		uint64Dest[31] = 1
+
+		args := [][]byte{
+			uint64Dest, {3},
+			[]byte("TOK-abcdef"), {1}, {1},
+			[]byte("TOK-abcdef"), {2}, {1},
+			[]byte("TOK-abcdef"), {3}, {1},
+		}
+		vmInput := &vmcommon.ContractCallInput{
+			VMInput: vmcommon.VMInput{
+				CallerAddr: sender,
+				Arguments:  args,
+			},
+			RecipientAddr: sender,
+			Function:      core.BuiltInFunctionMultiESDTNFTTransfer,
+		}
+
+		err = counter.ProcessMaxBuiltInCounters(vmInput)
+		assert.ErrorIs(t, err, process.ErrMaxCallsReached)
+		assert.Equal(t, uint64(3), counter.GetCounterValues()[crtTransfers])
 	})
 }

@@ -47,6 +47,12 @@ func NewUsageCounter(
 	if check.IfNil(enableEpochsHandler) {
 		return nil, process.ErrNilEnableEpochsHandler
 	}
+	err := core.CheckHandlerCompatibility(enableEpochsHandler, []core.EnableEpochFlag{
+		common.FixCorrectSmallIntAndGasLimitsFlag,
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	return &usageCounter{
 		esdtTransferParser:  esdtTransferParser,

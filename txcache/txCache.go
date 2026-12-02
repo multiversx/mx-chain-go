@@ -92,27 +92,29 @@ func (cache *TxCache) AddTx(tx *WrappedTransaction) (ok bool, added bool) {
 		_ = cache.doEviction()
 	}
 
-	cache.mutTxOperation.Lock()
-	addedInByHash := cache.txByHash.addTx(tx)
-	addedInBySender, evicted := cache.txListBySender.addTxReturnEvicted(tx, cache.tracker)
-	cache.mutTxOperation.Unlock()
-	if addedInByHash != addedInBySender {
-		// This can happen  when two go-routines concur to add the same transaction:
-		// - A adds to "txByHash"
-		// - B won't add to "txByHash" (duplicate)
-		// - B adds to "txListBySender"
-		// - A won't add to "txListBySender" (duplicate)
-		logAdd.Debug("TxCache.AddTx: slight inconsistency detected:", "tx", tx.TxHash, "sender", tx.Tx.GetSndAddr(), "addedInByHash", addedInByHash, "addedInBySender", addedInBySender)
-	}
-
+	added, evicted := cache.addTxToInternalMaps(tx)
 	if len(evicted) > 0 {
 		logRemove.Trace("TxCache.AddTx with eviction", "sender", tx.Tx.GetSndAddr(), "num evicted txs", len(evicted))
-		_ = cache.txByHash.RemoveTxsBulk(evicted)
+		cache.txByHash.removeTxsIfUnchanged(evicted)
 	}
 
 	// The return value "added" is true even if transaction added, but then removed due to limits be sender.
 	// This it to ensure that onAdded() notification is triggered.
-	return true, addedInByHash || addedInBySender
+	return true, added
+}
+
+// addTxToInternalMaps adds the transaction to both maps, or to none if its hash is taken (possibly by a transaction
+// under eviction). It returns the transactions evicted by the sender limits.
+func (cache *TxCache) addTxToInternalMaps(tx *WrappedTransaction) (bool, []*WrappedTransaction) {
+	cache.mutTxOperation.Lock()
+	defer cache.mutTxOperation.Unlock()
+
+	if !cache.txByHash.addTx(tx) {
+		return false, nil
+	}
+
+	_, evicted := cache.txListBySender.addTxReturnEvicted(tx, cache.tracker)
+	return true, evicted
 }
 
 // GetByTxHash gets the transaction by hash

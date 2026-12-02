@@ -136,3 +136,24 @@ func Test_forEach(t *testing.T) {
 		require.Equal(t, value.Fee, expectedFee)
 	})
 }
+
+func TestTxByHashMap_RemoveTxsIfUnchanged(t *testing.T) {
+	t.Parallel()
+
+	txMap := newTxByHashMap(1)
+	unchanged := createTx([]byte("a"), "alice", 1).withSize(1000)
+	replaced := createTx([]byte("b"), "alice", 2).withSize(2000)
+	replacement := createTx([]byte("b"), "alice", 2).withSize(3000)
+	txMap.addTx(unchanged)
+	txMap.addTx(replacement)
+
+	txMap.removeTxsIfUnchanged([]*WrappedTransaction{unchanged, replaced})
+
+	_, ok := txMap.getTx("a")
+	require.False(t, ok)
+	tx, ok := txMap.getTx("b")
+	require.True(t, ok)
+	require.Same(t, replacement, tx)
+	require.Equal(t, uint64(1), txMap.counter.GetUint64())
+	require.Equal(t, uint64(3000), txMap.numBytes.GetUint64())
+}

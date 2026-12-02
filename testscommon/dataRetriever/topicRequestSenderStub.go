@@ -1,11 +1,15 @@
 package dataRetriever
 
-import "github.com/multiversx/mx-chain-go/dataRetriever"
+import (
+	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-go/dataRetriever"
+)
 
 // TopicRequestSenderStub -
 type TopicRequestSenderStub struct {
 	SendOnRequestTopicIncludingMainPeersCalled func(*dataRetriever.RequestData, [][]byte) error
 	SendOnRequestTopicCalled                   func(rd *dataRetriever.RequestData, originalHashes [][]byte) error
+	SendOnRequestTopicToPeerCalled             func(rd *dataRetriever.RequestData, originalHashes [][]byte, peer core.PeerID) error
 	SetNumPeersToQueryCalled                   func(intra int, cross int)
 	GetNumPeersToQueryCalled                   func() (int, int)
 	RequestTopicCalled                         func() string
@@ -25,6 +29,14 @@ func (stub *TopicRequestSenderStub) SendOnRequestTopicIncludingMainPeers(rd *dat
 func (stub *TopicRequestSenderStub) SendOnRequestTopic(rd *dataRetriever.RequestData, originalHashes [][]byte) error {
 	if stub.SendOnRequestTopicCalled != nil {
 		return stub.SendOnRequestTopicCalled(rd, originalHashes)
+	}
+	return nil
+}
+
+// SendOnRequestTopicToPeer -
+func (stub *TopicRequestSenderStub) SendOnRequestTopicToPeer(rd *dataRetriever.RequestData, originalHashes [][]byte, peer core.PeerID) error {
+	if stub.SendOnRequestTopicToPeerCalled != nil {
+		return stub.SendOnRequestTopicToPeerCalled(rd, originalHashes, peer)
 	}
 	return nil
 }

@@ -2929,6 +2929,174 @@ func TestTxProcessor_ProcessRelayedTransactionV3(t *testing.T) {
 	})
 }
 
+func TestTxProcessor_ProcessRelayedTransactionV3FixChecks(t *testing.T) {
+	t.Parallel()
+
+	noSetup := func(_ *txproc.ArgsNewTxProcessor, _ state.UserAccountHandler) {}
+	setGuardedRelayer := func(_ *txproc.ArgsNewTxProcessor, relayer state.UserAccountHandler) {
+		relayer.SetCodeMetadata((&vmcommon.CodeMetadata{Guarded: true}).ToBytes())
+	}
+	setRelayerInAnotherShard := func(args *txproc.ArgsNewTxProcessor, _ state.UserAccountHandler) {
+		args.ShardCoordinator = &mock.ShardCoordinatorStub{
+			SameShardCalled: func(_, _ []byte) bool {
+				return false
+			},
+		}
+	}
+	fixChecksActiveFlags := []core.EnableEpochFlag{common.RelayedTransactionsV3Flag, common.RelayedTransactionsV3FixChecksFlag}
+
+	testCases := []struct {
+		name                   string
+		flags                  []core.EnableEpochFlag
+		setup                  func(args *txproc.ArgsNewTxProcessor, relayer state.UserAccountHandler)
+		expectedErr            error
+		expectedErrMessage     string
+		expectedReturnCode     vmcommon.ReturnCode
+		expectedRelayerBalance int64
+		expectedSenderNonce    uint64
+	}{
+		{
+			name:                   "guarded relayer",
+			flags:                  fixChecksActiveFlags,
+			setup:                  setGuardedRelayer,
+			expectedErr:            process.ErrTransactionNotExecutable,
+			expectedErrMessage:     process.ErrGuardedRelayerNotAllowed.Error(),
+			expectedReturnCode:     vmcommon.UserError,
+			expectedRelayerBalance: 100,
+		},
+		{
+			name:                   "relayer in another shard",
+			flags:                  fixChecksActiveFlags,
+			setup:                  setRelayerInAnotherShard,
+			expectedErr:            process.ErrTransactionNotExecutable,
+			expectedErrMessage:     process.ErrShardIdMissmatch.Error(),
+			expectedReturnCode:     vmcommon.UserError,
+			expectedRelayerBalance: 100,
+		},
+		{
+			name:                   "relayed v3 disabled",
+			flags:                  []core.EnableEpochFlag{common.RelayedTransactionsV3FixChecksFlag},
+			setup:                  noSetup,
+			expectedErr:            process.ErrTransactionNotExecutable,
+			expectedErrMessage:     process.ErrRelayedTxV3Disabled.Error(),
+			expectedReturnCode:     vmcommon.UserError,
+			expectedRelayerBalance: 100,
+		},
+		{
+			name:                   "fix checks flag not active",
+			flags:                  []core.EnableEpochFlag{common.RelayedTransactionsV3Flag},
+			setup:                  setRelayerInAnotherShard,
+			expectedErr:            process.ErrFailedTransaction,
+			expectedErrMessage:     process.ErrFailedTransaction.Error(),
+			expectedReturnCode:     vmcommon.Ok,
+			expectedRelayerBalance: 95,
+			expectedSenderNonce:    1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			tx := &transaction.Transaction{
+				SndAddr:          []byte("sSRC"),
+				RcvAddr:          []byte("sDST"),
+				RelayerAddr:      []byte("rlyr"),
+				Value:            big.NewInt(45),
+				GasPrice:         1,
+				GasLimit:         1,
+				Signature:        []byte("ssig"),
+				RelayerSignature: []byte("rsig"),
+			}
+
+			acntSrc := createUserAcc(tx.SndAddr)
+			_ = acntSrc.AddToBalance(big.NewInt(10))
+			acntDst := createUserAcc(tx.RcvAddr)
+			acntRelayer := createUserAcc(tx.RelayerAddr)
+			_ = acntRelayer.AddToBalance(big.NewInt(100))
+
+			args := createArgsForTxProcessor()
+			args.Accounts = &stateMock.AccountsStub{
+				LoadAccountCalled: func(address []byte) (vmcommon.AccountHandler, error) {
+					switch {
+					case bytes.Equal(address, tx.SndAddr):
+						return acntSrc, nil
+					case bytes.Equal(address, tx.RcvAddr):
+						return acntDst, nil
+					case bytes.Equal(address, tx.RelayerAddr):
+						return acntRelayer, nil
+					default:
+						return nil, errors.New("unexpected address")
+					}
+				},
+			}
+			args.TxTypeHandler = &testscommon.TxTypeHandlerMock{
+				ComputeTransactionTypeCalled: func(_ data.TransactionHandler) (process.TransactionType, process.TransactionType, bool) {
+					return process.MoveBalance, process.MoveBalance, true
+				},
+			}
+			economicsFee := feeHandlerMock()
+			economicsFee.ComputeTxFeeCalled = func(_ data.TransactionWithFeeHandler) *big.Int {
+				return big.NewInt(5)
+			}
+			args.EconomicsFee = economicsFee
+			args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(tc.flags...)
+			tc.setup(&args, acntRelayer)
+
+			txProc, err := txproc.NewTxProcessor(args)
+			require.NoError(t, err)
+
+			returnCode, err := txProc.ProcessTransaction(tx)
+			require.ErrorIs(t, err, tc.expectedErr)
+			require.ErrorContains(t, err, tc.expectedErrMessage)
+			require.Equal(t, tc.expectedReturnCode, returnCode)
+			require.Equal(t, big.NewInt(tc.expectedRelayerBalance), acntRelayer.GetBalance())
+			require.Equal(t, tc.expectedSenderNonce, acntSrc.GetNonce())
+		})
+	}
+}
+
+func TestTxProcessor_ProcessRelayedTransactionV3RelayerLoadError(t *testing.T) {
+	t.Parallel()
+
+	tx := &transaction.Transaction{
+		SndAddr:          []byte("sSRC"),
+		RcvAddr:          []byte("sDST"),
+		RelayerAddr:      []byte("rlyr"),
+		RelayerSignature: []byte("rsig"),
+	}
+	acntSrc := createUserAcc(tx.SndAddr)
+	acntDst := createUserAcc(tx.RcvAddr)
+	expectedErr := core.NewGetNodeFromDBErrWithKey([]byte("key"), errors.New("get error"), "")
+
+	args := createArgsForTxProcessor()
+	args.Accounts = &stateMock.AccountsStub{
+		LoadAccountCalled: func(address []byte) (vmcommon.AccountHandler, error) {
+			switch {
+			case bytes.Equal(address, tx.SndAddr):
+				return acntSrc, nil
+			case bytes.Equal(address, tx.RcvAddr):
+				return acntDst, nil
+			default:
+				return nil, expectedErr
+			}
+		},
+	}
+	args.TxTypeHandler = &testscommon.TxTypeHandlerMock{
+		ComputeTransactionTypeCalled: func(_ data.TransactionHandler) (process.TransactionType, process.TransactionType, bool) {
+			return process.MoveBalance, process.MoveBalance, true
+		},
+	}
+	args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.RelayedTransactionsV3Flag, common.RelayedTransactionsV3FixChecksFlag)
+
+	txProc, err := txproc.NewTxProcessor(args)
+	require.NoError(t, err)
+
+	returnCode, err := txProc.ProcessTransaction(tx)
+	require.Equal(t, expectedErr, err)
+	require.Equal(t, vmcommon.UserError, returnCode)
+}
+
 func TestTxProcessor_ConsumeMoveBalanceWithUserTx(t *testing.T) {
 	t.Parallel()
 

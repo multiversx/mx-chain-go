@@ -233,7 +233,7 @@ func (sicf *shardInterceptorsContainerFactory) generateTrieNodesInterceptors() e
 	keys := make([]string, 0)
 	interceptorsSlice := make([]process.Interceptor, 0)
 
-	identifierTrieNodes := factory.AccountTrieNodesTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierTrieNodes := factory.GossipTopics().ShardAccountTrie.To(shardC, core.MetachainShardId)
 	interceptor, err := sicf.createOneTrieNodesInterceptor(identifierTrieNodes)
 	if err != nil {
 		return err
@@ -253,7 +253,7 @@ func (sicf *shardInterceptorsContainerFactory) generateRewardTxInterceptor() err
 	keys := make([]string, 0)
 	interceptorSlice := make([]process.Interceptor, 0)
 
-	identifierTx := factory.RewardsTransactionTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierTx := factory.GossipTopics().Rewards.To(shardC, core.MetachainShardId)
 	interceptor, err := sicf.createOneRewardTxInterceptor(identifierTx, true)
 	if err != nil {
 		return err
@@ -269,7 +269,7 @@ func (sicf *shardInterceptorsContainerFactory) generateEquivalentProofsIntercept
 	shardC := sicf.shardCoordinator
 
 	// equivalent proofs shard topic, for example: equivalentProofs_0_META
-	identifierEquivalentProofsShardMeta := common.EquivalentProofsTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierEquivalentProofsShardMeta := factory.GossipTopics().ShardProofsToMeta.To(shardC, core.MetachainShardId)
 
 	interceptorShardMeta, err := sicf.createOneShardEquivalentProofsInterceptor(identifierEquivalentProofsShardMeta)
 	if err != nil {
@@ -277,7 +277,7 @@ func (sicf *shardInterceptorsContainerFactory) generateEquivalentProofsIntercept
 	}
 
 	// equivalent proofs ALL topic, to listen for meta proofs, example: equivalentProofs_ALL
-	identifierEquivalentProofsMetaAll := common.EquivalentProofsTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.AllShardId)
+	identifierEquivalentProofsMetaAll := factory.GossipTopics().MetaProofsToAll.Between(core.MetachainShardId, core.AllShardId)
 
 	interceptorMetaAll, err := sicf.createOneShardEquivalentProofsInterceptor(identifierEquivalentProofsMetaAll)
 	if err != nil {

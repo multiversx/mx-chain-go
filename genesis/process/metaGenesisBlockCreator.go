@@ -421,7 +421,7 @@ func createProcessorsForMetaGenesisBlock(arg ArgsGenesisBlockCreator, enableEpoc
 		return nil, err
 	}
 
-	esdtTransferParser, err := parsers.NewESDTTransferParser(arg.Core.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(arg.Core.InternalMarshalizer(), enableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}

@@ -437,7 +437,7 @@ func CreateTxProcessorWithOneSCExecutorMockVM(
 			return vm, nil
 		}}
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pubkeyConv,
 		ShardCoordinator:    mock.NewMultiShardsCoordinatorMock(2),
@@ -583,7 +583,7 @@ func CreateVMAndBlockchainHookAndDataPool(
 	argsBuiltIn.AutomaticCrawlerAddresses = integrationTests.GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
 	builtInFuncFactory, _ := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
 	counter, _ := counters.NewUsageCounter(esdtTransferParser, enableEpochsHandler)
 
 	datapool := dataRetrieverMock.NewPoolsHolderMock()
@@ -857,7 +857,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 
 	enableRoundsHandler, _ := enablers.NewEnableRoundsHandler(roundsConfig, roundNotifierInstance)
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pubkeyConv,
 		ShardCoordinator:    shardCoordinator,
@@ -999,6 +999,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		AddressLength:                       pubkeyConv.Len(),
 		Marshalizer:                         integrationtests.TestMarshalizer,
 		RelayedTransactionsV1V2DisableEpoch: enableEpochsHandler.GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 enableEpochsHandler,
 	})
 	if err != nil {
 		return nil, err

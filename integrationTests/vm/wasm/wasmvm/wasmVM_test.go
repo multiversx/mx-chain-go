@@ -607,7 +607,7 @@ func TestExecuteTransactionAndTimeToProcessChange(t *testing.T) {
 	pubkeyConv, _ := pubkeyConverter.NewHexPubkeyConverter(32)
 	enableEpochsHandler := &enableEpochsHandlerMock.EnableEpochsHandlerStub{}
 	accnts := integrationtests.CreateInMemoryShardAccountsDB()
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(testMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(testMarshalizer, enableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pubkeyConv,
 		ShardCoordinator:    shardCoordinator,

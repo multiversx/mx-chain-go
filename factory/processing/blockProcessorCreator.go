@@ -209,7 +209,7 @@ func (pcf *processComponentsFactory) newShardBlockProcessor(
 ) (*blockProcessorAndVmFactories, error) {
 	argsParser := smartContract.NewArgumentParser()
 
-	esdtTransferParser, err := parsers.NewESDTTransferParser(pcf.coreData.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(pcf.coreData.InternalMarshalizer(), pcf.coreData.EnableEpochsHandler())
 	if err != nil {
 		return nil, err
 	}
@@ -773,7 +773,7 @@ func (pcf *processComponentsFactory) newMetaBlockProcessor(
 		return nil, err
 	}
 
-	esdtTransferParser, err := parsers.NewESDTTransferParser(pcf.coreData.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(pcf.coreData.InternalMarshalizer(), pcf.coreData.EnableEpochsHandler())
 	if err != nil {
 		return nil, err
 	}

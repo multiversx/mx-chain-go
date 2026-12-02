@@ -156,6 +156,13 @@ func (tdt *trackableDataTrie) MigrateDataTrieLeaves(args vmcommon.ArgsMigrateDat
 			return err
 		}
 
+		_, hasPendingChange := tdt.dirtyData[string(originalKey)]
+		if hasPendingChange {
+			// the pending write or delete is newer than the trie leaf and is already flushed in the new version;
+			// overwriting it here would bring back the old leaf value
+			continue
+		}
+
 		val, err := tdt.getValueWithoutMetadata(originalKey, leafData)
 		if err != nil {
 			return err

@@ -68,13 +68,23 @@ func RespondWith(c *gin.Context, status int, dataField interface{}, errMessage s
 	)
 }
 
+// IsMaxBytesError returns true if the error chain contains an *http.MaxBytesError.
+func IsMaxBytesError(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	return errors.As(err, &maxBytesErr)
+}
+
 // RespondWithValidationError should be called when the request cannot be satisfied due to a (request) validation error
 func RespondWithValidationError(c *gin.Context, err error, innerErr error) {
 	errMessage := fmt.Sprintf("%s: %s", err.Error(), innerErr.Error())
+	status := http.StatusBadRequest
+	if IsMaxBytesError(innerErr) {
+		status = http.StatusRequestEntityTooLarge
+	}
 
 	RespondWith(
 		c,
-		http.StatusBadRequest,
+		status,
 		nil,
 		errMessage,
 		ReturnCodeRequestError,

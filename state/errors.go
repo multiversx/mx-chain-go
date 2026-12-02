@@ -94,6 +94,9 @@ var ErrSnapshotValueOutOfBounds = errors.New("snapshot value out of bounds")
 // ErrInvalidPubkeyConverterType signals that the provided pubkey converter type is invalid
 var ErrInvalidPubkeyConverterType = errors.New("invalid pubkey converter type")
 
+// ErrNilTriesHolder signals that a nil tries holder has been provided
+var ErrNilTriesHolder = errors.New("nil tries holder")
+
 // ErrNilMapOfHashes signals that the provided map of hashes is nil
 var ErrNilMapOfHashes = errors.New("nil map of hashes")
 

@@ -153,6 +153,7 @@ type SnapshotDbHandler interface {
 type TriesHolder interface {
 	Put([]byte, Trie)
 	Replace(key []byte, tr Trie)
+	Remove(key []byte)
 	Get([]byte) Trie
 	GetAll() []Trie
 	Reset()

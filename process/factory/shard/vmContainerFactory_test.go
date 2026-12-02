@@ -1,12 +1,15 @@
 package shard
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-go/common"
+	"github.com/multiversx/mx-chain-go/common/enablers"
 	"github.com/multiversx/mx-chain-go/common/forking"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/process"
@@ -19,6 +22,7 @@ import (
 	vmcommonBuiltInFunctions "github.com/multiversx/mx-chain-vm-common-go/builtInFunctions"
 	"github.com/multiversx/mx-chain-vm-common-go/parsers"
 	wasmConfig "github.com/multiversx/mx-chain-vm-go/config"
+	"github.com/multiversx/mx-chain-vm-go/vmhost"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -271,4 +275,42 @@ func getWasmVMVersion(t testing.TB, container process.VirtualMachinesContainer) 
 	require.NotNil(t, vm)
 
 	return vm.GetVersion()
+}
+
+func TestVmContainerFactory_CreateWithConfiguredVMFlags(t *testing.T) {
+	epochsConfig, err := common.LoadEpochConfig("../../../cmd/node/config/enableEpochs.toml")
+	require.NoError(t, err)
+	flags := []struct {
+		flag            core.EnableEpochFlag
+		activationEpoch uint32
+	}{
+		{vmhost.VMHardeningV1Flag, epochsConfig.EnableEpochs.VMHardeningV1EnableEpoch},
+		{vmcommonBuiltInFunctions.FixRawHooksCopyGasLimitsFlag, epochsConfig.EnableEpochs.VMHardeningV1EnableEpoch},
+	}
+	for _, startEpoch := range []uint32{0, 2} {
+		t.Run(fmt.Sprintf("start epoch %d", startEpoch), func(t *testing.T) {
+			notifier := forking.NewGenericEpochNotifier()
+			notifier.CheckEpoch(makeHeaderHandlerStub(startEpoch))
+			handler, err := enablers.NewEnableEpochsHandler(epochsConfig.EnableEpochs, notifier)
+			require.NoError(t, err)
+			args := createMockVMAccountsArguments()
+			args.Config.WasmVMVersions = []config.WasmVMVersionByEpoch{{StartEpoch: 0, Version: "v1.5"}}
+			args.EpochNotifier = notifier
+			args.EnableEpochsHandler = handler
+			vmf, err := NewVMContainerFactory(args)
+			require.NoError(t, err)
+			container, err := vmf.Create()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, container.Close()) })
+			require.Equal(t, "v1.5", getWasmVMVersion(t, container))
+			for _, epoch := range []uint32{startEpoch, 1, 2, 3, 1} {
+				notifier.CheckEpoch(makeHeaderHandlerStub(epoch))
+				for _, flag := range flags {
+					require.True(t, handler.IsFlagDefined(flag.flag))
+					require.Equal(t, flag.activationEpoch, handler.GetActivationEpoch(flag.flag))
+					require.Equal(t, epoch >= flag.activationEpoch, handler.IsFlagEnabled(flag.flag))
+				}
+			}
+		})
+	}
 }
