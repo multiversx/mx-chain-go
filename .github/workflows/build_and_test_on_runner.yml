@@ -51,7 +51,8 @@ jobs:
           import os
           import subprocess
 
-          race_flags = [] if os.environ["FULL_SUITE"] == "true" else ["-race"]
+          full_suite = os.environ["FULL_SUITE"] == "true"
+          race_flags = [] if full_suite else ["-race"]
           package_list = subprocess.check_output(
               ["go", "list", *race_flags, "-f",
                "{{.ImportPath}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", "./..."],
@@ -65,7 +66,7 @@ jobs:
               weight = 1 + multiplier * (int(internal_tests) + int(external_tests))
               packages.append((weight, path))
 
-          groups = [[] for _ in range(6)]
+          groups = [[] for _ in range(10 if full_suite else 6)]
           weights = [0] * len(groups)
           for weight, path in sorted(packages, reverse=True):
               group = weights.index(min(weights))
@@ -86,7 +87,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: ${{ inputs.full-suite && 10 || 2 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.test-groups) }}
     steps:

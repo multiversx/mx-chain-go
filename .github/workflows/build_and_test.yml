@@ -1,4 +1,4 @@
-name: Build and test (macOS and Ubuntu)
+name: Build and test
 
 on:
   pull_request:
@@ -17,7 +17,6 @@ jobs:
     name: ${{ matrix.full-suite && 'Full suite on Ubuntu' || matrix.runner }}
     strategy:
       fail-fast: false
-      # Each of the three suites runs up to two test jobs at a time.
       max-parallel: 3
       matrix:
         include:
