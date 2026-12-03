@@ -1,0 +1,105 @@
+name: Build and run short race tests
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    name: Build
+    outputs:
+      test-groups: ${{ steps.test-groups.outputs.matrix }}
+    steps:
+      - name: Set up Go 1.x
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.2
+          cache: false
+        id: go
+
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@v6
+
+      - name: Get dependencies
+        run: go get -v -t -d ./...
+
+      - name: Build
+        run: |
+          cd ${GITHUB_WORKSPACE}/cmd/node && go build .
+          cd ${GITHUB_WORKSPACE}/cmd/seednode && go build .
+          cd ${GITHUB_WORKSPACE}/cmd/keygenerator && go build .
+          cd ${GITHUB_WORKSPACE}/cmd/logviewer && go build .
+          cd ${GITHUB_WORKSPACE}/cmd/termui && go build .
+
+      - name: Group packages for race tests
+        id: test-groups
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          package_list = subprocess.check_output(
+              ["go", "list", "-race", "-f",
+               "{{.ImportPath}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", "./..."],
+              text=True,
+          )
+          packages = []
+          for line in package_list.splitlines():
+              path, internal_tests, external_tests = line.split()
+              # Test file counts approximate work. Integration packages also spin up components.
+              multiplier = 2 if "/integrationTests/" in path + "/" else 1
+              weight = 1 + multiplier * (int(internal_tests) + int(external_tests))
+              packages.append((weight, path))
+
+          groups = [[] for _ in range(6)]
+          weights = [0] * len(groups)
+          for weight, path in sorted(packages, reverse=True):
+              group = weights.index(min(weights))
+              groups[group].append(path)
+              weights[group] += weight
+
+          matrix = [
+              {"group": number, "packages": " ".join(group)}
+              for number, group in enumerate(groups, start=1) if group
+          ]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"matrix={json.dumps(matrix)}", file=output)
+          PY
+
+  test:
+    needs: build
+    name: Race tests (group ${{ matrix.group }})
+    runs-on: ${{ inputs.runner }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.test-groups) }}
+    steps:
+      - name: Set up Go 1.x
+        uses: actions/setup-go@v6
+        with:
+          go-version: 1.26.2
+          cache: false
+
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@v6
+
+      - name: Get dependencies
+        run: go get -v -t -d ./...
+
+      - name: Run short tests with the race detector
+        shell: bash
+        env:
+          TEST_PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -r -a packages <<< "$TEST_PACKAGES"
+          go test -race -short -v -p 2 "${packages[@]}"

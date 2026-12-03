@@ -1,0 +1,26 @@
+name: Build and run short tests (macOS and Ubuntu)
+
+on:
+  pull_request:
+    branches: [master, rc/*]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      # Each platform runs up to two test jobs at a time.
+      max-parallel: 1
+      matrix:
+        runner: [macos-15, ubuntu-latest]
+    uses: ./.github/workflows/build_and_test_on_runner.yml
+    with:
+      runner: ${{ matrix.runner }}
