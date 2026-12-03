@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     runs-on: ${{ inputs.runner }}
-    name: Build
+    name: ${{ inputs.full-suite && 'Group test packages' || 'Build' }}
     outputs:
       test-groups: ${{ steps.test-groups.outputs.matrix }}
     steps:
@@ -34,6 +34,7 @@ jobs:
         run: go get -v -t -d ./...
 
       - name: Build
+        if: ${{ !inputs.full-suite }}
         run: |
           cd ${GITHUB_WORKSPACE}/cmd/node && go build .
           cd ${GITHUB_WORKSPACE}/cmd/seednode && go build .
@@ -66,7 +67,7 @@ jobs:
               weight = 1 + multiplier * (int(internal_tests) + int(external_tests))
               packages.append((weight, path))
 
-          groups = [[] for _ in range(10 if full_suite else 6)]
+          groups = [[] for _ in range(14 if full_suite else 6)]
           weights = [0] * len(groups)
           for weight, path in sorted(packages, reverse=True):
               group = weights.index(min(weights))
@@ -87,7 +88,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.full-suite && 10 || 2 }}
+      max-parallel: ${{ inputs.full-suite && 14 || (inputs.runner == 'macos-latest' && 3 || 2) }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.test-groups) }}
     steps:

@@ -20,7 +20,7 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-latest
             full-suite: false
           - runner: ubuntu-latest
             full-suite: false
