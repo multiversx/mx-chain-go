@@ -1,0 +1,32 @@
+name: Build and test
+
+on:
+  pull_request:
+    branches: [master, rc/*]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.full-suite && 'Full suite on Ubuntu' || matrix.runner }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - runner: macos-latest
+            full-suite: false
+          - runner: ubuntu-latest
+            full-suite: false
+          - runner: ubuntu-latest
+            full-suite: true
+    uses: ./.github/workflows/build_and_test_on_runner.yml
+    with:
+      runner: ${{ matrix.runner }}
+      full-suite: ${{ matrix.full-suite }}
