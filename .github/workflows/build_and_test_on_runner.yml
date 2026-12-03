@@ -1,4 +1,4 @@
-name: Build and run short race tests
+name: Build and run grouped tests
 
 on:
   workflow_call:
@@ -6,6 +6,9 @@ on:
       runner:
         required: true
         type: string
+      full-suite:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,16 +41,19 @@ jobs:
           cd ${GITHUB_WORKSPACE}/cmd/logviewer && go build .
           cd ${GITHUB_WORKSPACE}/cmd/termui && go build .
 
-      - name: Group packages for race tests
+      - name: Group test packages
         id: test-groups
+        env:
+          FULL_SUITE: ${{ inputs.full-suite }}
         run: |
           python3 - <<'PY'
           import json
           import os
           import subprocess
 
+          race_flags = [] if os.environ["FULL_SUITE"] == "true" else ["-race"]
           package_list = subprocess.check_output(
-              ["go", "list", "-race", "-f",
+              ["go", "list", *race_flags, "-f",
                "{{.ImportPath}} {{len .TestGoFiles}} {{len .XTestGoFiles}}", "./..."],
               text=True,
           )
@@ -76,7 +82,7 @@ jobs:
 
   test:
     needs: build
-    name: Race tests (group ${{ matrix.group }})
+    name: ${{ inputs.full-suite && 'Full tests' || 'Race tests' }} (group ${{ matrix.group }})
     runs-on: ${{ inputs.runner }}
     strategy:
       fail-fast: false
@@ -96,10 +102,15 @@ jobs:
       - name: Get dependencies
         run: go get -v -t -d ./...
 
-      - name: Run short tests with the race detector
+      - name: Run tests
         shell: bash
         env:
+          FULL_SUITE: ${{ inputs.full-suite }}
           TEST_PACKAGES: ${{ matrix.packages }}
         run: |
           read -r -a packages <<< "$TEST_PACKAGES"
-          go test -race -short -v -p 2 "${packages[@]}"
+          if [[ "$FULL_SUITE" == true ]]; then
+            go test -v -p 1 "${packages[@]}"
+          else
+            go test -race -short -v -p 2 "${packages[@]}"
+          fi

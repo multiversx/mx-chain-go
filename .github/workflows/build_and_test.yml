@@ -1,4 +1,4 @@
-name: Build and run short tests (macOS and Ubuntu)
+name: Build and test (macOS and Ubuntu)
 
 on:
   pull_request:
@@ -14,13 +14,20 @@ permissions:
 
 jobs:
   build-and-test:
-    name: ${{ matrix.runner }}
+    name: ${{ matrix.full-suite && 'Full suite on Ubuntu' || matrix.runner }}
     strategy:
       fail-fast: false
-      # Each platform runs up to two test jobs at a time.
-      max-parallel: 1
+      # Each of the three suites runs up to two test jobs at a time.
+      max-parallel: 3
       matrix:
-        runner: [macos-15, ubuntu-latest]
+        include:
+          - runner: macos-15
+            full-suite: false
+          - runner: ubuntu-latest
+            full-suite: false
+          - runner: ubuntu-latest
+            full-suite: true
     uses: ./.github/workflows/build_and_test_on_runner.yml
     with:
       runner: ${{ matrix.runner }}
+      full-suite: ${{ matrix.full-suite }}
