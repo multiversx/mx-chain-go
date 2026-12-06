@@ -13,6 +13,7 @@ import (
 
 // CryptoComponentsStub -
 type CryptoComponentsStub struct {
+	AccountRegistry         cryptoCommon.AccountSignatureRegistry
 	PubKey                  crypto.PublicKey
 	PublicKeyCalled         func() crypto.PublicKey
 	PrivKey                 crypto.PrivateKey
@@ -177,6 +178,7 @@ func (ccs *CryptoComponentsStub) KeysHandler() consensus.KeysHandler {
 // Clone -
 func (ccs *CryptoComponentsStub) Clone() interface{} {
 	return &CryptoComponentsStub{
+		AccountRegistry:         ccs.AccountRegistry,
 		PubKey:                  ccs.PubKey,
 		P2pPubKey:               ccs.P2pPubKey,
 		PrivKey:                 ccs.PrivKey,
@@ -205,4 +207,8 @@ func (ccs *CryptoComponentsStub) String() string {
 // IsInterfaceNil -
 func (ccs *CryptoComponentsStub) IsInterfaceNil() bool {
 	return ccs == nil
+}
+
+func (ccs *CryptoComponentsStub) AccountSignatureRegistry() cryptoCommon.AccountSignatureRegistry {
+	return ccs.AccountRegistry
 }

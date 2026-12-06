@@ -52,6 +52,11 @@ type TxInfo struct {
 	*TxShardInfo
 }
 
+type AccountAuthorizer interface {
+	Authorize(tx *transaction.Transaction, account state.UserAccountHandler, sourceEpoch uint32) (targetCommitment []byte, err error)
+	IsInterfaceNil() bool
+}
+
 // TransactionProcessor is the main interface for transaction execution engine
 type TransactionProcessor interface {
 	ProcessTransaction(transaction *transaction.Transaction) (vmcommon.ReturnCode, error)
@@ -885,6 +890,7 @@ type FeeHandler interface {
 
 // EconomicsDataHandler provides some economics related computation and read access to economics data
 type EconomicsDataHandler interface {
+	WithAccountAuthenticationEpoch(currentEpoch func() uint32) (FeeHandler, error)
 	rewardsHandler
 	feeHandler
 	SetStatusHandler(statusHandler core.AppStatusHandler) error

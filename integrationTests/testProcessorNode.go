@@ -1915,6 +1915,7 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 
 	receiptsHandler, _ := tpn.InterimProcContainer.Get(dataBlock.ReceiptBlock)
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            tpn.AccntState,
 		Hasher:              TestHasher,
 		PubkeyConv:          TestAddressPubkeyConverter,
@@ -1935,6 +1936,8 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 		TxVersionChecker:    &testscommon.TxVersionCheckerStub{},
 		TxLogsProcessor:     tpn.TransactionLogProcessor,
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	tpn.TxProcessor, _ = transaction.NewTxProcessor(argsNewTxProcessor)
 	scheduledSCRsStorer, _ := tpn.Storage.GetStorer(dataRetriever.ScheduledSCRsUnit)
 	scheduledTxsExecutionHandler, _ := preprocess.NewScheduledTxsExecution(

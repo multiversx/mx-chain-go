@@ -39,37 +39,41 @@ type relayedFees struct {
 // txProcessor implements TransactionProcessor interface and can modify account states according to a transaction
 type txProcessor struct {
 	*baseTxProcessor
-	txFeeHandler        process.TransactionFeeHandler
-	receiptForwarder    process.IntermediateTransactionHandler
-	badTxForwarder      process.IntermediateTransactionHandler
-	argsParser          process.ArgumentsParser
-	scrForwarder        process.IntermediateTransactionHandler
-	signMarshalizer     marshal.Marshalizer
-	enableEpochsHandler common.EnableEpochsHandler
-	txLogsProcessor     process.TransactionLogProcessor
+	txFeeHandler               process.TransactionFeeHandler
+	receiptForwarder           process.IntermediateTransactionHandler
+	badTxForwarder             process.IntermediateTransactionHandler
+	argsParser                 process.ArgumentsParser
+	scrForwarder               process.IntermediateTransactionHandler
+	signMarshalizer            marshal.Marshalizer
+	enableEpochsHandler        common.EnableEpochsHandler
+	txLogsProcessor            process.TransactionLogProcessor
+	accountAuthorizer          process.AccountAuthorizer
+	accountAuthenticationEpoch func() uint32
 }
 
 // ArgsNewTxProcessor defines the arguments needed for new tx processor
 type ArgsNewTxProcessor struct {
-	Accounts            state.AccountsAdapter
-	Hasher              hashing.Hasher
-	PubkeyConv          core.PubkeyConverter
-	Marshalizer         marshal.Marshalizer
-	SignMarshalizer     marshal.Marshalizer
-	ShardCoordinator    sharding.Coordinator
-	ScProcessor         process.SmartContractProcessor
-	TxFeeHandler        process.TransactionFeeHandler
-	TxTypeHandler       process.TxTypeHandler
-	EconomicsFee        process.FeeHandler
-	ReceiptForwarder    process.IntermediateTransactionHandler
-	BadTxForwarder      process.IntermediateTransactionHandler
-	ArgsParser          process.ArgumentsParser
-	ScrForwarder        process.IntermediateTransactionHandler
-	EnableRoundsHandler common.EnableRoundsHandler
-	EnableEpochsHandler common.EnableEpochsHandler
-	TxVersionChecker    process.TxVersionCheckerHandler
-	GuardianChecker     process.GuardianChecker
-	TxLogsProcessor     process.TransactionLogProcessor
+	Accounts                   state.AccountsAdapter
+	Hasher                     hashing.Hasher
+	PubkeyConv                 core.PubkeyConverter
+	Marshalizer                marshal.Marshalizer
+	SignMarshalizer            marshal.Marshalizer
+	ShardCoordinator           sharding.Coordinator
+	ScProcessor                process.SmartContractProcessor
+	TxFeeHandler               process.TransactionFeeHandler
+	TxTypeHandler              process.TxTypeHandler
+	EconomicsFee               process.FeeHandler
+	ReceiptForwarder           process.IntermediateTransactionHandler
+	BadTxForwarder             process.IntermediateTransactionHandler
+	ArgsParser                 process.ArgumentsParser
+	ScrForwarder               process.IntermediateTransactionHandler
+	EnableRoundsHandler        common.EnableRoundsHandler
+	EnableEpochsHandler        common.EnableEpochsHandler
+	TxVersionChecker           process.TxVersionCheckerHandler
+	GuardianChecker            process.GuardianChecker
+	TxLogsProcessor            process.TransactionLogProcessor
+	AccountAuthorizer          process.AccountAuthorizer
+	AccountAuthenticationEpoch func() uint32
 }
 
 // NewTxProcessor creates a new txProcessor engine
@@ -145,6 +149,12 @@ func NewTxProcessor(args ArgsNewTxProcessor) (*txProcessor, error) {
 	if check.IfNil(args.TxLogsProcessor) {
 		return nil, process.ErrNilTxLogsProcessor
 	}
+	if args.AccountAuthenticationEpoch == nil {
+		return nil, process.ErrNilAccountAuthenticationEpoch
+	}
+	if check.IfNil(args.AccountAuthorizer) {
+		return nil, ErrNilAccountAuthorizer
+	}
 
 	baseTxProcess := &baseTxProcessor{
 		accounts:            args.Accounts,
@@ -161,15 +171,17 @@ func NewTxProcessor(args ArgsNewTxProcessor) (*txProcessor, error) {
 	}
 
 	txProc := &txProcessor{
-		baseTxProcessor:     baseTxProcess,
-		txFeeHandler:        args.TxFeeHandler,
-		receiptForwarder:    args.ReceiptForwarder,
-		badTxForwarder:      args.BadTxForwarder,
-		argsParser:          args.ArgsParser,
-		scrForwarder:        args.ScrForwarder,
-		signMarshalizer:     args.SignMarshalizer,
-		enableEpochsHandler: args.EnableEpochsHandler,
-		txLogsProcessor:     args.TxLogsProcessor,
+		baseTxProcessor:            baseTxProcess,
+		txFeeHandler:               args.TxFeeHandler,
+		receiptForwarder:           args.ReceiptForwarder,
+		badTxForwarder:             args.BadTxForwarder,
+		argsParser:                 args.ArgsParser,
+		scrForwarder:               args.ScrForwarder,
+		signMarshalizer:            args.SignMarshalizer,
+		enableEpochsHandler:        args.EnableEpochsHandler,
+		txLogsProcessor:            args.TxLogsProcessor,
+		accountAuthorizer:          args.AccountAuthorizer,
+		accountAuthenticationEpoch: args.AccountAuthenticationEpoch,
 	}
 
 	return txProc, nil
@@ -225,6 +237,14 @@ func (txProc *txProcessor) ProcessTransaction(tx *transaction.Transaction) (vmco
 		log.Trace("SetTxHashForLatestStateAccesses", "txHash", txHash)
 	}()
 
+	var targetCommitment []byte
+	if txProc.shardCoordinator.ComputeId(tx.SndAddr) == txProc.shardCoordinator.SelfId() {
+		targetCommitment, err = txProc.accountAuthorizer.Authorize(tx, acntSnd, txProc.accountAuthenticationEpoch())
+		if err != nil {
+			return vmcommon.UserError, err
+		}
+	}
+
 	txType, dstShardTxType, isRelayedV3 := txProc.txTypeHandler.ComputeTransactionType(tx)
 	verifyRelayedTxV3First := isRelayedV3 && txProc.enableEpochsHandler.IsFlagEnabled(common.RelayedTransactionsV3FixChecksFlag)
 	if verifyRelayedTxV3First {
@@ -258,6 +278,10 @@ func (txProc *txProcessor) ProcessTransaction(tx *transaction.Transaction) (vmco
 			return vmcommon.UserError, nil
 		}
 		return vmcommon.UserError, err
+	}
+
+	if tx.Authentication != nil && tx.Authentication.Operation == transaction.AccountOperationUpdate {
+		return txProc.processAccountKeyUpdate(tx, acntSnd, txHash, targetCommitment)
 	}
 
 	if isRelayedV3 && !verifyRelayedTxV3First {

@@ -271,6 +271,9 @@ func (adb *AccountsDB) SaveAccount(account vmcommon.AccountHandler) error {
 	if err != nil {
 		return err
 	}
+	if err = validateAccountAuthenticationChange(oldAccount, account); err != nil {
+		return err
+	}
 
 	var entry JournalEntry
 	if check.IfNil(oldAccount) {
@@ -656,6 +659,10 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 	}
 	if check.IfNil(acnt) {
 		return fmt.Errorf("%w in RemoveAccount for address %s", ErrAccNotFound, address)
+	}
+	version, scheme, commitment := GetAccountAuthentication(acnt)
+	if version != 0 || scheme != 0 || len(commitment) != 0 {
+		return ErrCannotRemoveAuthenticatedAccount
 	}
 
 	entry, err := NewJournalEntryAccount(acnt)

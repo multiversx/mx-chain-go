@@ -487,6 +487,7 @@ func CreateTxProcessorWithOneSCExecutorMockVM(
 	}
 
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            accnts,
 		Hasher:              integrationtests.TestHasher,
 		PubkeyConv:          pubkeyConv,
@@ -507,6 +508,8 @@ func CreateTxProcessorWithOneSCExecutorMockVM(
 		GuardianChecker:     guardedAccountHandler,
 		TxLogsProcessor:     &mock.TxLogsProcessorStub{},
 	}
+
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
 
 	return transaction.NewTxProcessor(argsNewTxProcessor)
 }
@@ -913,6 +916,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 	scProcessorProxy, _ := processProxy.NewTestSmartContractProcessorProxy(argsNewSCProcessor, epochNotifierInstance)
 
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            accnts,
 		Hasher:              integrationtests.TestHasher,
 		PubkeyConv:          pubkeyConv,
@@ -933,6 +937,8 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		GuardianChecker:     guardianChecker,
 		TxLogsProcessor:     logProc,
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	txProcessor, err := transaction.NewTxProcessor(argsNewTxProcessor)
 	if err != nil {
 		return nil, err
@@ -1020,6 +1026,8 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 	proxyProcessor, _ := processProxy.NewTestSmartContractProcessorProxy(argsNewSCProcessor, epochNotifierInstance)
 	argsNewTxProcessor.ScProcessor = proxyProcessor
 	argsNewTxProcessor.Accounts = simulationAccountsDB
+
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
 
 	txSimulatorProcessorArgs.TransactionProcessor, err = transaction.NewTxProcessor(argsNewTxProcessor)
 	if err != nil {

@@ -421,6 +421,7 @@ func (context *TestContext) initTxProcessorWithOneSCExecutorWithVMs() {
 	require.Nil(context.T, err)
 
 	argsNewTxProcessor := processTransaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            context.Accounts,
 		Hasher:              hasher,
 		PubkeyConv:          pkConverter,
@@ -441,6 +442,8 @@ func (context *TestContext) initTxProcessorWithOneSCExecutorWithVMs() {
 		GuardianChecker:     &guardianMocks.GuardedAccountHandlerStub{},
 		TxLogsProcessor:     context.TxLogsProcessor,
 	}
+
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
 
 	context.TxProcessor, err = processTransaction.NewTxProcessor(argsNewTxProcessor)
 	require.Nil(context.T, err)

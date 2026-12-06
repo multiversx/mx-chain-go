@@ -18,6 +18,7 @@ import (
 	disabledStatistics "github.com/multiversx/mx-chain-go/common/statistics/disabled"
 	"github.com/multiversx/mx-chain-go/config"
 	retriever "github.com/multiversx/mx-chain-go/dataRetriever"
+	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	mockFactory "github.com/multiversx/mx-chain-go/factory/mock"
 	"github.com/multiversx/mx-chain-go/integrationTests/mock"
 	"github.com/multiversx/mx-chain-go/sharding"
@@ -62,7 +63,14 @@ var (
 	})
 )
 
-func createArgsProcessComponentsHolder() ArgsProcessComponentsHolder {
+func createArgsProcessComponentsHolder(t *testing.T) ArgsProcessComponentsHolder {
+	t.Helper()
+	accountRegistry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
+		AccountKeyRegistrationEnableEpoch: config.AccountAuthenticationDisabledEpoch,
+		AccountConfiguredKeyEnforceEpoch:  config.AccountAuthenticationDisabledEpoch,
+		AccountSignatureSchemesByEpoch:    []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}},
+	})
+	require.NoError(t, err)
 	var nodesConfig config.NodesConfig
 	_ = core.LoadJsonFile(&nodesConfig, "../../../integrationTests/factory/testdata/nodesSetup.json")
 	nodesSetup, _ := sharding.NewNodesSetup(nodesConfig, &chainParameters.ChainParametersHolderMock{}, addrPubKeyConv, valPubKeyConv, 3)
@@ -187,8 +195,9 @@ func createArgsProcessComponentsHolder() ArgsProcessComponentsHolder {
 			AntifloodConfigsHandlerField:       &testscommon.AntifloodConfigsHandlerStub{},
 		},
 		CryptoComponents: &mock.CryptoComponentsStub{
-			BlKeyGen: &cryptoMocks.KeyGenStub{},
-			BlockSig: &cryptoMocks.SingleSignerStub{},
+			AccountRegistry: accountRegistry,
+			BlKeyGen:        &cryptoMocks.KeyGenStub{},
+			BlockSig:        &cryptoMocks.SingleSignerStub{},
 			MultiSigContainer: &cryptoMocks.MultiSignerContainerMock{
 				MultiSigner: &cryptoMocks.MultisignerMock{},
 			},
@@ -261,7 +270,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	}
 
 	t.Run("should work", func(t *testing.T) {
-		comp, err := CreateProcessComponents(createArgsProcessComponentsHolder())
+		comp, err := CreateProcessComponents(createArgsProcessComponentsHolder(t))
 		require.Nil(t, err)
 		require.NotNil(t, comp)
 
@@ -271,7 +280,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewImportStartHandler failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.FlagsConfig.Version = ""
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -280,7 +289,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("total supply conversion failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.EconomicsConfig.GlobalSettings.GenesisTotalSupply = "invalid number"
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -289,7 +298,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewAccountsParser failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.ConfigurationPathsHolder.Genesis = ""
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -298,7 +307,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewSmartContractsParser failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.ConfigurationPathsHolder.SmartContracts = ""
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -307,7 +316,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewHistoryRepositoryFactory failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		dataMock, ok := args.DataComponents.(*mock.DataComponentsStub)
 		require.True(t, ok)
 		dataMock.Store = nil
@@ -318,7 +327,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("historyRepositoryFactory.Create failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.Config.DbLookupExtensions.Enabled = true
 		dataMock, ok := args.DataComponents.(*mock.DataComponentsStub)
 		require.True(t, ok)
@@ -337,7 +346,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewGasScheduleNotifier failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.EpochConfig.GasSchedule = config.GasScheduleConfig{}
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -346,7 +355,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("NewProcessComponentsFactory failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		dataMock, ok := args.DataComponents.(*mock.DataComponentsStub)
 		require.True(t, ok)
 		dataMock.BlockChain = nil
@@ -357,7 +366,7 @@ func TestCreateProcessComponents(t *testing.T) {
 	t.Run("managedProcessComponents.Create failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createArgsProcessComponentsHolder()
+		args := createArgsProcessComponentsHolder(t)
 		args.NodesCoordinator = nil
 		comp, err := CreateProcessComponents(args)
 		require.Error(t, err)
@@ -373,7 +382,7 @@ func TestProcessComponentsHolder_IsInterfaceNil(t *testing.T) {
 	var comp *processComponentsHolder
 	require.True(t, comp.IsInterfaceNil())
 
-	comp, _ = CreateProcessComponents(createArgsProcessComponentsHolder())
+	comp, _ = CreateProcessComponents(createArgsProcessComponentsHolder(t))
 	require.False(t, comp.IsInterfaceNil())
 	require.Nil(t, comp.Close())
 }
@@ -383,7 +392,7 @@ func TestProcessComponentsHolder_Getters(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	comp, err := CreateProcessComponents(createArgsProcessComponentsHolder())
+	comp, err := CreateProcessComponents(createArgsProcessComponentsHolder(t))
 	require.NoError(t, err)
 
 	require.NotNil(t, comp.SentSignaturesTracker())

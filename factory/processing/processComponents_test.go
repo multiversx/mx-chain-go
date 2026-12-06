@@ -26,6 +26,7 @@ import (
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/epochStart"
 	errorsMx "github.com/multiversx/mx-chain-go/errors"
+	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	"github.com/multiversx/mx-chain-go/factory/mock"
 	processComp "github.com/multiversx/mx-chain-go/factory/processing"
 	"github.com/multiversx/mx-chain-go/genesis"
@@ -82,7 +83,14 @@ var (
 	})
 )
 
-func createMockProcessComponentsFactoryArgs() processComp.ProcessComponentsFactoryArgs {
+func createMockProcessComponentsFactoryArgs(t *testing.T) processComp.ProcessComponentsFactoryArgs {
+	t.Helper()
+	accountRegistry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
+		AccountKeyRegistrationEnableEpoch: config.AccountAuthenticationDisabledEpoch,
+		AccountConfiguredKeyEnforceEpoch:  config.AccountAuthenticationDisabledEpoch,
+		AccountSignatureSchemesByEpoch:    []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}},
+	})
+	require.NoError(t, err)
 	gracePeriod, _ := graceperiod.NewEpochChangeGracePeriod([]config.EpochChangeGracePeriodByEpoch{{EnableEpoch: 0, GracePeriodInRounds: 1}})
 	args := processComp.ProcessComponentsFactoryArgs{
 		Config: testscommon.GetGeneralConfig(),
@@ -237,8 +245,9 @@ func createMockProcessComponentsFactoryArgs() processComp.ProcessComponentsFacto
 			AntifloodConfigsHandlerField:       &testscommon.AntifloodConfigsHandlerStub{},
 		},
 		Crypto: &testsMocks.CryptoComponentsStub{
-			BlKeyGen: &cryptoMocks.KeyGenStub{},
-			BlockSig: &cryptoMocks.SingleSignerStub{},
+			AccountRegistry: accountRegistry,
+			BlKeyGen:        &cryptoMocks.KeyGenStub{},
+			BlockSig:        &cryptoMocks.SingleSignerStub{},
 			MultiSigContainer: &cryptoMocks.MultiSignerContainerMock{
 				MultiSigner: &cryptoMocks.MultisignerMock{},
 			},
@@ -297,7 +306,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil AccountsParser should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.AccountsParser = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilAccountsParser))
@@ -306,7 +315,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil GasSchedule should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.GasSchedule = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilGasSchedule))
@@ -315,7 +324,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil Data should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Data = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilDataComponentsHolder))
@@ -324,7 +333,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil BlockChain should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Data = &testsMocks.DataComponentsStub{
 			BlockChain: nil,
 		}
@@ -335,7 +344,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil DataPool should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Data = &testsMocks.DataComponentsStub{
 			BlockChain: &testscommon.ChainHandlerStub{},
 			DataPool:   nil,
@@ -347,7 +356,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil StorageService should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Data = &testsMocks.DataComponentsStub{
 			BlockChain: &testscommon.ChainHandlerStub{},
 			DataPool:   &dataRetriever.PoolsHolderStub{},
@@ -360,7 +369,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil CoreData should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilCoreComponentsHolder))
@@ -369,7 +378,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil EconomicsData should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler: nil,
 		}
@@ -380,7 +389,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil GenesisNodesSetup should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler: &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:      nil,
@@ -392,7 +401,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil AddressPubKeyConverter should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler: &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:      &nodesSetupMock.NodesSetupStub{},
@@ -405,7 +414,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil EpochNotifier should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler:    &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:         &nodesSetupMock.NodesSetupStub{},
@@ -419,7 +428,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil ValidatorPubKeyConverter should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler:    &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:         &nodesSetupMock.NodesSetupStub{},
@@ -434,7 +443,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil InternalMarshalizer should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler:    &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:         &nodesSetupMock.NodesSetupStub{},
@@ -450,7 +459,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil Uint64ByteSliceConverter should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.CoreData = &mock.CoreComponentsMock{
 			EconomicsHandler:    &economicsmocks.EconomicsHandlerMock{},
 			NodesConfig:         &nodesSetupMock.NodesSetupStub{},
@@ -467,7 +476,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil Crypto should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Crypto = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilCryptoComponentsHolder))
@@ -476,7 +485,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil BlockSignKeyGen should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Crypto = &testsMocks.CryptoComponentsStub{
 			BlKeyGen: nil,
 		}
@@ -487,7 +496,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil State should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.State = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilStateComponentsHolder))
@@ -496,7 +505,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil AccountsAdapter should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.State = &factoryMocks.StateComponentsMock{
 			Accounts: nil,
 		}
@@ -507,7 +516,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil Network should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Network = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilNetworkComponentsHolder))
@@ -516,7 +525,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil NetworkMessenger should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Network = &testsMocks.NetworkComponentsStub{
 			Messenger: nil,
 		}
@@ -527,7 +536,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil InputAntiFloodHandler should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Network = &testsMocks.NetworkComponentsStub{
 			Messenger:      &p2pmocks.MessengerStub{},
 			InputAntiFlood: nil,
@@ -539,7 +548,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil SystemSCConfig should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.SystemSCConfig = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilSystemSCConfig))
@@ -548,7 +557,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil BootstrapComponents should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.BootstrapComponents = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilBootstrapComponentsHolder))
@@ -557,7 +566,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil ShardCoordinator should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.BootstrapComponents = &mainFactoryMocks.BootstrapComponentsStub{
 			ShCoordinator: nil,
 		}
@@ -568,7 +577,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil EpochBootstrapParams should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.BootstrapComponents = &mainFactoryMocks.BootstrapComponentsStub{
 			ShCoordinator:   &testscommon.ShardsCoordinatorMock{},
 			BootstrapParams: nil,
@@ -580,7 +589,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil StatusComponents should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.StatusComponents = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilStatusComponentsHolder))
@@ -589,7 +598,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil OutportHandler should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.StatusComponents = &testsMocks.StatusComponentsStub{
 			Outport: nil,
 		}
@@ -600,7 +609,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil HistoryRepo should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.HistoryRepo = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilHistoryRepository))
@@ -609,7 +618,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("nil StatusCoreComponents should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.StatusCoreComponents = nil
 		pcf, err := processComp.NewProcessComponentsFactory(args)
 		require.True(t, errors.Is(err, errorsMx.ErrNilStatusCoreComponents))
@@ -618,7 +627,7 @@ func TestNewProcessComponentsFactory(t *testing.T) {
 	t.Run("should work", func(t *testing.T) {
 		t.Parallel()
 
-		pcf, err := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs())
+		pcf, err := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs(t))
 		require.NoError(t, err)
 		require.NotNil(t, pcf)
 	})
@@ -631,28 +640,28 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("createNetworkShardingCollector fails due to invalid PublicKeyPeerId config should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.PublicKeyPeerId.Type = "invalid"
 		testCreateWithArgs(t, args, "cache type")
 	})
 	t.Run("createNetworkShardingCollector fails due to invalid PublicKeyShardId config should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.PublicKeyShardId.Type = "invalid"
 		testCreateWithArgs(t, args, "cache type")
 	})
 	t.Run("createNetworkShardingCollector fails due to invalid PeerIdShardId config should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.PeerIdShardId.Type = "invalid"
 		testCreateWithArgs(t, args, "cache type")
 	})
 	t.Run("prepareNetworkShardingCollector fails due to SetPeerShardResolver failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		netwCompStub, ok := args.Network.(*testsMocks.NetworkComponentsStub)
 		require.True(t, ok)
 		netwCompStub.Messenger = &p2pmocks.MessengerStub{
@@ -665,7 +674,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("prepareNetworkShardingCollector fails due to SetPeerValidatorMapper failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		netwCompStub, ok := args.Network.(*testsMocks.NetworkComponentsStub)
 		require.True(t, ok)
 		netwCompStub.InputAntiFlood = &testsMocks.P2PAntifloodHandlerStub{
@@ -678,7 +687,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("newStorageRequester fails due to NewStorageServiceFactory failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.ImportDBConfig.IsImportDBMode = true
 		args.Config.StoragePruning.NumActivePersisters = 0
 		testCreateWithArgs(t, args, "active persisters")
@@ -686,14 +695,14 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("newResolverContainerFactory fails due to NewPeerAuthenticationPayloadValidator failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.HeartbeatV2.HeartbeatExpiryTimespanInSec = 0
 		testCreateWithArgs(t, args, "expiry timespan")
 	})
 	t.Run("generateGenesisHeadersAndApplyInitialBalances fails due to invalid GenesisNodePrice should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.LogsAndEvents.SaveInStorageEnabled = false // coverage
 		args.Config.DbLookupExtensions.Enabled = true          // coverage
 		args.SystemSCConfig.StakingSystemSCConfig.GenesisNodePrice = "invalid"
@@ -702,7 +711,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("newValidatorStatisticsProcessor fails due to nil genesis header should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.ImportDBConfig.IsImportDBMode = true // coverage
 		dataCompStub, ok := args.Data.(*testsMocks.DataComponentsStub)
 		require.True(t, ok)
@@ -716,7 +725,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("indexGenesisBlocks fails due to GenerateInitialTransactions failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.AccountsParser = &mock.AccountsParserStub{
 			GenerateInitialTransactionsCalled: func(shardCoordinator sharding.Coordinator, initialIndexingData map[uint32]*genesis.IndexingData) ([]*dataBlock.MiniBlock, map[uint32]*outportCore.TransactionPool, error) {
 				return nil, nil, expectedErr
@@ -727,7 +736,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("NewMiniBlocksPoolsCleaner fails should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		ct := 0
 		args.CoreData.(*mock.CoreComponentsMock).ProcessConfigsHandlerCalled = func() common.ProcessConfigsHandler {
 			if ct == 3 {
@@ -741,7 +750,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("NewTxsPoolsCleaner fails should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		ct := 0
 		args.CoreData.(*mock.CoreComponentsMock).ProcessConfigsHandlerCalled = func() common.ProcessConfigsHandler {
 			if ct == 4 {
@@ -755,21 +764,21 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("createHardforkTrigger fails due to Decode failure should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.Hardfork.PublicKeyToListenFrom = "invalid key"
 		testCreateWithArgs(t, args, "PublicKeyToListenFrom")
 	})
 	t.Run("NewCache fails for vmOutput should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.VMOutputCacher.Type = "invalid"
 		testCreateWithArgs(t, args, "cache type")
 	})
 	t.Run("newShardBlockProcessor: attachProcessDebugger fails should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.Debug.Process.Enabled = true
 		args.Config.Debug.Process.PollingTimeInSeconds = 0
 		testCreateWithArgs(t, args, "PollingTimeInSeconds")
@@ -777,7 +786,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("nodesSetupChecker.Check fails should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		coreCompStub := factoryMocks.NewCoreComponentsHolderStubFromRealComponent(args.CoreData)
 		coreCompStub.GenesisNodesSetupCalled = func() sharding.GenesisNodesSetupHandler {
 			return &nodesSetupMock.NodesSetupStub{
@@ -802,7 +811,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("should work with indexAndReturnGenesisAccounts failing due to RootHash failure", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		statusCompStub, ok := args.StatusComponents.(*testsMocks.StatusComponentsStub)
 		require.True(t, ok)
 		statusCompStub.Outport = &outport.OutportStub{
@@ -835,7 +844,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("should work with indexAndReturnGenesisAccounts failing due to GetAllLeaves failure", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		statusCompStub, ok := args.StatusComponents.(*testsMocks.StatusComponentsStub)
 		require.True(t, ok)
 		statusCompStub.Outport = &outport.OutportStub{
@@ -870,7 +879,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("should work with indexAndReturnGenesisAccounts failing due to Unmarshal failure", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		statusCompStub, ok := args.StatusComponents.(*testsMocks.StatusComponentsStub)
 		require.True(t, ok)
 		statusCompStub.Outport = &outport.OutportStub{
@@ -923,7 +932,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("should work with indexAndReturnGenesisAccounts failing due to error on GetAllLeaves", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		statusCompStub, ok := args.StatusComponents.(*testsMocks.StatusComponentsStub)
 		require.True(t, ok)
 		statusCompStub.Outport = &outport.OutportStub{
@@ -966,7 +975,7 @@ func TestProcessComponentsFactory_Create(t *testing.T) {
 	t.Run("should work with indexAndReturnGenesisAccounts failing due to error on Encode", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		statusCompStub, ok := args.StatusComponents.(*testsMocks.StatusComponentsStub)
 		require.True(t, ok)
 		statusCompStub.Outport = &outport.OutportStub{

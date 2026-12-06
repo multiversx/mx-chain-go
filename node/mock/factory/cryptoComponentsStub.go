@@ -13,6 +13,7 @@ import (
 
 // CryptoComponentsMock -
 type CryptoComponentsMock struct {
+	AccountRegistry         cryptoCommon.AccountSignatureRegistry
 	PubKey                  crypto.PublicKey
 	PrivKey                 crypto.PrivateKey
 	P2pPubKey               crypto.PublicKey
@@ -169,6 +170,7 @@ func (ccm *CryptoComponentsMock) KeysHandler() consensus.KeysHandler {
 // Clone -
 func (ccm *CryptoComponentsMock) Clone() interface{} {
 	return &CryptoComponentsMock{
+		AccountRegistry:         ccm.AccountRegistry,
 		PubKey:                  ccm.PubKey,
 		P2pPubKey:               ccm.P2pPubKey,
 		PrivKey:                 ccm.PrivKey,
@@ -197,4 +199,8 @@ func (ccm *CryptoComponentsMock) String() string {
 // IsInterfaceNil -
 func (ccm *CryptoComponentsMock) IsInterfaceNil() bool {
 	return ccm == nil
+}
+
+func (ccm *CryptoComponentsMock) AccountSignatureRegistry() cryptoCommon.AccountSignatureRegistry {
+	return ccm.AccountRegistry
 }

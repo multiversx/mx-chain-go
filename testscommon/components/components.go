@@ -222,7 +222,10 @@ func GetCryptoArgs(coreComponents factory.CoreComponentsHolder) cryptoComp.Crypt
 			LoadKeyCalled: DummyLoadSkPkFromPemFile([]byte(DummySk), DummyPk, nil),
 		},
 		EnableEpochs: config.EnableEpochs{
-			BLSMultiSignerEnableEpoch: []config.MultiSignerConfig{{EnableEpoch: 0, Type: "no-KOSK"}},
+			AccountKeyRegistrationEnableEpoch: config.AccountAuthenticationDisabledEpoch,
+			AccountConfiguredKeyEnforceEpoch:  config.AccountAuthenticationDisabledEpoch,
+			AccountSignatureSchemesByEpoch:    []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}},
+			BLSMultiSignerEnableEpoch:         []config.MultiSignerConfig{{EnableEpoch: 0, Type: "no-KOSK"}},
 			MaxNodesChangeEnableEpoch: []config.MaxNodesChangeConfig{
 				{
 					EpochEnable:            0,

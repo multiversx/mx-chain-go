@@ -112,7 +112,7 @@ func NewInterceptedTransaction(
 		return nil, process.ErrNilEnableEpochsHandler
 	}
 
-	tx, err := createTx(protoMarshalizer, txBuff)
+	tx, err := createProtoTx(protoMarshalizer, txBuff)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +146,13 @@ func NewInterceptedTransaction(
 	}
 
 	return inTx, nil
+}
+
+func createProtoTx(marshalizer marshal.Marshalizer, txBuff []byte) (*transaction.Transaction, error) {
+	if err := transaction.CheckAccountAuthenticationWireSize(txBuff); err != nil {
+		return nil, err
+	}
+	return createTx(marshalizer, txBuff)
 }
 
 func createTx(marshalizer marshal.Marshalizer, txBuff []byte) (*transaction.Transaction, error) {

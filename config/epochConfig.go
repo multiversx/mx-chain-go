@@ -13,6 +13,9 @@ type GasScheduleConfig struct {
 
 // EnableEpochs will hold the configuration for activation epochs
 type EnableEpochs struct {
+	AccountKeyRegistrationEnableEpoch                        uint32
+	AccountConfiguredKeyEnforceEpoch                         uint32
+	AccountSignatureSchemesByEpoch                           []AccountSignatureSchemesConfig
 	SCDeployEnableEpoch                                      uint32
 	BuiltInFunctionsEnableEpoch                              uint32
 	RelayedTransactionsEnableEpoch                           uint32
@@ -149,6 +152,11 @@ type EnableEpochs struct {
 	FixAsyncCallbackReturnDataEnableEpoch                    uint32
 	RelayedTransactionsV3FixChecksEnableEpoch                uint32
 	BLSMultiSignerEnableEpoch                                []MultiSignerConfig
+}
+
+type AccountSignatureSchemesConfig struct {
+	EnableEpoch uint32
+	Schemes     []string
 }
 
 // GasScheduleByEpochs represents a gas schedule toml entry that will be applied from the provided epoch

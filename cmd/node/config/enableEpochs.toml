@@ -1,4 +1,9 @@
 [EnableEpochs]
+    # Both sentinel epochs and an empty schedule keep account authentication disabled.
+    AccountKeyRegistrationEnableEpoch = 4294967295
+    AccountConfiguredKeyEnforceEpoch = 4294967295
+    AccountSignatureSchemesByEpoch = [{ EnableEpoch = 0, Schemes = [] }]
+
     # SCDeployEnableEpoch represents the epoch when the deployment of smart contracts will be enabled
     SCDeployEnableEpoch = 0
 

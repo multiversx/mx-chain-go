@@ -545,7 +545,7 @@ func TestEnableEpochsHandler_GetAllEnableEpochs(t *testing.T) {
 		field := typeOfCfg.Field(i)
 		value := valueOfCfg.Field(i)
 		if field.Name == "MaxNodesChangeEnableEpoch" ||
-			field.Name == "BLSMultiSignerEnableEpoch" {
+			field.Name == "BLSMultiSignerEnableEpoch" || field.Name == "AccountSignatureSchemesByEpoch" {
 			// slices, ignoring
 			continue
 		}

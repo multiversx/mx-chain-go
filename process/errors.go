@@ -1595,3 +1595,5 @@ var ErrOutgoingTxsDisabled = errors.New("outgoing transactions are disabled")
 
 // ErrAccountAddressMismatch signals that the output account address is wrong
 var ErrAccountAddressMismatch = errors.New("account address mismatch")
+
+var ErrNilAccountAuthenticationEpoch = errors.New("nil account authentication epoch provider")

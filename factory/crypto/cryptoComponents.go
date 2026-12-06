@@ -59,6 +59,7 @@ type CryptoComponentsFactoryArgs struct {
 }
 
 type cryptoComponentsFactory struct {
+	accountSignatureRegistry             cryptoCommon.AccountSignatureRegistry
 	consensusType                        string
 	validatorKeyPemFileName              string
 	allValidatorKeysPemFileName          string
@@ -93,18 +94,19 @@ type p2pCryptoParams struct {
 
 // cryptoComponents struct holds the crypto components
 type cryptoComponents struct {
-	txSingleSigner          crypto.SingleSigner
-	blockSingleSigner       crypto.SingleSigner
-	p2pSingleSigner         crypto.SingleSigner
-	multiSignerContainer    cryptoCommon.MultiSignerContainer
-	peerSignHandler         crypto.PeerSignatureHandler
-	blockSignKeyGen         crypto.KeyGenerator
-	txSignKeyGen            crypto.KeyGenerator
-	p2pKeyGen               crypto.KeyGenerator
-	messageSignVerifier     vm.MessageSignVerifier
-	consensusSigningHandler consensus.SigningHandler
-	managedPeersHolder      common.ManagedPeersHolder
-	keysHandler             consensus.KeysHandler
+	accountSignatureRegistry cryptoCommon.AccountSignatureRegistry
+	txSingleSigner           crypto.SingleSigner
+	blockSingleSigner        crypto.SingleSigner
+	p2pSingleSigner          crypto.SingleSigner
+	multiSignerContainer     cryptoCommon.MultiSignerContainer
+	peerSignHandler          crypto.PeerSignatureHandler
+	blockSignKeyGen          crypto.KeyGenerator
+	txSignKeyGen             crypto.KeyGenerator
+	p2pKeyGen                crypto.KeyGenerator
+	messageSignVerifier      vm.MessageSignVerifier
+	consensusSigningHandler  consensus.SigningHandler
+	managedPeersHolder       common.ManagedPeersHolder
+	keysHandler              consensus.KeysHandler
 	cryptoParams
 	p2pCryptoParams
 }
@@ -129,8 +131,17 @@ func NewCryptoComponentsFactory(args CryptoComponentsFactoryArgs) (*cryptoCompon
 	if args.KeyLoader == nil {
 		return nil, errors.ErrNilKeyLoader
 	}
+	registry, err := NewAccountSignatureRegistry(args.EnableEpochs)
+	if err != nil {
+		return nil, err
+	}
+	err = registry.checkGasConfiguration(args.EnableEpochs, args.CoreComponentsHolder.EconomicsData())
+	if err != nil {
+		return nil, err
+	}
 
 	ccf := &cryptoComponentsFactory{
+		accountSignatureRegistry:             registry,
 		consensusType:                        args.Config.Consensus.Type,
 		validatorKeyPemFileName:              args.ValidatorKeyPemFileName,
 		skIndex:                              args.SkIndex,
@@ -266,20 +277,21 @@ func (ccf *cryptoComponentsFactory) Create() (*cryptoComponents, error) {
 	}
 
 	return &cryptoComponents{
-		txSingleSigner:          txSingleSigner,
-		blockSingleSigner:       interceptSingleSigner,
-		multiSignerContainer:    multiSigner,
-		peerSignHandler:         peerSigHandler,
-		blockSignKeyGen:         blockSignKeyGen,
-		txSignKeyGen:            txSignKeyGen,
-		p2pKeyGen:               p2pKeyGenerator,
-		messageSignVerifier:     messageSignVerifier,
-		consensusSigningHandler: consensusSigningHandler,
-		managedPeersHolder:      managedPeersHolder,
-		keysHandler:             keysHandler,
-		cryptoParams:            *cp,
-		p2pCryptoParams:         *p2pCryptoParamsInstance,
-		p2pSingleSigner:         p2pSingleSigner,
+		accountSignatureRegistry: ccf.accountSignatureRegistry,
+		txSingleSigner:           txSingleSigner,
+		blockSingleSigner:        interceptSingleSigner,
+		multiSignerContainer:     multiSigner,
+		peerSignHandler:          peerSigHandler,
+		blockSignKeyGen:          blockSignKeyGen,
+		txSignKeyGen:             txSignKeyGen,
+		p2pKeyGen:                p2pKeyGenerator,
+		messageSignVerifier:      messageSignVerifier,
+		consensusSigningHandler:  consensusSigningHandler,
+		managedPeersHolder:       managedPeersHolder,
+		keysHandler:              keysHandler,
+		cryptoParams:             *cp,
+		p2pCryptoParams:          *p2pCryptoParamsInstance,
+		p2pSingleSigner:          p2pSingleSigner,
 	}, nil
 }
 

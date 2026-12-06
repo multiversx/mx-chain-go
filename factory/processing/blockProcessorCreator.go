@@ -26,6 +26,7 @@ import (
 	processOutport "github.com/multiversx/mx-chain-go/outport/process"
 	factoryOutportProvider "github.com/multiversx/mx-chain-go/outport/process/factory"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/aotSelection"
 	"github.com/multiversx/mx-chain-go/process/block"
 	"github.com/multiversx/mx-chain-go/process/block/cutoff"
@@ -308,6 +309,11 @@ func (pcf *processComponentsFactory) newShardBlockProcessor(
 		return nil, err
 	}
 
+	executionFees, err := pcf.coreData.EconomicsData().WithAccountAuthenticationEpoch(vmFactory.BlockChainHookImpl().CurrentEpoch)
+	if err != nil {
+		return nil, err
+	}
+
 	gasHandler, err := preprocess.NewGasComputation(
 		pcf.coreData.EconomicsData(),
 		txTypeHandler,
@@ -330,7 +336,7 @@ func (pcf *processComponentsFactory) newShardBlockProcessor(
 		ShardCoordinator:    pcf.bootstrapComponents.ShardCoordinator(),
 		ScrForwarder:        scForwarder,
 		TxFeeHandler:        txFeeHandler,
-		EconomicsFee:        pcf.coreData.EconomicsData(),
+		EconomicsFee:        executionFees,
 		GasHandler:          gasHandler,
 		GasSchedule:         pcf.gasSchedule,
 		TxLogsProcessor:     pcf.txLogsProcessor,
@@ -359,26 +365,33 @@ func (pcf *processComponentsFactory) newShardBlockProcessor(
 		return nil, err
 	}
 
+	accountAuthorizer, err := accountAuthentication.NewAuthorizer(pcf.crypto.AccountSignatureRegistry(), pcf.coreData.EnableEpochsHandler(), pcf.bootstrapComponents.GuardedAccountHandler(), []byte(pcf.coreData.ChainID()))
+	if err != nil {
+		return nil, err
+	}
+
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
-		Accounts:            pcf.state.AccountsAdapter(),
-		Hasher:              pcf.coreData.Hasher(),
-		PubkeyConv:          pcf.coreData.AddressPubKeyConverter(),
-		Marshalizer:         pcf.coreData.InternalMarshalizer(),
-		SignMarshalizer:     pcf.coreData.TxMarshalizer(),
-		ShardCoordinator:    pcf.bootstrapComponents.ShardCoordinator(),
-		ScProcessor:         scProcessorProxy,
-		TxFeeHandler:        txFeeHandler,
-		TxTypeHandler:       txTypeHandler,
-		EconomicsFee:        pcf.coreData.EconomicsData(),
-		ReceiptForwarder:    receiptTxInterim,
-		BadTxForwarder:      badTxInterim,
-		ArgsParser:          argsParser,
-		ScrForwarder:        scForwarder,
-		EnableRoundsHandler: pcf.coreData.EnableRoundsHandler(),
-		EnableEpochsHandler: pcf.coreData.EnableEpochsHandler(),
-		GuardianChecker:     pcf.bootstrapComponents.GuardedAccountHandler(),
-		TxVersionChecker:    pcf.coreData.TxVersionChecker(),
-		TxLogsProcessor:     pcf.txLogsProcessor,
+		AccountAuthorizer:          accountAuthorizer,
+		AccountAuthenticationEpoch: vmFactory.BlockChainHookImpl().CurrentEpoch,
+		Accounts:                   pcf.state.AccountsAdapter(),
+		Hasher:                     pcf.coreData.Hasher(),
+		PubkeyConv:                 pcf.coreData.AddressPubKeyConverter(),
+		Marshalizer:                pcf.coreData.InternalMarshalizer(),
+		SignMarshalizer:            pcf.coreData.TxMarshalizer(),
+		ShardCoordinator:           pcf.bootstrapComponents.ShardCoordinator(),
+		ScProcessor:                scProcessorProxy,
+		TxFeeHandler:               txFeeHandler,
+		TxTypeHandler:              txTypeHandler,
+		EconomicsFee:               executionFees,
+		ReceiptForwarder:           receiptTxInterim,
+		BadTxForwarder:             badTxInterim,
+		ArgsParser:                 argsParser,
+		ScrForwarder:               scForwarder,
+		EnableRoundsHandler:        pcf.coreData.EnableRoundsHandler(),
+		EnableEpochsHandler:        pcf.coreData.EnableEpochsHandler(),
+		GuardianChecker:            pcf.bootstrapComponents.GuardedAccountHandler(),
+		TxVersionChecker:           pcf.coreData.TxVersionChecker(),
+		TxLogsProcessor:            pcf.txLogsProcessor,
 	}
 	transactionProcessor, err := transaction.NewTxProcessor(argsNewTxProcessor)
 	if err != nil {

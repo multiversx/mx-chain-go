@@ -3,11 +3,13 @@ package common
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-go/config"
 	p2pConfig "github.com/multiversx/mx-chain-go/p2p/config"
+	"github.com/pelletier/go-toml"
 )
 
 // LoadP2PConfig returns a P2PConfig by reading the config file provided
@@ -127,9 +129,33 @@ func LoadGasScheduleConfig(filepath string) (map[string]map[string]uint64, error
 // LoadEpochConfig returns an EpochConfig by reading from the provided config file
 func LoadEpochConfig(filepath string) (*config.EpochConfig, error) {
 	cfg := &config.EpochConfig{}
-	err := core.LoadTomlFile(cfg, filepath)
+	tree, err := toml.LoadFile(filepath)
 	if err != nil {
 		return nil, err
+	}
+	for _, field := range []string{"AccountKeyRegistrationEnableEpoch", "AccountConfiguredKeyEnforceEpoch"} {
+		value, ok := tree.GetPath([]string{"EnableEpochs", field}).(int64)
+		if !ok || value < 0 || value > math.MaxUint32 {
+			return nil, fmt.Errorf("missing or invalid EnableEpochs.%s", field)
+		}
+	}
+	entries, ok := tree.GetPath([]string{"EnableEpochs", "AccountSignatureSchemesByEpoch"}).([]*toml.Tree)
+	if !ok || len(entries) == 0 || len(entries) > config.MaxAccountSignatureSchedules {
+		return nil, fmt.Errorf("missing or invalid EnableEpochs.AccountSignatureSchemesByEpoch")
+	}
+	for i, entry := range entries {
+		epoch, valid := entry.Get("EnableEpoch").(int64)
+		if !valid || epoch < 0 || epoch > math.MaxUint32 || !entry.Has("Schemes") {
+			return nil, fmt.Errorf("missing or invalid account scheme schedule entry %d", i)
+		}
+	}
+	if err = tree.Unmarshal(cfg); err != nil {
+		return nil, err
+	}
+	for _, entry := range cfg.EnableEpochs.AccountSignatureSchemesByEpoch {
+		if len(entry.Schemes) > config.MaxAccountSchemesPerEpoch {
+			return nil, fmt.Errorf("too many account schemes at epoch %d", entry.EnableEpoch)
+		}
 	}
 
 	return cfg, nil

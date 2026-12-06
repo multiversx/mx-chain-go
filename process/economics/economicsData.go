@@ -2,6 +2,7 @@ package economics
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"sync"
 
@@ -26,6 +27,7 @@ var log = logger.GetOrCreate("process/economics")
 
 // economicsData will store information about economics
 type economicsData struct {
+	accountAuthenticationEpoch func() uint32
 	*gasConfigHandler
 	*rewardsConfigHandler
 	*globalSettingsHandler
@@ -67,6 +69,7 @@ func NewEconomicsData(args ArgsNewEconomicsData) (*economicsData, error) {
 	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
 		common.GasPriceModifierFlag,
 		common.PenalizedTooMuchGasFlag,
+		common.AccountKeyRegistrationFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -232,7 +235,7 @@ func (ed *economicsData) GasPerDataByte() uint64 {
 
 // ComputeMoveBalanceFee computes the provided transaction's fee
 func (ed *economicsData) ComputeMoveBalanceFee(tx data.TransactionWithFeeHandler) *big.Int {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeMoveBalanceFeeInEpoch(tx, currentEpoch)
 }
 
@@ -247,7 +250,7 @@ func (ed *economicsData) ComputeMoveBalanceFeeInEpoch(tx data.TransactionWithFee
 
 // ComputeFeeForProcessing will compute the fee using the gas price modifier, the gas to use and the actual gas price
 func (ed *economicsData) ComputeFeeForProcessing(tx data.TransactionWithFeeHandler, gasToUse uint64) *big.Int {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeFeeForProcessingInEpoch(tx, gasToUse, currentEpoch)
 }
 
@@ -259,7 +262,7 @@ func (ed *economicsData) ComputeFeeForProcessingInEpoch(tx data.TransactionWithF
 
 // GasPriceForProcessing computes the price for the gas in addition to balance movement and data
 func (ed *economicsData) GasPriceForProcessing(tx data.TransactionWithFeeHandler) uint64 {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.GasPriceForProcessingInEpoch(tx, currentEpoch)
 }
 
@@ -280,7 +283,7 @@ func isSmartContractResult(tx data.TransactionWithFeeHandler) bool {
 
 // ComputeTxFee computes the provided transaction's fee using enable from epoch approach
 func (ed *economicsData) ComputeTxFee(tx data.TransactionWithFeeHandler) *big.Int {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeTxFeeInEpoch(tx, currentEpoch)
 }
 
@@ -311,7 +314,7 @@ func (ed *economicsData) ComputeTxFeeInEpoch(tx data.TransactionWithFeeHandler, 
 
 // SplitTxGasInCategories returns the gas split per categories
 func (ed *economicsData) SplitTxGasInCategories(tx data.TransactionWithFeeHandler) (gasLimitMove, gasLimitProcess uint64) {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.SplitTxGasInCategoriesInEpoch(tx, currentEpoch)
 }
 
@@ -333,7 +336,7 @@ func (ed *economicsData) SplitTxGasInCategoriesInEpoch(tx data.TransactionWithFe
 
 // CheckValidityTxValues checks if the provided transaction is economically correct
 func (ed *economicsData) CheckValidityTxValues(tx data.TransactionWithFeeHandler) error {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.CheckValidityTxValuesInEpoch(tx, currentEpoch)
 }
 
@@ -344,7 +347,10 @@ func (ed *economicsData) CheckValidityTxValuesInEpoch(tx data.TransactionWithFee
 	}
 
 	if !isSmartContractResult(tx) {
-		requiredGasLimit := ed.ComputeGasLimitInEpoch(tx, epoch)
+		requiredGasLimit, err := ed.computeGasLimitInEpoch(tx, epoch)
+		if err != nil {
+			return err
+		}
 		if tx.GetGasLimit() < requiredGasLimit {
 			return process.ErrInsufficientGasLimitInTx
 		}
@@ -496,12 +502,23 @@ func (ed *economicsData) RewardsTopUpFactorInEpoch(epoch uint32) float64 {
 
 // ComputeGasLimit returns the gas limit need by the provided transaction in order to be executed
 func (ed *economicsData) ComputeGasLimit(tx data.TransactionWithFeeHandler) uint64 {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeGasLimitInEpoch(tx, currentEpoch)
 }
 
 // ComputeGasLimitInEpoch returns the gas limit needed by the provided transaction in order to be executed in a specific epoch
 func (ed *economicsData) ComputeGasLimitInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) uint64 {
+	gasLimit, err := ed.computeGasLimitInEpoch(tx, epoch)
+	if err != nil {
+		return math.MaxUint64
+	}
+	return gasLimit
+}
+
+func (ed *economicsData) computeGasLimitInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (uint64, error) {
+	if txInstance, ok := tx.(*transaction.Transaction); ok && txInstance.Authentication != nil {
+		return ed.accountAuthenticationGasLimit(txInstance, epoch)
+	}
 	gasLimit := ed.getMinGasLimit(epoch)
 
 	dataLen := uint64(len(tx.GetData()))
@@ -515,12 +532,12 @@ func (ed *economicsData) ComputeGasLimitInEpoch(tx data.TransactionWithFeeHandle
 		gasLimit += ed.getExtraGasLimitRelayedTx(txInstance, epoch)
 	}
 
-	return gasLimit
+	return gasLimit, nil
 }
 
 // ComputeGasUsedAndFeeBasedOnRefundValue will compute gas used value and transaction fee using refund value from a SCR
 func (ed *economicsData) ComputeGasUsedAndFeeBasedOnRefundValue(tx data.TransactionWithFeeHandler, refundValue *big.Int) (uint64, *big.Int) {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeGasUsedAndFeeBasedOnRefundValueInEpoch(tx, refundValue, currentEpoch)
 }
 
@@ -557,7 +574,7 @@ func (ed *economicsData) ComputeGasUsedAndFeeBasedOnRefundValueInEpoch(tx data.T
 
 // ComputeTxFeeBasedOnGasUsed will compute transaction fee
 func (ed *economicsData) ComputeTxFeeBasedOnGasUsed(tx data.TransactionWithFeeHandler, gasUsed uint64) *big.Int {
-	currenEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currenEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeTxFeeBasedOnGasUsedInEpoch(tx, gasUsed, currenEpoch)
 }
 
@@ -587,7 +604,7 @@ func (ed *economicsData) EpochConfirmed(epoch uint32, _ uint64) {
 
 // ComputeGasLimitBasedOnBalance will compute gas limit for the given transaction based on the balance
 func (ed *economicsData) ComputeGasLimitBasedOnBalance(tx data.TransactionWithFeeHandler, balance *big.Int) (uint64, error) {
-	currentEpoch := ed.enableEpochsHandler.GetCurrentEpoch()
+	currentEpoch := ed.epochForTransaction(tx)
 	return ed.ComputeGasLimitBasedOnBalanceInEpoch(tx, balance, currentEpoch)
 }
 
