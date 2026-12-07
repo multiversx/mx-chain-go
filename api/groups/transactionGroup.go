@@ -2,9 +2,12 @@ package groups
 
 import (
 	"encoding/hex"
+	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +32,11 @@ const (
 	sendMultipleTransactionsEndpoint = "/transaction/send-multiple"
 	getTransactionEndpoint           = "/transaction/:hash"
 	getScrsByTxHashEndpoint          = "/transaction/scrs-by-tx-hash/:txhash"
+	costEndpoint                     = "/transaction/cost"
+	getTransactionsPoolEndpoint      = "/transaction/pool"
+	getTransactionsPoolFullEndpoint  = "/transaction/pool/full"
+	getSelectedTransactionsEndpoint  = "/transaction/pool/simulate-selection"
+	getVirtualNonceEndpoint          = "/transaction/pool/:address/virtual-nonce"
 	sendTransactionPath              = "/send"
 	simulateTransactionPath          = "/simulate"
 	simulateSCRCostPath              = "/cost-scr"
@@ -50,6 +58,9 @@ const (
 	queryParameterWithSender  = "withSender"
 	queryParameterWithRelayer = "withRelayer"
 	queryParameterWithNonce   = "withNonce"
+
+	jsonContentType       = "application/json; charset=utf-8"
+	txPoolResponseMaxWait = 2 * time.Second
 )
 
 // transactionFacadeHandler defines the methods to be implemented by a facade for transaction requests
@@ -76,19 +87,29 @@ type transactionFacadeHandler interface {
 
 type transactionGroup struct {
 	*baseGroup
-	facade    transactionFacadeHandler
-	mutFacade sync.RWMutex
+	facade             transactionFacadeHandler
+	mutFacade          sync.RWMutex
+	txPoolResponses    *txPoolResponseSharer
+	sendMultipleLimits SendMultipleLimits
+}
+
+// SendMultipleLimits holds the limits applied to a single send-multiple request; 0 means unlimited
+type SendMultipleLimits struct {
+	MaxTransactions uint32
+	MaxBodyBytes    uint32
 }
 
 // NewTransactionGroup returns a new instance of transactionGroup
-func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, error) {
+func NewTransactionGroup(facade transactionFacadeHandler, sendMultipleLimits SendMultipleLimits) (*transactionGroup, error) {
 	if check.IfNil(facade) {
 		return nil, fmt.Errorf("%w for transaction group", errors.ErrNilFacadeHandler)
 	}
 
 	tg := &transactionGroup{
-		facade:    facade,
-		baseGroup: &baseGroup{},
+		facade:             facade,
+		baseGroup:          &baseGroup{},
+		txPoolResponses:    newTxPoolResponseSharer(txPoolResponseMaxWait),
+		sendMultipleLimits: sendMultipleLimits,
 	}
 
 	endpoints := []*shared.EndpointHandlerData{
@@ -135,6 +156,14 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Path:    costPath,
 			Method:  http.MethodPost,
 			Handler: tg.computeTransactionGasLimit,
+			AdditionalMiddlewares: []shared.AdditionalMiddleware{
+				{
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(costEndpoint, func() interface{} {
+						return tg.getFacade()
+					}),
+					Position: shared.Before,
+				},
+			},
 		},
 		{
 			Path:    getTransactionsPool,
@@ -142,7 +171,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.getTransactionsPool,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getTransactionPath, func() interface{} {
+					Middleware: middleware.CreateRequestThrottlerFromFacade(getTransactionsPoolThrottlerName, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -155,7 +184,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.simulateTransactionsSelection,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getSelectedTransactionsPath, func() interface{} {
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(getSelectedTransactionsEndpoint, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -168,7 +197,7 @@ func NewTransactionGroup(facade transactionFacadeHandler) (*transactionGroup, er
 			Handler: tg.getVirtualNonceByAddress,
 			AdditionalMiddlewares: []shared.AdditionalMiddleware{
 				{
-					Middleware: middleware.CreateEndpointThrottlerFromFacade(getVirtualNoncePath, func() interface{} {
+					Middleware: middleware.CreateEndpointThrottlerFromFacade(getVirtualNonceEndpoint, func() interface{} {
 						return tg.getFacade()
 					}),
 					Position: shared.Before,
@@ -231,22 +260,14 @@ type TxResponse struct {
 }
 
 func (tg *transactionGroup) simulateSCR(c *gin.Context) {
-	var scr = smartContractResult.SmartContractResult{}
-	err := c.ShouldBindJSON(&scr)
+	scr, err := decodeSCRCostRequest(c)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
 	start := time.Now()
-	executionResults, err := tg.getFacade().SimulateSCRExecutionCost(&scr)
+	executionResults, err := tg.getFacade().SimulateSCRExecutionCost(scr)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: SimulateSCRExecution")
 	if err != nil {
 		c.JSON(
@@ -275,14 +296,7 @@ func (tg *transactionGroup) simulateTransaction(c *gin.Context) {
 	var ftx = transaction.FrontendTransaction{}
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -358,14 +372,7 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 	var ftx = transaction.FrontendTransaction{}
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -425,17 +432,12 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 
 // sendMultipleTransactions will receive a number of transactions and will propagate them for processing
 func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
-	var ftxs []transaction.FrontendTransaction
-	err := c.ShouldBindJSON(&ftxs)
+	if tg.sendMultipleLimits.MaxBodyBytes > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, int64(tg.sendMultipleLimits.MaxBodyBytes))
+	}
+	ftxs, err := decodeSendMultipleTransactions(c.Request.Body, tg.sendMultipleLimits.MaxTransactions)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -638,14 +640,7 @@ func (tg *transactionGroup) computeTransactionGasLimit(c *gin.Context) {
 	var ftx transaction.FrontendTransaction
 	err := c.ShouldBindJSON(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 
@@ -753,9 +748,31 @@ func (tg *transactionGroup) extractQueryParameters(c *gin.Context) (string, stri
 
 // getTxPool returns the fields for all txs in pool
 func (tg *transactionGroup) getTxPool(fields string, c *gin.Context) {
-	start := time.Now()
-	txPool, err := tg.getFacade().GetTransactionsPool(fields)
-	logging.LogAPIActionDurationIfNeeded(start, "API call: GetTransactionsPool")
+	response, err := tg.txPoolResponses.get(c.Request.Context(), strings.ToLower(fields), func() ([]byte, error) {
+		start := time.Now()
+		txPool, err := tg.getFacade().GetTransactionsPool(fields)
+		logging.LogAPIActionDurationIfNeeded(start, "API call: GetTransactionsPool")
+		if err != nil {
+			return nil, err
+		}
+
+		return json.Marshal(shared.GenericAPIResponse{
+			Data:  gin.H{"txPool": txPool},
+			Error: "",
+			Code:  shared.ReturnCodeSuccess,
+		})
+	})
+	if stderrors.Is(err, errors.ErrTooManyRequests) {
+		c.JSON(
+			http.StatusTooManyRequests,
+			shared.GenericAPIResponse{
+				Data:  nil,
+				Error: fmt.Sprintf("%s for endpoint %s", errors.ErrTooManyRequests.Error(), getTransactionsPoolFullEndpoint),
+				Code:  shared.ReturnCodeSystemBusy,
+			},
+		)
+		return
+	}
 	if err != nil {
 		c.JSON(
 			http.StatusInternalServerError,
@@ -768,14 +785,15 @@ func (tg *transactionGroup) getTxPool(fields string, c *gin.Context) {
 		return
 	}
 
-	c.JSON(
-		http.StatusOK,
-		shared.GenericAPIResponse{
-			Data:  gin.H{"txPool": txPool},
-			Error: "",
-			Code:  shared.ReturnCodeSuccess,
-		},
-	)
+	c.Data(http.StatusOK, jsonContentType, response)
+}
+
+func getTransactionsPoolThrottlerName(c *gin.Context) string {
+	if getQueryParameterSender(c) == "" {
+		return getTransactionsPoolFullEndpoint
+	}
+
+	return getTransactionsPoolEndpoint
 }
 
 // getTxPoolForSender returns the fields for all txs in pool for the sender

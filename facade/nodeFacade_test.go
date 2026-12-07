@@ -1497,6 +1497,55 @@ func TestNodeFacade_ExecuteSCQuery(t *testing.T) {
 		require.Equal(t, expectedBalance, outputAccount.Balance)
 		require.Equal(t, hex.EncodeToString(expectedAddress), outputAccount.Address)
 	})
+	t.Run("too many arguments should error", func(t *testing.T) {
+		t.Parallel()
+
+		arg := createMockArguments()
+		arg.WsAntifloodConfig.VMQueryMaxNumArgs = 5
+		nf, _ := NewNodeFacade(arg)
+
+		args := make([][]byte, 6)
+		for i := range args {
+			args[i] = []byte(fmt.Sprintf("arg%d", i))
+		}
+		query := &process.SCQuery{
+			Arguments: args,
+		}
+
+		_, _, err := nf.ExecuteSCQuery(query)
+		require.ErrorIs(t, err, ErrTooManyArguments)
+	})
+	t.Run("arguments within limit and unlimited should work", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		arg := createMockArguments()
+		arg.WsAntifloodConfig.VMQueryMaxNumArgs = 5
+		arg.ApiResolver = &mock.ApiResolverStub{
+			ExecuteSCQueryHandler: func(query *process.SCQuery) (*vmcommon.VMOutput, common.BlockInfo, error) {
+				calls++
+				return &vmcommon.VMOutput{}, nil, nil
+			},
+		}
+		nf, _ := NewNodeFacade(arg)
+
+		// Exact boundary (5 <= 5) succeeds
+		_, _, err := nf.ExecuteSCQuery(&process.SCQuery{Arguments: make([][]byte, 5)})
+		require.NoError(t, err)
+
+		// Nil query with non-zero limit passes through without panic
+		_, _, err = nf.ExecuteSCQuery(nil)
+		require.NoError(t, err)
+
+		// VMQueryMaxNumArgs == 0 (unlimited) allows arbitrary argument counts
+		argUnlimited := createMockArguments()
+		argUnlimited.WsAntifloodConfig.VMQueryMaxNumArgs = 0
+		argUnlimited.ApiResolver = arg.ApiResolver
+		nfUnlimited, _ := NewNodeFacade(argUnlimited)
+		_, _, err = nfUnlimited.ExecuteSCQuery(&process.SCQuery{Arguments: make([][]byte, 50)})
+		require.NoError(t, err)
+		require.Equal(t, 3, calls)
+	})
 }
 
 func TestNodeFacade_GetBlockByRoundShouldWork(t *testing.T) {

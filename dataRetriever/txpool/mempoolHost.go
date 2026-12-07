@@ -2,6 +2,7 @@ package txpool
 
 import (
 	"bytes"
+	"math"
 	"math/big"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -13,6 +14,33 @@ import (
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/multiversx/mx-chain-vm-common-go/parsers"
 )
+
+// mempoolEnableEpochsHandler enables only FixRawHooksCopyGasLimitsFlag for mempool-local
+// built-in call argument and ESDT transfer parsing; all other flags are reported undefined.
+type mempoolEnableEpochsHandler struct{}
+
+func (h *mempoolEnableEpochsHandler) IsFlagDefined(flag core.EnableEpochFlag) bool {
+	return flag == vmcommon.FixRawHooksCopyGasLimitsFlag
+}
+
+func (h *mempoolEnableEpochsHandler) IsFlagEnabled(flag core.EnableEpochFlag) bool {
+	return flag == vmcommon.FixRawHooksCopyGasLimitsFlag
+}
+
+func (h *mempoolEnableEpochsHandler) IsFlagEnabledInEpoch(flag core.EnableEpochFlag, _ uint32) bool {
+	return flag == vmcommon.FixRawHooksCopyGasLimitsFlag
+}
+
+func (h *mempoolEnableEpochsHandler) GetActivationEpoch(flag core.EnableEpochFlag) uint32 {
+	if flag == vmcommon.FixRawHooksCopyGasLimitsFlag {
+		return 0
+	}
+	return math.MaxUint32
+}
+
+func (h *mempoolEnableEpochsHandler) IsInterfaceNil() bool {
+	return h == nil
+}
 
 type argsMempoolHost struct {
 	txGasHandler txGasHandler
@@ -35,7 +63,7 @@ func newMempoolHost(args argsMempoolHost) (*mempoolHost, error) {
 
 	argsParser := parsers.NewCallArgsParser()
 
-	esdtTransferParser, err := parsers.NewESDTTransferParser(args.marshalizer)
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(args.marshalizer, &mempoolEnableEpochsHandler{})
 	if err != nil {
 		return nil, err
 	}

@@ -5603,6 +5603,64 @@ func TestDelegationSystemSC_ChangeOwner_BlockedDuringActiveGovernanceVote(t *tes
 	assert.Equal(t, vmcommon.Ok, retCode)
 }
 
+func TestDelegationSystemSC_ChangeOwner_CorruptGovernanceData(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	epochHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	epochHandler.AddActiveFlags(common.ChangeDelegationOwnerFlag, common.FixCorrectSmallIntAndGasLimitsFlag)
+
+	account := &stateMock.AccountWrapMock{}
+	argsVmContext := VMContextArgs{
+		BlockChainHook:      &mock.BlockChainHookStub{},
+		CryptoHook:          hooks.NewVMCryptoHook(),
+		InputParser:         &mock.ArgumentParserMock{},
+		ValidatorAccountsDB: &stateMock.AccountsStub{},
+		UserAccountsDB: &stateMock.AccountsStub{
+			LoadAccountCalled: func(container []byte) (vmcommon.AccountHandler, error) {
+				return account, nil
+			},
+		},
+		ChanceComputer:      &mock.RaterMock{},
+		EnableEpochsHandler: args.EnableEpochsHandler,
+	}
+	eei, err := NewVMContext(argsVmContext)
+	require.Nil(t, err)
+
+	ownerAddress := bytes.Repeat([]byte{1}, 32)
+	newOwnerAddress := bytes.Repeat([]byte{2}, 32)
+	scAddress := bytes.Repeat([]byte{3}, 32)
+	eei.SetSCAddress(scAddress)
+
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = ownerAddress
+	marshalledData, _ := args.Marshalizer.Marshal(&DelegatorData{RewardsCheckpoint: 10})
+	delegationsMap[string(ownerAddress)] = marshalledData
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+
+	d, _ := NewDelegationSystemSC(args)
+	eei.SetStorageForAddress(d.governanceSCAddr, ownerAddress, []byte("corrupt-vote-list"))
+
+	vmInput := CreateVmContractCallInput()
+	vmInput.Function = "changeOwner"
+	vmInput.CallerAddr = ownerAddress
+	vmInput.RecipientAddr = scAddress
+	vmInput.CallValue = big.NewInt(0)
+	vmInput.Arguments = [][]byte{newOwnerAddress}
+
+	// Flag enabled -> unmarshal error returns UserError
+	epochHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	retCode := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, retCode)
+
+	// Flag disabled -> preserves legacy swallow-as-false behavior
+	epochHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	retCode = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, retCode)
+}
+
 func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) {
 	t.Parallel()
 
@@ -5659,7 +5717,8 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	govVotesData, _ := args.Marshalizer.Marshal(onGoingList)
 	eei.SetStorageForAddress(govAddr, ownerAddress, govVotesData)
 
-	hasActive := d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err := hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, ownerAddress)
+	assert.Nil(t, err)
 	assert.False(t, hasActive)
 
 	// Now add an active proposal for the last nonce (150)
@@ -5673,7 +5732,8 @@ func TestDelegationSystemSC_ChangeOwner_GovernanceVoteScanBounded(t *testing.T) 
 	})
 	eei.SetStorageForAddress(govAddr, propKey, propData)
 
-	hasActive = d.hasActiveGovernanceVote(ownerAddress)
+	hasActive, err = hasActiveGovernanceVote(d.eei, d.marshalizer, d.governanceSCAddr, ownerAddress)
+	assert.Nil(t, err)
 	assert.True(t, hasActive)
 }
 
@@ -5744,4 +5804,313 @@ func TestDelegationSystemSC_ChangeOwner_EmitsUnDelegateLogsForPendingUnstakedFun
 		}
 	}
 	assert.Equal(t, 2, unDelegateLogsCount)
+}
+
+func TestDelegation_AddNodes_ResourceLimits(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = []byte("owner")
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+	d, _ := NewDelegationSystemSC(args)
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	status := &DelegationContractStatus{
+		NotStakedKeys: make([]*NodesData, 1999),
+	}
+	for i := 0; i < 1999; i++ {
+		status.NotStakedKeys[i] = &NodesData{
+			BLSKey:    []byte(fmt.Sprintf("blsKey_%d", i)),
+			SignedMsg: []byte("sig"),
+		}
+	}
+	_ = d.saveDelegationStatus(status)
+
+	// 1. With flag enabled, adding 1 node brings total to 2000 (allowed)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	vmInput := getDefaultVmInputForFunc("addNodes", [][]byte{[]byte("newBlsKey_2000"), []byte("sig")})
+	eei.gasRemaining = 100000000
+	output := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+
+	// 2. With flag enabled, adding 1 more node brings total to 2001 (exceeds 2000 -> rejected)
+	vmInput = getDefaultVmInputForFunc("addNodes", [][]byte{[]byte("newBlsKey_2001"), []byte("sig")})
+	eei.gasRemaining = 100000000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, output)
+	assert.Equal(t, vm.ErrMaxNodesLimitReached.Error(), eei.returnMessage)
+
+	// 3. With flag disabled, adding 1 more node is allowed
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+}
+
+func TestDelegation_CorrectNodesStatus_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	d, eei := createDelegationContractAndEEI()
+	enableEpochsHandler, _ := d.enableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.AddTokensToDelegationFlag)
+
+	numNodes := 150
+	stakedKeys := make([]*NodesData, numNodes)
+	for i := 0; i < numNodes; i++ {
+		blsKey := []byte(fmt.Sprintf("node_%d", i))
+		stakedKeys[i] = &NodesData{BLSKey: blsKey}
+
+		stakedData := &StakedDataV2_0{Staked: true}
+		marshaledStakedData, _ := d.marshalizer.Marshal(stakedData)
+		eei.SetStorageForAddress(d.stakingSCAddr, blsKey, marshaledStakedData)
+	}
+	_ = d.saveDelegationStatus(&DelegationContractStatus{
+		StakedKeys: stakedKeys,
+	})
+
+	vmInput := getDefaultVmInputForFunc("correctNodesStatus", nil)
+	vmInput.CallValue.SetUint64(0)
+
+	validatorData := &ValidatorDataV2{BlsPubKeys: [][]byte{}}
+	marshaledValData, _ := d.marshalizer.Marshal(validatorData)
+	eei.SetStorageForAddress(d.validatorSCAddr, vmInput.RecipientAddr, marshaledValData)
+
+	d.gasCost.MetaChainSystemSCsCost.GetAllNodeStates = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// 150 nodes: GetAllNodeStates (1000) + (150 - 100) * 100 = 6000
+	eei.gasRemaining = 5999
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	eei.gasRemaining = 6000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only 1000
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegation_GetAllNodeStates_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	args.Eei = eei
+	d, _ := NewDelegationSystemSC(args)
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	numNodes := 150
+	nodes := make([]*NodesData, numNodes)
+	for i := 0; i < numNodes; i++ {
+		nodes[i] = &NodesData{BLSKey: []byte(fmt.Sprintf("bls_%d", i))}
+	}
+	_ = d.saveDelegationStatus(&DelegationContractStatus{
+		StakedKeys: nodes,
+	})
+
+	d.gasCost.MetaChainSystemSCsCost.DelegationOps = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// Base gas: 1000. Extra gas: 50 * 100 = 5000. Total = 6000.
+	vmInput := getDefaultVmInputForFunc("getAllNodeStates", [][]byte{})
+	eei.gasRemaining = 5999
+	output := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, output)
+
+	eei.gasRemaining = 6000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only charges 1000
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	output = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, output)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegation_ComputeRewards_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	d, eei := createDelegationContractAndEEI()
+	enableEpochsHandler, _ := d.enableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	delegatorAddr := bytes.Repeat([]byte("d"), 32)
+	fundKey := []byte{1}
+	_ = d.saveFund(fundKey, &Fund{Value: big.NewInt(1000)})
+
+	// 150 elapsed epochs (0..149)
+	eei.blockChainHook = &mock.BlockChainHookStub{
+		CurrentEpochCalled: func() uint32 {
+			return 149
+		},
+	}
+
+	_ = d.saveDelegatorData(delegatorAddr, &DelegatorData{
+		ActiveFund:        fundKey,
+		RewardsCheckpoint: 0,
+		UnClaimedRewards:  big.NewInt(0),
+	})
+
+	d.gasCost.MetaChainSystemSCsCost.DelegationOps = 1000
+	d.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getClaimableRewards", [][]byte{delegatorAddr})
+
+	// Insufficient gas: 5999 -> UserError (with not enough gas error message)
+	eei.gasRemaining = 5999
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.True(t, strings.Contains(eei.returnMessage, vm.ErrNotEnoughGas.Error()))
+
+	// Sufficient gas: 6000 -> Ok
+	eei.gasRemaining = 6000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// With flag disabled: only charges DelegationOps (1000)
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.gasRemaining = 1000
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestDelegationSystemSC_AddNodes_BLSKeysLimitsAndFailFast(t *testing.T) {
+	t.Parallel()
+
+	ownerAddress := []byte("ownerAddr")
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	delegationsMap := map[string][]byte{}
+	delegationsMap[ownerKey] = ownerAddress
+	eei.storageUpdate[string(eei.scAddress)] = delegationsMap
+	args.Eei = eei
+
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	verifyCallCount := 0
+	sigVerifier := &mock.MessageSignVerifierMock{}
+	sigVerifier.VerifyCalled = func(message []byte, signedMessage []byte, pubKey []byte) error {
+		verifyCallCount++
+		if string(pubKey) == "badKey" {
+			return errors.New("bad sig")
+		}
+		return nil
+	}
+	args.SigVerifier = sigVerifier
+
+	d, _ := NewDelegationSystemSC(args)
+
+	// 1. More than MaxBLSKeysPerCall (101 keys = 202 args) should be rejected
+	tooManyArgs := make([][]byte, 0, 2*(MaxBLSKeysPerCall+1))
+	for i := 0; i <= MaxBLSKeysPerCall; i++ {
+		tooManyArgs = append(tooManyArgs, []byte(fmt.Sprintf("key_%d", i)), []byte(fmt.Sprintf("sig_%d", i)))
+	}
+	vmInput := getDefaultVmInputForFunc("addNodes", tooManyArgs)
+	vmInput.CallerAddr = ownerAddress
+	eei.gasRemaining = 1000000000
+
+	ret := d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Contains(t, eei.returnMessage, "too many BLS keys in a single call")
+
+	// 2. Fail-fast verification: 3 keys where 1st is badKey
+	// Under FixSystemSCsResourceLimitsFlag, verification should stop after the first failed verification
+	verifyCallCount = 0
+	argsFailFast := [][]byte{
+		[]byte("badKey"), []byte("sig0"),
+		[]byte("goodKey1"), []byte("sig1"),
+		[]byte("goodKey2"), []byte("sig2"),
+	}
+	vmInput = getDefaultVmInputForFunc("addNodes", argsFailFast)
+	vmInput.CallerAddr = ownerAddress
+	eei.returnMessage = ""
+
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Contains(t, eei.returnMessage, vm.ErrInvalidBLSKeys.Error())
+	assert.Equal(t, 1, verifyCallCount)
+
+	// 3. With flag disabled: does not fail fast, checks all keys
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	verifyCallCount = 0
+	eei.returnMessage = ""
+	ret = d.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Equal(t, 3, verifyCallCount)
+}
+
+func TestDelegation_UpdateDelegationStatusFromValidatorData_MaxNodesLimit(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForDelegation()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+
+	d, err := NewDelegationSystemSC(args)
+	require.NoError(t, err)
+
+	seedKeys := func(count int, prefix string) [][]byte {
+		keys := make([][]byte, count)
+		for i := 0; i < count; i++ {
+			blsKey := []byte(fmt.Sprintf("%s_%d", prefix, i))
+			keys[i] = blsKey
+			stakedData, _ := d.marshalizer.Marshal(&StakedDataV2_0{Staked: true})
+			eei.SetStorageForAddress(d.stakingSCAddr, blsKey, stakedData)
+		}
+		return keys
+	}
+
+	buildStatusWithNotStaked := func(count int) *DelegationContractStatus {
+		dStatus := createNewDelegationContractStatus()
+		dStatus.NotStakedKeys = make([]*NodesData, count)
+		for i := 0; i < count; i++ {
+			dStatus.NotStakedKeys[i] = &NodesData{
+				BLSKey: []byte(fmt.Sprintf("existing_%d", i)),
+			}
+		}
+		return dStatus
+	}
+
+	threeNewKeys := seedKeys(3, "val")
+	twoNewKeys := threeNewKeys[:2]
+
+	// 1. Flag enabled: 1998 + 3 = 2001 > 2000 -> rejected before reading stakingSC
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	dStatus := buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: threeNewKeys}, dStatus)
+	assert.Equal(t, vm.ErrMaxNodesLimitReached, err)
+	assert.Empty(t, dStatus.StakedKeys)
+
+	// 2. Flag enabled: 1998 + 2 = 2000 == cap -> succeeds
+	dStatus = buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: twoNewKeys}, dStatus)
+	assert.NoError(t, err)
+	assert.Len(t, dStatus.StakedKeys, 2)
+
+	// 3. Flag disabled: 1998 + 3 = 2001 allowed for historical compatibility
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	dStatus = buildStatusWithNotStaked(MaxTotalNodesPerDelegationContract - 2)
+	err = d.updateDelegationStatusFromValidatorData(&ValidatorDataV2{BlsPubKeys: threeNewKeys}, dStatus)
+	assert.NoError(t, err)
+	assert.Len(t, dStatus.StakedKeys, 3)
 }

@@ -326,6 +326,9 @@ type StoragePruningConfig struct {
 	NumActivePersisters                  uint64
 	AssumedPeersNumActivePersisters      uint32
 	FullArchiveNumActivePersisters       uint32
+	FullHistoryMaxConcurrentColdOpens    uint32
+	FullHistoryColdOpensPerSecond        uint32
+	FullHistoryColdOpensBurst            uint32
 }
 
 // HeaderBodyCacheConfig will hold settings related with header body cache
@@ -541,8 +544,15 @@ type WebServerAntifloodConfig struct {
 	SameSourceResetIntervalInSec       uint32
 	TrieOperationsDeadlineMilliseconds uint32
 	GetAddressesBulkMaxSize            uint32
+	MaxNumTxsInPoolResponse            uint32
+	MaxBytesInPoolResponse             uint64
+	VMQueryMaxNumArgs                  uint32
+	MaxRequestBodySizeInBytes          uint32
+	MaxTransactionsPerSendMultiple     uint32
+	MaxSendMultipleBodyBytes           uint32
 	VmQueryDelayAfterStartInSec        uint32
 	EndpointsThrottlers                []EndpointsThrottlersConfig
+	TransferLimits                     TransferLimitsConfig
 }
 
 // BlackListConfig will hold the p2p peer black list threshold values

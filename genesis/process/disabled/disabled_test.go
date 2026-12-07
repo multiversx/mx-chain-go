@@ -209,7 +209,6 @@ func TestRequestHandler(t *testing.T) {
 	handler.RequestStartOfEpochMetaBlock(0)
 	require.Equal(t, time.Second, handler.RequestInterval())
 	require.Nil(t, handler.SetNumPeersToQuery("", 0, 0))
-	handler.RequestTrieNode([]byte{}, "", 0)
 	require.Equal(t, make([]byte, 0), handler.CreateTrieNodeIdentifier([]byte{}, 0))
 	handler.RequestPeerAuthenticationsByHashes(0, [][]byte{})
 	handler.RequestValidatorInfo([]byte{})

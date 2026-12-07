@@ -1320,7 +1320,7 @@ func createMiniBlocksForNodesMap(
 			shardValidatorInfoHash, _ := core.CalculateHash(marshaller, hasher, shardValidatorInfo)
 
 			miniBlock.TxHashes = append(miniBlock.TxHashes, shardValidatorInfoHash)
-			validatorInfoCacher.AddValidatorInfo(shardValidatorInfoHash, shardValidatorInfo)
+			validatorInfoCacher.AddValidatorInfo(shardValidatorInfoHash, shardValidatorInfo, 0)
 		}
 		miniBlocks = append(miniBlocks, miniBlock)
 	}

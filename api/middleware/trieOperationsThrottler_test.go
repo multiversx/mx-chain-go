@@ -248,7 +248,7 @@ func TestTrieRejectionKeepsDeadlinesThroughFlush(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.GreaterOrEqual(t, checks, 2)
 	require.True(t, w.Flushed)
-	require.True(t, w.readDeadline.IsZero())
+	require.False(t, w.readDeadline.IsZero())
 	require.True(t, w.writeDeadline.IsZero())
 	require.Len(t, limiter.slots, 1)
 }

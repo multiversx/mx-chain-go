@@ -574,3 +574,44 @@ func TestTxTypeHandler_ComputeTransactionTypeForSCRCallBack(t *testing.T) {
 	assert.Equal(t, process.SCInvoking, txTypeCross)
 	assert.False(t, isRelayedV3)
 }
+
+func TestTxTypeHandler_MultiTransferUint64DestWithEnableEpochs(t *testing.T) {
+	t.Parallel()
+
+	sender := bytes.Repeat([]byte{0x11}, 32)
+	uint64DestHex := "0000000000000000000000000000000000000000000000000000000000000001"
+	tx := &transaction.Transaction{
+		SndAddr: sender,
+		RcvAddr: sender,
+		Data:    []byte("MultiESDTNFTTransfer@" + uint64DestHex + "@01@544f4b2d313233343536@01@01@" + hex.EncodeToString([]byte("doSomething"))),
+	}
+
+	epochsOff := enableEpochsHandlerMock.NewEnableEpochsHandlerStub()
+	parserOff, err := parsers.NewESDTTransferParserWithEnableEpochs(&mock.MarshalizerMock{}, epochsOff)
+	assert.Nil(t, err)
+	argOff := createMockArguments()
+	argOff.ESDTTransferParser = parserOff
+	argOff.EnableEpochsHandler = epochsOff
+	argOff.BuiltInFunctions.Add(core.BuiltInFunctionMultiESDTNFTTransfer, &mock.BuiltInFunctionStub{}) //nolint
+	tthOff, err := NewTxTypeHandler(argOff)
+	assert.Nil(t, err)
+	inOff, crossOff, _ := tthOff.ComputeTransactionType(tx)
+	assert.Equal(t, process.BuiltInFunctionCall, inOff)
+	assert.Equal(t, process.BuiltInFunctionCall, crossOff)
+
+	epochsOn := enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.FixRawHooksCopyGasLimitsFlag)
+	esdtParser, err := parsers.NewESDTTransferParserWithEnableEpochs(&mock.MarshalizerMock{}, epochsOn)
+	assert.Nil(t, err)
+
+	arg := createMockArguments()
+	arg.ESDTTransferParser = esdtParser
+	arg.EnableEpochsHandler = epochsOn
+	arg.BuiltInFunctions.Add(core.BuiltInFunctionMultiESDTNFTTransfer, &mock.BuiltInFunctionStub{}) //nolint
+
+	tth, err := NewTxTypeHandler(arg)
+	assert.Nil(t, err)
+
+	txTypeIn, txTypeCross, _ := tth.ComputeTransactionType(tx)
+	assert.Equal(t, process.BuiltInFunctionCall, txTypeIn)
+	assert.Equal(t, process.SCInvoking, txTypeCross)
+}

@@ -55,13 +55,13 @@ func TestListForSender_AddTx_IgnoresDuplicates(t *testing.T) {
 	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
 	list := newUnconstrainedListToTest()
 
-	added, _ := list.AddTx(createTx([]byte("tx1"), ".", 1), txCache.tracker)
+	added, _, _ := list.AddTx(createTx([]byte("tx1"), ".", 1), txCache.tracker)
 	require.True(t, added)
-	added, _ = list.AddTx(createTx([]byte("tx2"), ".", 2), txCache.tracker)
+	added, _, _ = list.AddTx(createTx([]byte("tx2"), ".", 2), txCache.tracker)
 	require.True(t, added)
-	added, _ = list.AddTx(createTx([]byte("tx3"), ".", 3), txCache.tracker)
+	added, _, _ = list.AddTx(createTx([]byte("tx3"), ".", 3), txCache.tracker)
 	require.True(t, added)
-	added, _ = list.AddTx(createTx([]byte("tx2"), ".", 2), txCache.tracker)
+	added, _, _ = list.AddTx(createTx([]byte("tx2"), ".", 2), txCache.tracker)
 	require.False(t, added)
 }
 
@@ -75,19 +75,19 @@ func TestListForSender_AddTx_AppliesSizeConstraintsForNumTransactions(t *testing
 	list.AddTx(createTx([]byte("tx2"), ".", 2), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx4"}, list.getTxHashesAsStrings())
 
-	_, evicted := list.AddTx(createTx([]byte("tx3"), ".", 3), txCache.tracker)
+	_, evicted, _ := list.AddTx(createTx([]byte("tx3"), ".", 3), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx3"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx4"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx4"}, txHashesAsStrings(evicted))
 
 	// Gives priority to higher gas - though undesirable to some extent, "tx3" is evicted
-	_, evicted = list.AddTx(createTx([]byte("tx2++"), ".", 2).withGasPrice(1.5*oneBillion), txCache.tracker)
+	_, evicted, _ = list.AddTx(createTx([]byte("tx2++"), ".", 2).withGasPrice(1.5*oneBillion), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2++", "tx2"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx3"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx3"}, txHashesAsStrings(evicted))
 
 	// Though undesirable to some extent, "tx3++"" is added, then evicted
-	_, evicted = list.AddTx(createTx([]byte("tx3++"), ".", 3).withGasPrice(1.5*oneBillion), txCache.tracker)
+	_, evicted, _ = list.AddTx(createTx([]byte("tx3++"), ".", 3).withGasPrice(1.5*oneBillion), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2++", "tx2"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx3++"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx3++"}, txHashesAsStrings(evicted))
 }
 
 func TestListForSender_AddTx_AppliesSizeConstraintsForNumBytes(t *testing.T) {
@@ -97,22 +97,22 @@ func TestListForSender_AddTx_AppliesSizeConstraintsForNumBytes(t *testing.T) {
 	list.AddTx(createTx([]byte("tx1"), ".", 1).withSize(128).withGasLimit(50000), txCache.tracker)
 	list.AddTx(createTx([]byte("tx2"), ".", 2).withSize(512).withGasLimit(1500000), txCache.tracker)
 	list.AddTx(createTx([]byte("tx3"), ".", 3).withSize(256).withGasLimit(1500000), txCache.tracker)
-	_, evicted := list.AddTx(createTx([]byte("tx5"), ".", 4).withSize(256).withGasLimit(1500000), txCache.tracker)
+	_, evicted, _ := list.AddTx(createTx([]byte("tx5"), ".", 4).withSize(256).withGasLimit(1500000), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx3"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx5"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx5"}, txHashesAsStrings(evicted))
 
-	_, evicted = list.AddTx(createTx([]byte("tx5--"), ".", 4).withSize(128).withGasLimit(50000), txCache.tracker)
+	_, evicted, _ = list.AddTx(createTx([]byte("tx5--"), ".", 4).withSize(128).withGasLimit(50000), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx3", "tx5--"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{}, hashesAsStrings(evicted))
+	require.Equal(t, []string{}, txHashesAsStrings(evicted))
 
-	_, evicted = list.AddTx(createTx([]byte("tx4"), ".", 4).withSize(128).withGasLimit(50000), txCache.tracker)
+	_, evicted, _ = list.AddTx(createTx([]byte("tx4"), ".", 4).withSize(128).withGasLimit(50000), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx3", "tx4"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx5--"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx5--"}, txHashesAsStrings(evicted))
 
 	// Gives priority to higher gas - though undesirably to some extent, "tx4" is evicted
-	_, evicted = list.AddTx(createTx([]byte("tx3++"), ".", 3).withSize(256).withGasLimit(1500000).withGasPrice(1.5*oneBillion), txCache.tracker)
+	_, evicted, _ = list.AddTx(createTx([]byte("tx3++"), ".", 3).withSize(256).withGasLimit(1500000).withGasPrice(1.5*oneBillion), txCache.tracker)
 	require.Equal(t, []string{"tx1", "tx2", "tx3++"}, list.getTxHashesAsStrings())
-	require.Equal(t, []string{"tx4", "tx3"}, hashesAsStrings(evicted))
+	require.Equal(t, []string{"tx4", "tx3"}, txHashesAsStrings(evicted))
 }
 
 func TestListForSender_removeTransactionsWithLowerOrEqualNonceReturnHashes(t *testing.T) {
@@ -172,23 +172,24 @@ func TestListForSender_getTxs(t *testing.T) {
 func TestListForSender_DetectRaceConditions(t *testing.T) {
 	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
 	list := newUnconstrainedListToTest()
+	// a non-empty list is never detached
+	_, _, _ = list.AddTx(createTx([]byte("seed"), ".", 41), txCache.tracker)
 
 	wg := sync.WaitGroup{}
 
-	doOperations := func() {
+	doOperations := func(nonce uint64) {
 		// These might be called concurrently:
-		_ = list.IsEmpty()
+		_ = list.detachIfEmpty()
 		_ = list.getTxs()
 		_ = list.getTxsReversed()
-		_ = list.countTxWithLock()
-		_, _ = list.AddTx(createTx([]byte("test"), ".", 42), txCache.tracker)
+		_, _, _ = list.AddTx(createTx([]byte(fmt.Sprintf("test-%d", nonce)), ".", nonce), txCache.tracker)
 
 		wg.Done()
 	}
 
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
-		go doOperations()
+		go doOperations(uint64(42 + i))
 	}
 
 	wg.Wait()
@@ -199,8 +200,9 @@ const numAccountsForBenchmark = 1_000
 type testTxListFunc func(txCache *TxCache, list *txListForSender, numNoncesPerAccount uint64)
 type createTxsFunc func(size int, senderIdx int) []*WrappedTransaction
 
-func funcRemoveTransactionsWithHigherOrEqualNonce(_ *TxCache, list *txListForSender, _ uint64) {
-	list.removeTransactionsWithHigherOrEqualNonce(0)
+func funcRemoveTransactions(_ *TxCache, list *txListForSender, _ uint64) {
+	txs := list.getTxs()
+	list.removeTransactions(txs[len(txs)/2:])
 }
 
 func funcRemoveTransactionsWithLowerOrEqualNonceReturnHashes(_ *TxCache, list *txListForSender, numNoncesPerAccount uint64) {
@@ -250,8 +252,8 @@ func createTxsRandom(size int, senderIdx int) []*WrappedTransaction {
 	return txs
 }
 
-func BenchmarkTxList_removeTransactionsWithHigherOrEqualNonce(b *testing.B) {
-	benchmarkTxList(b, funcRemoveTransactionsWithHigherOrEqualNonce)
+func BenchmarkTxList_removeTransactions(b *testing.B) {
+	benchmarkTxList(b, funcRemoveTransactions)
 }
 
 func BenchmarkTxList_removeTransactionsWithLowerOrEqualNonceReturnHashes(b *testing.B) {
@@ -508,6 +510,66 @@ func TestListForSender_OffsetAdjustsOnRemove(t *testing.T) {
 	list.removeTransactionsWithLowerOrEqualNonceReturnHashes(20)
 	// Offset should be decremented to 0
 	require.Equal(t, 0, list.getSelectionOffset())
+}
+
+func TestListForSender_AddTx_SameNonceVariantsOfTrackedTxAreNotProtected(t *testing.T) {
+	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	list := newListToTest(math.MaxUint32, 2)
+
+	tracked := createTx([]byte("tracked"), ".", 1)
+	list.AddTx(tracked, txCache.tracker)
+	tracked.trackedCount.Add(1)
+
+	for i := 0; i < 10; i++ {
+		variant := createTx([]byte(fmt.Sprintf("variant-%d", i)), ".", 1).withGasPrice(2 * oneBillion)
+		list.AddTx(variant, txCache.tracker)
+		require.LessOrEqual(t, list.countTxWithLock(), uint64(2))
+	}
+
+	require.Contains(t, list.getTxHashesAsStrings(), "tracked")
+}
+
+func TestListForSender_removeTransactions(t *testing.T) {
+	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	list := newUnconstrainedListToTest()
+
+	tx10 := createTx([]byte("tx-10"), ".", 10)
+	tx20 := createTx([]byte("tx-20"), ".", 20)
+	tx30 := createTx([]byte("tx-30"), ".", 30)
+	tx40 := createTx([]byte("tx-40"), ".", 40)
+	for _, tx := range []*WrappedTransaction{tx10, tx20, tx30, tx40} {
+		list.AddTx(tx, txCache.tracker)
+	}
+	list.mutex.Lock()
+	list.incrementSelectionOffset(2)
+	list.mutex.Unlock()
+
+	list.removeTransactions([]*WrappedTransaction{tx10, tx40})
+
+	require.Equal(t, []string{"tx-20", "tx-30"}, list.getTxHashesAsStrings())
+	require.Equal(t, 1, list.getSelectionOffset())
+	require.Equal(t, tx30, list.getTxsForSelection()[0])
+	require.Equal(t, tx20.Size+tx30.Size, list.totalBytes.Get())
+}
+
+func TestListForSender_DetachIfEmpty(t *testing.T) {
+	t.Parallel()
+
+	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	list := newUnconstrainedListToTest()
+	tx := createTx([]byte("tx-1"), ".", 1)
+	_, _, isDetached := list.AddTx(tx, txCache.tracker)
+	require.False(t, isDetached)
+
+	require.False(t, list.detachIfEmpty())
+	list.removeTransactions([]*WrappedTransaction{tx})
+	require.True(t, list.detachIfEmpty())
+
+	added, evicted, isDetached := list.AddTx(createTx([]byte("tx-2"), ".", 2), txCache.tracker)
+	require.False(t, added)
+	require.Nil(t, evicted)
+	require.True(t, isDetached)
+	require.True(t, list.IsEmpty())
 }
 
 func newUnconstrainedListToTest() *txListForSender {

@@ -42,10 +42,9 @@ func (t *trieOperationsTransport) MiddlewareHandlerFunc() gin.HandlerFunc {
 		}
 		controller := http.NewResponseController(c.Writer)
 		deadline := time.Now().Add(t.timeout)
-		// Keep deadlines active through body handling, logging and the final flush.
+		// Keep the read deadline for net/http's body cleanup after the handler returns.
 		defer func() {
 			if time.Now().Before(deadline) {
-				_ = controller.SetReadDeadline(time.Time{})
 				_ = controller.SetWriteDeadline(time.Time{})
 			}
 		}()

@@ -15,6 +15,7 @@ func CreateAccountsAdapterAPIOnFinal(args state.ArgsAccountsDB, chainHandler cha
 		return nil, fmt.Errorf("%w in CreateAccountsAdapterAPIOnFinal", err)
 	}
 
+	args.ReadOnly = true
 	accounts, err := state.NewAccountsDB(args)
 	if err != nil {
 		return nil, fmt.Errorf("%w in CreateAccountsAdapterAPIOnFinal", err)
@@ -35,6 +36,7 @@ func CreateAccountsAdapterAPIOnCurrent(args state.ArgsAccountsDB, chainHandler c
 		return nil, fmt.Errorf("%w in CreateAccountsAdapterAPIOnCurrent", err)
 	}
 
+	args.ReadOnly = true
 	accounts, err := state.NewAccountsDB(args)
 	if err != nil {
 		return nil, fmt.Errorf("%w in CreateAccountsAdapterAPIOnCurrent", err)
@@ -50,6 +52,7 @@ func CreateAccountsAdapterAPIOnCurrent(args state.ArgsAccountsDB, chainHandler c
 
 // CreateAccountsAdapterAPIOnHistorical creates a new instance of AccountsAdapterAPI that tracks historical state
 func CreateAccountsAdapterAPIOnHistorical(args state.ArgsAccountsDB) (state.AccountsAdapterAPI, error) {
+	args.ReadOnly = true
 	accounts, err := state.NewAccountsDB(args)
 	if err != nil {
 		return nil, fmt.Errorf("%w in CreateAccountsAdapterAPIOnHistorical", err)

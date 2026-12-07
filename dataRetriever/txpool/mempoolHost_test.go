@@ -84,6 +84,15 @@ func TestMempoolHost_GetTransferredValue(t *testing.T) {
 		})
 		require.Equal(t, big.NewInt(1000000000000000000), value)
 	})
+
+	t.Run("native transfer within MultiESDTNFTTransfer to uint64-shaped 32-byte dest", func(t *testing.T) {
+		value := host.GetTransferredValue(&transaction.Transaction{
+			SndAddr: testscommon.TestPubKeyAlice,
+			RcvAddr: testscommon.TestPubKeyAlice,
+			Data:    []byte("MultiESDTNFTTransfer@0000000000000000000000000000000000000000000000000000000000000001@01@45474c442d303030303030@@0de0b6b3a7640000"),
+		})
+		require.Equal(t, big.NewInt(1000000000000000000), value)
+	})
 }
 
 func TestBenchmarkMempoolHost_GetTransferredValue(t *testing.T) {

@@ -28,6 +28,10 @@ const (
 	minimumNumberOfActivePersisters = 1
 	minimumNumberOfEpochsToKeep     = 2
 	emptyDBPathSuffix               = ""
+
+	defaultMaxConcurrentColdOpens = 4
+	defaultColdOpensPerSecond     = 16
+	defaultColdOpensBurst         = 32
 )
 
 // StorageServiceType defines the type of StorageService
@@ -59,6 +63,7 @@ type StorageServiceFactory struct {
 	snapshotsEnabled              bool
 	repopulateTokensSupplies      bool
 	stateStatsHandler             common.StateStatisticsHandler
+	coldOpenLimiter               pruning.ColdOpenLimiter
 }
 
 // StorageServiceFactoryArgs holds the arguments needed for creating a new storage service factory
@@ -98,6 +103,12 @@ func NewStorageServiceFactory(args StorageServiceFactoryArgs) (*StorageServiceFa
 		return nil, storage.ErrInvalidNumberOfEpochsToSave
 	}
 
+	// shared by all the full history storers, so the limits apply to the whole node
+	coldOpenLimiter, err := createColdOpenLimiter(args)
+	if err != nil {
+		return nil, err
+	}
+
 	return &StorageServiceFactory{
 		generalConfig:                 args.Config,
 		prefsConfig:                   args.PrefsConfig,
@@ -112,7 +123,30 @@ func NewStorageServiceFactory(args StorageServiceFactoryArgs) (*StorageServiceFa
 		snapshotsEnabled:              args.Config.StateTriesConfig.SnapshotsEnabled,
 		repopulateTokensSupplies:      args.RepopulateTokensSupplies,
 		stateStatsHandler:             args.StateStatsHandler,
+		coldOpenLimiter:               coldOpenLimiter,
 	}, nil
+}
+
+func createColdOpenLimiter(args StorageServiceFactoryArgs) (pruning.ColdOpenLimiter, error) {
+	pruningConfig := args.Config.StoragePruning
+	isFullHistory := args.PrefsConfig.FullArchive || args.Config.DbLookupExtensions.Enabled
+
+	maxConcurrent := valueOrDefault(pruningConfig.FullHistoryMaxConcurrentColdOpens, defaultMaxConcurrentColdOpens, "FullHistoryMaxConcurrentColdOpens", isFullHistory)
+	opensPerSecond := valueOrDefault(pruningConfig.FullHistoryColdOpensPerSecond, defaultColdOpensPerSecond, "FullHistoryColdOpensPerSecond", isFullHistory)
+	burst := valueOrDefault(pruningConfig.FullHistoryColdOpensBurst, defaultColdOpensBurst, "FullHistoryColdOpensBurst", isFullHistory)
+
+	return pruning.NewColdOpenLimiter(int(maxConcurrent), float64(opensPerSecond), int(burst))
+}
+
+func valueOrDefault(value uint32, defaultValue uint32, name string, shouldWarn bool) uint32 {
+	if value != 0 {
+		return value
+	}
+	if shouldWarn {
+		log.Warn("storage pruning setting is not configured, falling back to the default", "setting", name, "default", defaultValue)
+	}
+
+	return defaultValue
 }
 
 func checkArgs(args StorageServiceFactoryArgs) error {
@@ -656,6 +690,7 @@ func (psf *StorageServiceFactory) createTriePruningPersister(arg pruning.StorerA
 	historyArgs := pruning.FullHistoryStorerArgs{
 		StorerArgs:               arg,
 		NumOfOldActivePersisters: numOldActivePersisters,
+		ColdOpenLimiter:          psf.coldOpenLimiter,
 	}
 
 	return pruning.NewFullHistoryTriePruningStorer(historyArgs)
@@ -672,6 +707,7 @@ func (psf *StorageServiceFactory) createPruningPersister(arg pruning.StorerArgs)
 	historyArgs := pruning.FullHistoryStorerArgs{
 		StorerArgs:               arg,
 		NumOfOldActivePersisters: numOldActivePersisters,
+		ColdOpenLimiter:          psf.coldOpenLimiter,
 	}
 
 	return pruning.NewFullHistoryPruningStorer(historyArgs)

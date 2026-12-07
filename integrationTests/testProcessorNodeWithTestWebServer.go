@@ -157,7 +157,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 	argsBuiltIn.AutomaticCrawlerAddresses = GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
 	builtInFuncs, err := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
 	log.LogIfError(err)
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     TestAddressPubkeyConverter,
 		ShardCoordinator:    tpn.ShardCoordinator,
@@ -173,6 +173,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 		AddressLength:                       TestAddressPubkeyConverter.Len(),
 		Marshalizer:                         TestMarshalizer,
 		RelayedTransactionsV1V2DisableEpoch: tpn.EnableEpochsHandler.GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 tpn.EnableEpochsHandler,
 	}
 	dataFieldParser, err := datafield.NewOperationDataFieldParser(argsDataFieldParser)
 	log.LogIfError(err)
@@ -360,7 +361,7 @@ func createGroups(facade Facade) map[string]shared.GroupHandler {
 		groupsMap["proof"] = proofGroup
 	}
 
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	if err == nil {
 		groupsMap["transaction"] = transactionGroup
 	}

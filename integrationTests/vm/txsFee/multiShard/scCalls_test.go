@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/multiversx/mx-chain-go/config"
+	"github.com/multiversx/mx-chain-go/integrationTests"
 	"github.com/multiversx/mx-chain-go/integrationTests/vm"
 	"github.com/multiversx/mx-chain-go/integrationTests/vm/txsFee/utils"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
@@ -16,7 +17,9 @@ func TestScCallExecuteOnSourceAndDstShardShouldWork(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	enableEpochs := config.EnableEpochs{}
+	enableEpochs := config.EnableEpochs{
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
+	}
 
 	testContextSource, err := vm.CreatePreparedTxProcessorWithVMsMultiShard(0, enableEpochs, 1)
 	require.Nil(t, err)

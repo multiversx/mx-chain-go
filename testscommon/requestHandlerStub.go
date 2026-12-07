@@ -1,6 +1,10 @@
 package testscommon
 
-import "time"
+import (
+	"time"
+
+	"github.com/multiversx/mx-chain-core-go/core"
+)
 
 // RequestHandlerStub -
 type RequestHandlerStub struct {
@@ -27,7 +31,7 @@ type RequestHandlerStub struct {
 	RequestStartOfEpochMetaBlockCalled          func(epoch uint32)
 	SetNumPeersToQueryCalled                    func(key string, intra int, cross int) error
 	GetNumPeersToQueryCalled                    func(key string) (int, int, error)
-	RequestTrieNodeCalled                       func(requestHash []byte, topic string, chunkIndex uint32)
+	RequestTrieNodeFromPeerCalled               func(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32)
 	RequestTrieNodesForEpochCalled              func(destShardID uint32, hashes [][]byte, topic string, epoch uint32)
 	CreateTrieNodeIdentifierCalled              func(requestHash []byte, chunkIndex uint32) []byte
 	RequestPeerAuthenticationsByHashesCalled    func(destShardID uint32, hashes [][]byte)
@@ -241,6 +245,13 @@ func (rhs *RequestHandlerStub) RequestTrieNodesForEpoch(destShardID uint32, hash
 	rhs.RequestTrieNodesForEpochCalled(destShardID, hashes, topic, epoch)
 }
 
+// RequestTrieNodeFromPeer -
+func (rhs *RequestHandlerStub) RequestTrieNodeFromPeer(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32) {
+	if rhs.RequestTrieNodeFromPeerCalled != nil {
+		rhs.RequestTrieNodeFromPeerCalled(peer, requestHash, topic, chunkIndex)
+	}
+}
+
 // CreateTrieNodeIdentifier -
 func (rhs *RequestHandlerStub) CreateTrieNodeIdentifier(requestHash []byte, chunkIndex uint32) []byte {
 	if rhs.CreateTrieNodeIdentifierCalled != nil {
@@ -248,13 +259,6 @@ func (rhs *RequestHandlerStub) CreateTrieNodeIdentifier(requestHash []byte, chun
 	}
 
 	return nil
-}
-
-// RequestTrieNode -
-func (rhs *RequestHandlerStub) RequestTrieNode(requestHash []byte, topic string, chunkIndex uint32) {
-	if rhs.RequestTrieNodeCalled != nil {
-		rhs.RequestTrieNodeCalled(requestHash, topic, chunkIndex)
-	}
 }
 
 // RequestPeerAuthenticationsByHashes -

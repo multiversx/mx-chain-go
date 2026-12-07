@@ -482,6 +482,11 @@ func (nf *nodeFacade) GetDelegatorsList() ([]*apiData.Delegator, error) {
 
 // ExecuteSCQuery retrieves data from existing SC trie
 func (nf *nodeFacade) ExecuteSCQuery(query *process.SCQuery) (*vm.VMOutputApi, apiData.BlockInfo, error) {
+	maxArgs := nf.wsAntifloodConfig.VMQueryMaxNumArgs
+	if maxArgs > 0 && query != nil && uint32(len(query.Arguments)) > maxArgs {
+		return nil, apiData.BlockInfo{}, fmt.Errorf("%w (provided: %d, maximum: %d)", ErrTooManyArguments, len(query.Arguments), maxArgs)
+	}
+
 	vmOutput, blockInfo, err := nf.apiResolver.ExecuteSCQuery(query)
 	if err != nil {
 		return nil, apiData.BlockInfo{}, err

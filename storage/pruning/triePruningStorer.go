@@ -41,7 +41,7 @@ func NewTriePruningStorer(args StorerArgs) (*triePruningStorer, error) {
 
 	tps := &triePruningStorer{ps}
 	ps.lastEpochNeededHandler = tps.lastEpochNeeded
-	tps.registerHandler(args.Notifier)
+	tps.registerHandler(args.Notifier, tps.changeEpoch)
 
 	return tps, nil
 }
@@ -70,18 +70,14 @@ func (ps *triePruningStorer) lastEpochNeeded() uint32 {
 
 // PutInEpochWithoutCache adds data to persistence medium related to the specified epoch
 func (ps *triePruningStorer) PutInEpochWithoutCache(key []byte, data []byte, epoch uint32) error {
-	ps.lock.RLock()
-	pd, exists := ps.persistersMapByEpoch[epoch]
-	ps.lock.RUnlock()
-	if !exists {
+	persister, release, err := ps.acquirePersisterInEpoch(epoch)
+	if errors.Is(err, errPersisterNotFound) {
 		return fmt.Errorf("put in epoch: persister for epoch %d not found", epoch)
 	}
-
-	persister, closePersister, err := ps.createAndInitPersisterIfClosedProtected(pd)
 	if err != nil {
 		return err
 	}
-	defer closePersister()
+	defer release()
 
 	err = persister.Put(key, data)
 	if err != nil {

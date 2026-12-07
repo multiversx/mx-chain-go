@@ -19,6 +19,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data/typeConverters/uint64ByteSlice"
 	logger "github.com/multiversx/mx-chain-logger-go"
 
+	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/process/interceptors/processor"
 
 	"github.com/multiversx/mx-chain-go/common"
@@ -1353,8 +1354,7 @@ func (e *epochStartBootstrap) requestAndProcessing() (Parameters, error) {
 		}
 	}
 
-	consensusTopic := common.ConsensusTopic + e.shardCoordinator.CommunicationIdentifier(e.shardCoordinator.SelfId())
-	err = e.mainMessenger.CreateTopic(consensusTopic, true)
+	err = e.createConsensusTopic()
 	if err != nil {
 		return Parameters{}, err
 	}
@@ -2160,6 +2160,11 @@ func (e *epochStartBootstrap) applyShardIDAsObserverIfNeeded(receivedShardID uin
 	return receivedShardID
 }
 
+func (e *epochStartBootstrap) createConsensusTopic() error {
+	topic := processFactory.GossipTopics().Consensus.To(e.shardCoordinator, e.shardCoordinator.SelfId())
+	return e.mainMessenger.CreateTopic(topic, true)
+}
+
 func (e *epochStartBootstrap) createHeartbeatSender() error {
 	privateKey := e.cryptoComponentsHolder.PrivateKey()
 	bootstrapRedundancy, err := redundancy.NewBootstrapNodeRedundancy(privateKey)
@@ -2167,7 +2172,7 @@ func (e *epochStartBootstrap) createHeartbeatSender() error {
 		return err
 	}
 
-	heartbeatTopic := common.HeartbeatV2Topic + e.shardCoordinator.CommunicationIdentifier(e.shardCoordinator.SelfId())
+	heartbeatTopic := processFactory.GossipTopics().Heartbeat.To(e.shardCoordinator, e.shardCoordinator.SelfId())
 	if !e.mainMessenger.HasTopic(heartbeatTopic) {
 		err = e.mainMessenger.CreateTopic(heartbeatTopic, true)
 		if err != nil {

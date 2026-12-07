@@ -45,6 +45,23 @@ func TestDataTriesHolder_Replace(t *testing.T) {
 	assert.True(t, retrievedTrie != tr1)
 }
 
+func TestDataTriesHolder_Remove(t *testing.T) {
+	t.Parallel()
+
+	tr1 := &trieMock.TrieStub{}
+	tr2 := &trieMock.TrieStub{}
+
+	dth := state.NewDataTriesHolder()
+	dth.Put([]byte("trie1"), tr1)
+	dth.Put([]byte("trie2"), tr2)
+	dth.Remove([]byte("trie1"))
+	dth.Remove([]byte("missing"))
+
+	assert.Nil(t, dth.Get([]byte("trie1")))
+	assert.True(t, dth.Get([]byte("trie2")) == tr2)
+	assert.Equal(t, 1, len(dth.GetAll()))
+}
+
 func TestDataTriesHolder_GetAll(t *testing.T) {
 	t.Parallel()
 

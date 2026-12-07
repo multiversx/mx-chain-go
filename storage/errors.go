@@ -125,6 +125,15 @@ var ErrPersisterNotFoundForEpoch = errors.New("persister not found for the provi
 // ErrPersisterAccess signals a failed database probe or open on a historical read.
 var ErrPersisterAccess = errors.New("cannot access persister")
 
+// ErrTooManyColdOpens signals that an old epoch database was not opened because the node-wide open limit was reached
+var ErrTooManyColdOpens = errors.New("too many old epoch databases being opened, retry later")
+
+// ErrNilColdOpenLimiter signals that a nil cold open limiter has been provided
+var ErrNilColdOpenLimiter = errors.New("nil cold open limiter")
+
+// ErrInvalidColdOpenLimits signals that invalid cold open limits have been provided
+var ErrInvalidColdOpenLimits = errors.New("invalid cold open limits")
+
 // IsNotFoundInStorageErr returns whether an error is a "not found in storage" error.
 // Currently, "item not found" storage errors are untyped (thus not distinguishable from others). E.g. see "pruningStorer.go".
 // As a workaround, we test the error message for a match.

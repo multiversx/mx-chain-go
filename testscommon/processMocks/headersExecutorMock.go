@@ -3,7 +3,7 @@ package processMocks
 // HeadersExecutorMock -
 type HeadersExecutorMock struct {
 	StartExecutionCalled                 func()
-	PauseExecutionCalled                 func()
+	PauseExecutionCalled                 func(fromNonce uint64)
 	ResumeExecutionCalled                func()
 	GetSignalProcessCompletionChanCalled func() chan uint64
 	CloseCalled                          func() error
@@ -17,9 +17,9 @@ func (mock *HeadersExecutorMock) StartExecution() {
 }
 
 // PauseExecution -
-func (mock *HeadersExecutorMock) PauseExecution() {
+func (mock *HeadersExecutorMock) PauseExecution(fromNonce uint64) {
 	if mock.PauseExecutionCalled != nil {
-		mock.PauseExecutionCalled()
+		mock.PauseExecutionCalled(fromNonce)
 	}
 }
 

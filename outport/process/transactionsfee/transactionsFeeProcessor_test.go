@@ -86,6 +86,11 @@ func TestNewTransactionFeeProcessor(t *testing.T) {
 	require.Equal(t, process.ErrNilEnableEpochsHandler, err)
 
 	arg = prepareMockArg()
+	arg.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStubWithNoFlagsDefined()
+	_, err = NewTransactionsFeeProcessor(arg)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+
+	arg = prepareMockArg()
 	txsFeeProc, err := NewTransactionsFeeProcessor(arg)
 	require.NotNil(t, txsFeeProc)
 	require.Nil(t, err)

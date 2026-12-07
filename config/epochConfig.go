@@ -140,9 +140,14 @@ type EnableEpochs struct {
 	FullShardDataValidationEnableEpoch                       uint32
 	ConsumedGasInEconomicsFixEnableEpoch                     uint32
 	AttributeExtraGasUsageEnableEpoch                        uint32
+	RequireDelegationOwnerFundsEnableEpoch                   uint32
 	FixCorrectSmallIntAndGasLimitsEnableEpoch                uint32
 	OutputRollbackOnDestContextEnableEpoch                   uint32
+	VMHardeningV1EnableEpoch                                 uint32
+	FixSystemSCsResourceLimitsEnableEpoch                    uint32
 	KeepReturnDataOnAsyncTransferCallbackEnableEpoch         uint32
+	FixAsyncCallbackReturnDataEnableEpoch                    uint32
+	RelayedTransactionsV3FixChecksEnableEpoch                uint32
 	BLSMultiSignerEnableEpoch                                []MultiSignerConfig
 }
 

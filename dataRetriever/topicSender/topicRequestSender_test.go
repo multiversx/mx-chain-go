@@ -1241,3 +1241,64 @@ func TestTopicRequestSender_PreferredPeerAsSoleCandidateIsStillQueried(t *testin
 	assert.Equal(t, 1, countOccurrences(sentFullArchive, pidPreferred))
 	assert.Equal(t, 1, len(sentFullArchive))
 }
+
+func TestTopicRequestSender_SendOnRequestTopicToPeer(t *testing.T) {
+	t.Parallel()
+
+	targetPeer := core.PeerID("target")
+	newMessenger := func(connected bool, sent *int) *p2pmocks.MessengerStub {
+		return &p2pmocks.MessengerStub{
+			IsConnectedCalled: func(peerID core.PeerID) bool {
+				return connected && peerID == targetPeer
+			},
+			SendToConnectedPeerCalled: func(topic string, buff []byte, peerID core.PeerID) error {
+				assert.True(t, strings.HasSuffix(topic, core.TopicRequestSuffix))
+				assert.Equal(t, targetPeer, peerID)
+				*sent++
+				return nil
+			},
+		}
+	}
+
+	t.Run("peer connected on the main network", func(t *testing.T) {
+		t.Parallel()
+
+		sentOnMain, sentOnFullArchive := 0, 0
+		arg := createMockArgTopicRequestSender()
+		arg.MainMessenger = newMessenger(true, &sentOnMain)
+		arg.FullArchiveMessenger = newMessenger(true, &sentOnFullArchive)
+		trs, _ := topicsender.NewTopicRequestSender(arg)
+
+		err := trs.SendOnRequestTopicToPeer(&dataRetriever.RequestData{}, [][]byte{[]byte("hash")}, targetPeer)
+		assert.Nil(t, err)
+		assert.Equal(t, 1, sentOnMain)
+		assert.Equal(t, 0, sentOnFullArchive)
+	})
+	t.Run("peer connected only on the full archive network", func(t *testing.T) {
+		t.Parallel()
+
+		sentOnMain, sentOnFullArchive := 0, 0
+		arg := createMockArgTopicRequestSender()
+		arg.MainMessenger = newMessenger(false, &sentOnMain)
+		arg.FullArchiveMessenger = newMessenger(true, &sentOnFullArchive)
+		trs, _ := topicsender.NewTopicRequestSender(arg)
+
+		err := trs.SendOnRequestTopicToPeer(&dataRetriever.RequestData{}, [][]byte{[]byte("hash")}, targetPeer)
+		assert.Nil(t, err)
+		assert.Equal(t, 0, sentOnMain)
+		assert.Equal(t, 1, sentOnFullArchive)
+	})
+	t.Run("peer not connected should error", func(t *testing.T) {
+		t.Parallel()
+
+		sentOnMain, sentOnFullArchive := 0, 0
+		arg := createMockArgTopicRequestSender()
+		arg.MainMessenger = newMessenger(false, &sentOnMain)
+		arg.FullArchiveMessenger = newMessenger(false, &sentOnFullArchive)
+		trs, _ := topicsender.NewTopicRequestSender(arg)
+
+		err := trs.SendOnRequestTopicToPeer(&dataRetriever.RequestData{}, [][]byte{[]byte("hash")}, targetPeer)
+		assert.True(t, errors.Is(err, dataRetriever.ErrSendRequest))
+		assert.Equal(t, 0, sentOnMain+sentOnFullArchive)
+	})
+}

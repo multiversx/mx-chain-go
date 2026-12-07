@@ -13,6 +13,12 @@ var ErrInvalidJSONRequest = errors.New("invalid json request")
 // ErrCallValueTooLong signals that the provided call value exceeds the accepted length
 var ErrCallValueTooLong = errors.New("call value is too long")
 
+// ErrNumericValueTooLong signals that a numeric field of the request exceeds the accepted number of digits
+var ErrNumericValueTooLong = errors.New("numeric value is too long")
+
+// ErrInvalidNumericValue signals that a numeric field of the request is not a valid integer
+var ErrInvalidNumericValue = errors.New("invalid numeric value")
+
 // ErrCouldNotGetAccount signals that a requested account could not be retrieved
 var ErrCouldNotGetAccount = errors.New("could not get requested account")
 
