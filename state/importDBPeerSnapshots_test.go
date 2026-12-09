@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -371,9 +372,7 @@ func TestImportDBPeerSnapshotsRejectInvalidDependencies(t *testing.T) {
 			case "nil storer":
 				store = nil
 			case "typed nil storer":
-				typedNil := memory
-				typedNil = nil
-				store = typedNil
+				store = reflect.Zero(reflect.TypeOf(memory)).Interface().(storage.Storer)
 			case "unsupported storer":
 				store = &storageMocks.StorerStub{}
 			case "unsupported snapshots":

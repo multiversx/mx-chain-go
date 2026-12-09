@@ -66,6 +66,7 @@ type metaProcessor struct {
 	epochStartDataWrapper        *epochStartDataWrapper
 	mutEpochStartData            sync.RWMutex
 	shardInfoCreateData          process.ShardInfoCreator
+	importDBPeerSnapshotObserver importDBPeerSnapshotProcessor
 }
 
 // NewMetaProcessor creates a new metaProcessor object
@@ -121,6 +122,14 @@ func NewMetaProcessor(arguments ArgMetaProcessor) (*metaProcessor, error) {
 			Epoch:          arguments.EpochStartTrigger.Epoch(),
 			EpochStartData: &block.EpochStart{},
 		},
+	}
+
+	if arguments.IsInImportMode {
+		peerAccounts := arguments.AccountsDB[state.PeerAccountsState]
+		observer, ok := peerAccounts.(importDBPeerSnapshotProcessor)
+		if ok && !check.IfNil(peerAccounts) && observer.ImportDBPeerSnapshotsEnabled() {
+			mp.importDBPeerSnapshotObserver = observer
+		}
 	}
 
 	argsTransactionCounter := ArgsTransactionCounter{
@@ -1732,8 +1741,7 @@ func (mp *metaProcessor) updateState(metaBlock data.MetaHeaderHandler, metaBlock
 		mp.blockChain.SetFinalBlockInfo(metaBlock.GetNonce(), metaBlockHash, rootHash)
 	}
 
-	observer, ok := mp.accountsDB[state.PeerAccountsState].(importDBPeerSnapshotProcessor)
-	if ok && !check.IfNil(committed) && observer.ImportDBPeerSnapshotsEnabled() {
+	if observer := mp.importDBPeerSnapshotObserver; observer != nil && !check.IfNil(committed) {
 		finalNonce, finalHash, _ := mp.blockChain.GetFinalBlockInfo()
 		observer.ProcessImportDBPeerSnapshot(committed, committedHash, finalNonce, finalHash)
 	}

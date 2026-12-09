@@ -124,6 +124,7 @@ type ArgShardProcessor struct {
 // new instances of meta processor
 type ArgMetaProcessor struct {
 	ArgBaseProcessor
+	IsInImportMode               bool
 	PendingMiniBlocksHandler     process.PendingMiniBlocksHandler
 	SCToProtocol                 process.SmartContractToProtocolHandler
 	EpochStartDataCreator        process.EpochStartDataCreator

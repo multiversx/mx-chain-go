@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestImportDBPeerUpdateStateReadsSettledExecutionOnlyWhenEnabled(t *testing.T) {
+func TestImportDBPeerUpdateStateReadsSettledExecutionOnlyForEnabledImport(t *testing.T) {
 	result := func(nonce uint64, hash string) *block.MetaExecutionResultInfo {
 		return &block.MetaExecutionResultInfo{ExecutionResult: &block.BaseMetaExecutionResult{
 			BaseExecutionResult:    &block.BaseExecutionResult{HeaderNonce: nonce, HeaderHash: []byte(hash), RootHash: []byte("root")},
@@ -37,41 +37,51 @@ func TestImportDBPeerUpdateStateReadsSettledExecutionOnlyWhenEnabled(t *testing.
 		return &mock.HeadersCacherStub{GetHeaderByHashCalled: func([]byte) (data.HeaderHandler, error) { return settled, nil }}
 	}
 	dataComponents.DataPool = dataPool
-	var finalNonce uint64
-	var finalHash []byte
-	finalityReads := 0
-	dataComponents.BlockChain = &testscommon.ChainHandlerStub{
-		GetGenesisHeaderCalled:  func() data.HeaderHandler { return createGenesisMetaBlock() },
-		SetFinalBlockInfoCalled: func(nonce uint64, hash, _ []byte) { finalNonce, finalHash = nonce, hash },
-		GetFinalBlockInfoCalled: func() (uint64, []byte, []byte) {
-			finalityReads++
-			return finalNonce, finalHash, nil
-		},
-	}
-	args := createMockMetaArguments(coreComponents, dataComponents, bootstrapComponents, statusComponents)
-	args.ForkDetector = &mock.ForkDetectorMock{GetHighestSettledBlockInfoCalled: func() (uint64, []byte) { return 8, []byte("header8") }}
-	calls := 0
-	peer := &stateMock.ImportDBPeerAccountsStub{
-		AccountsStub: &stateMock.AccountsStub{},
-		ProcessImportDBPeerSnapshotCalled: func(header data.HeaderHandler, hash []byte, nonce uint64, blockHash []byte) {
-			calls++
-			require.Same(t, committed, header)
-			require.Equal(t, []byte("header9"), hash)
-			require.Equal(t, uint64(5), nonce)
-			require.Equal(t, []byte("executed5"), blockHash)
-		},
-	}
-	args.AccountsDB[state.PeerAccountsState] = peer
-	mp, err := processBlock.NewMetaProcessor(args)
-	require.NoError(t, err)
 
-	mp.UpdateState(committed, []byte("header9"))
-	require.Equal(t, uint64(5), finalNonce, "regular finality updates continue with peer snapshots disabled")
-	require.Zero(t, finalityReads)
-	require.Zero(t, calls)
+	for _, tt := range []struct {
+		name             string
+		importMode       bool
+		snapshotsEnabled bool
+		wantCalls        int
+	}{
+		{name: "live processing", snapshotsEnabled: true},
+		{name: "regular import", importMode: true},
+		{name: "import with peer snapshots", importMode: true, snapshotsEnabled: true, wantCalls: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var finalNonce uint64
+			var finalHash []byte
+			finalityReads := 0
+			dataComponents.BlockChain = &testscommon.ChainHandlerStub{
+				GetGenesisHeaderCalled:  func() data.HeaderHandler { return createGenesisMetaBlock() },
+				SetFinalBlockInfoCalled: func(nonce uint64, hash, _ []byte) { finalNonce, finalHash = nonce, hash },
+				GetFinalBlockInfoCalled: func() (uint64, []byte, []byte) {
+					finalityReads++
+					return finalNonce, finalHash, nil
+				},
+			}
+			args := createMockMetaArguments(coreComponents, dataComponents, bootstrapComponents, statusComponents)
+			args.IsInImportMode = tt.importMode
+			args.ForkDetector = &mock.ForkDetectorMock{GetHighestSettledBlockInfoCalled: func() (uint64, []byte) { return 8, []byte("header8") }}
+			calls := 0
+			args.AccountsDB[state.PeerAccountsState] = &stateMock.ImportDBPeerAccountsStub{
+				AccountsStub:     &stateMock.AccountsStub{},
+				SnapshotsEnabled: tt.snapshotsEnabled,
+				ProcessImportDBPeerSnapshotCalled: func(header data.HeaderHandler, hash []byte, nonce uint64, blockHash []byte) {
+					calls++
+					require.Same(t, committed, header)
+					require.Equal(t, []byte("header9"), hash)
+					require.Equal(t, uint64(5), nonce)
+					require.Equal(t, []byte("executed5"), blockHash)
+				},
+			}
+			mp, err := processBlock.NewMetaProcessor(args)
+			require.NoError(t, err)
 
-	peer.SnapshotsEnabled = true
-	mp.UpdateState(committed, []byte("header9"))
-	require.Equal(t, 1, finalityReads)
-	require.Equal(t, 1, calls)
+			mp.UpdateState(committed, []byte("header9"))
+			require.Equal(t, uint64(5), finalNonce)
+			require.Equal(t, tt.wantCalls, finalityReads)
+			require.Equal(t, tt.wantCalls, calls)
+		})
+	}
 }
