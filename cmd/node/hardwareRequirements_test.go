@@ -34,7 +34,7 @@ func TestParseFeatures(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("should work", func(t *testing.T) {
+	t.Run("test should work", func(t *testing.T) {
 		t.Parallel()
 
 		features := []string{
