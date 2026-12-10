@@ -26,7 +26,6 @@ func initFullHistoryTriePruningStorer(args FullHistoryStorerArgs, shardId string
 		PruningStorer: fhps.PruningStorer,
 	}
 	fhps.PruningStorer.lastEpochNeededHandler = tps.lastEpochNeeded
-	tps.registerHandler(args.Notifier)
 
 	return &fullHistoryTriePruningStorer{
 		triePruningStorer:         tps,
@@ -49,6 +48,21 @@ func (fhtps *fullHistoryTriePruningStorer) GetBulkFromEpoch(keys [][]byte, epoch
 // PutInEpoch will call the same function from the underlying FullHistoryPruningStorer
 func (fhtps *fullHistoryTriePruningStorer) PutInEpoch(key []byte, data []byte, epoch uint32) error {
 	return fhtps.storerWithEpochOperations.PutInEpoch(key, data, epoch)
+}
+
+// PutInEpochWithoutCache will call the same function from the underlying FullHistoryPruningStorer
+func (fhtps *fullHistoryTriePruningStorer) PutInEpochWithoutCache(key []byte, data []byte, epoch uint32) error {
+	return fhtps.storerWithEpochOperations.PutInEpochWithoutCache(key, data, epoch)
+}
+
+// PutForRecovery will call the same function from the underlying FullHistoryPruningStorer
+func (fhtps *fullHistoryTriePruningStorer) PutForRecovery(key, value []byte, epoch uint32) error {
+	return fhtps.storerWithEpochOperations.PutForRecovery(key, value, epoch)
+}
+
+// DestroyUnit will call the same function from the underlying FullHistoryPruningStorer
+func (fhtps *fullHistoryTriePruningStorer) DestroyUnit() error {
+	return fhtps.storerWithEpochOperations.DestroyUnit()
 }
 
 // Close will call the same function from the underlying FullHistoryPruningStorer

@@ -1,12 +1,16 @@
 package state_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -770,4 +774,72 @@ func createDummyBlockInfoWithNonce(nonce uint64) common.BlockInfo {
 	dummyBlockInfo := holders.NewBlockInfo(nonceBytes, nonce, nonceBytes)
 
 	return dummyBlockInfo
+}
+
+func TestAccountsDBApi_ConcurrentLoadAccountAndBlockChangeKeepsDataTrieConsistent(t *testing.T) {
+	t.Parallel()
+
+	_, adb := getDefaultTrieAndAccountsDb()
+	addr := generateRandomByteArray(32)
+	key := []byte("key")
+
+	// commit a few blocks, each with a different value for the key
+	numBlocks := 4
+	rootHashes := make([][]byte, 0, numBlocks)
+	valuesByDataTrieRootHash := make(map[string][]byte)
+	for i := 0; i < numBlocks; i++ {
+		acc, err := adb.LoadAccount(addr)
+		require.Nil(t, err)
+		value := []byte(fmt.Sprintf("value%d", i))
+		require.Nil(t, acc.(state.UserAccountHandler).SaveKeyValue(key, value))
+		require.Nil(t, adb.SaveAccount(acc))
+		rootHash, err := adb.Commit()
+		require.Nil(t, err)
+		rootHashes = append(rootHashes, rootHash)
+		valuesByDataTrieRootHash[string(acc.(state.UserAccountHandler).GetRootHash())] = value
+	}
+
+	var blockIndex int64
+	provider := &testscommon.BlockInfoProviderStub{
+		GetBlockInfoCalled: func() common.BlockInfo {
+			return holders.NewBlockInfo(nil, 0, rootHashes[atomic.LoadInt64(&blockIndex)])
+		},
+	}
+	accountsApi, err := state.NewAccountsDBApi(adb, provider)
+	require.Nil(t, err)
+
+	// readers keep loading the account while the block (and thus the recreated trie) changes underneath them:
+	// whatever block an account was resolved at, its data trie must belong to the same block
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for r := 0; r < 4; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+
+				// The test's JSON decoder can reuse the account's address buffer.
+				acc, errLoad := accountsApi.LoadAccount(bytes.Clone(addr))
+				if !assert.Nil(t, errLoad) {
+					return
+				}
+				userAcc := acc.(state.UserAccountHandler)
+				value, _, errRetrieve := userAcc.RetrieveValue(key)
+				assert.Nil(t, errRetrieve)
+				assert.Equal(t, valuesByDataTrieRootHash[string(userAcc.GetRootHash())], value, "data trie does not match the account root hash")
+			}
+		}()
+	}
+
+	for i := 0; i < 200; i++ {
+		atomic.StoreInt64(&blockIndex, int64(i%numBlocks))
+		time.Sleep(time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
 }

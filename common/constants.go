@@ -1366,9 +1366,20 @@ const (
 	FullShardDataValidationFlag                         core.EnableEpochFlag = "FullShardDataValidationFlag"
 	ConsumedGasInEconomicsFlag                          core.EnableEpochFlag = "ConsumedGasInEconomicsFlag"
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
+	RequireDelegationOwnerFundsFlag                     core.EnableEpochFlag = "RequireDelegationOwnerFundsFlag"
 	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
 	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
-	KeepReturnDataOnAsyncTransferCallbackFlag           core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
+	// VMHardeningV1Flag activates the VM hardening v1
+	VMHardeningV1Flag core.EnableEpochFlag = "VMHardeningV1Flag"
+	// FixRawHooksCopyGasLimitsFlag is the vm-common name of VMHardeningV1Flag
+	// TODO: remove it once vm-common uses VMHardeningV1Flag
+	FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
+	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
+	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
+	// FixAsyncCallbackReturnDataFlag activates delivery of return data to cross-shard ESDT async transfer callbacks on success
+	FixAsyncCallbackReturnDataFlag     core.EnableEpochFlag = "FixAsyncCallbackReturnDataFlag"
+	RelayedTransactionsV3FixChecksFlag core.EnableEpochFlag = "RelayedTransactionsV3FixChecksFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
 

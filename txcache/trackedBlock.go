@@ -11,6 +11,7 @@ type trackedBlock struct {
 	hash                 []byte
 	prevHash             []byte
 	breadcrumbsByAddress map[string]*accountBreadcrumb
+	txs                  []*WrappedTransaction
 }
 
 func newTrackedBlock(
@@ -59,7 +60,20 @@ func (tb *trackedBlock) compileBreadcrumbs(txs []*WrappedTransaction) (map[strin
 		}
 	}
 
+	tb.txs = txs
 	return lastNoncePerSender, nil
+}
+
+func (tb *trackedBlock) markTransactionsAsTracked() {
+	for _, tx := range tb.txs {
+		tx.trackedCount.Add(1)
+	}
+}
+
+func (tb *trackedBlock) unmarkTransactionsAsTracked() {
+	for _, tx := range tb.txs {
+		tx.trackedCount.Add(-1)
+	}
 }
 
 func (tb *trackedBlock) compileBreadcrumb(tx *WrappedTransaction) error {

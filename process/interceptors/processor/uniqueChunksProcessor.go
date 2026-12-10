@@ -44,7 +44,7 @@ func NewUniqueChunksProcessor(
 }
 
 // CheckBatch verifies if the provided batch is already received
-func (proc *uniqueChunksProcessor) CheckBatch(b *batch.Batch, _ process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod) (process.CheckedChunkResult, error) {
+func (proc *uniqueChunksProcessor) CheckBatch(b *batch.Batch, _ process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod, _ core.PeerID) (process.CheckedChunkResult, error) {
 	if b == nil || len(b.Data) == 0 {
 		return process.CheckedChunkResult{}, nil
 	}

@@ -293,6 +293,7 @@ type RoundThresholdHandler interface {
 type InvalidSignersCache interface {
 	AddInvalidSigners(headerHash []byte, invalidSigners []byte, invalidPublicKeys []string)
 	CheckKnownInvalidSigners(headerHash []byte, invalidSigners []byte) bool
+	IsKnownInvalidSigner(headerHash []byte, pubKey string) bool
 	Reset()
 	IsInterfaceNil() bool
 }

@@ -288,3 +288,9 @@ var ErrDivisionByZero = errors.New("division by zero")
 
 // ErrInvalidValue signals that an invalid value was provided
 var ErrInvalidValue = errors.New("invalid value")
+
+// ErrMaxNodesLimitReached signals that the maximum number of nodes for a delegation contract was reached
+var ErrMaxNodesLimitReached = errors.New("maximum number of nodes reached")
+
+// ErrMaxSpecialRolesLimitReached signals that the maximum number of addresses with special roles was reached
+var ErrMaxSpecialRolesLimitReached = errors.New("maximum number of special role addresses reached")

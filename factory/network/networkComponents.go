@@ -19,6 +19,7 @@ import (
 	p2pDisabled "github.com/multiversx/mx-chain-go/p2p/disabled"
 	p2pFactory "github.com/multiversx/mx-chain-go/p2p/factory"
 	"github.com/multiversx/mx-chain-go/process"
+	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/process/rating/peerHonesty"
 	antifloodFactory "github.com/multiversx/mx-chain-go/process/throttle/antiflood/factory"
 	"github.com/multiversx/mx-chain-go/storage/cache"
@@ -54,6 +55,8 @@ type networkComponentsFactory struct {
 	connectionWatcherType string
 	cryptoComponents      factory.CryptoComponentsHolder
 	coreComponents        process.CoreComponentsHolder
+
+	allowedSubscriptionTopics []string
 }
 
 type networkComponentsHolder struct {
@@ -105,7 +108,14 @@ func NewNetworkComponentsFactory(
 		return nil, errors.ErrInvalidNodeOperationMode
 	}
 
+	nodesSetup := args.CoreComponents.GenesisNodesSetup()
+	if check.IfNil(nodesSetup) {
+		return nil, errors.ErrNilGenesisNodesSetupHandler
+	}
+
 	return &networkComponentsFactory{
+		allowedSubscriptionTopics: processFactory.GossipSubscriptionTopics(nodesSetup.NumberOfShards()),
+
 		mainP2PConfig:         args.MainP2pConfig,
 		fullArchiveP2PConfig:  args.FullArchiveP2pConfig,
 		ratingsConfig:         args.RatingsConfig,
@@ -245,6 +255,8 @@ func (ncf *networkComponentsFactory) createNetworkHolder(
 	}
 
 	argsMessenger := p2pFactory.ArgsNetworkMessenger{
+		AllowedSubscriptionTopics: ncf.allowedSubscriptionTopics,
+
 		Marshaller:            ncf.coreComponents.InternalMarshalizer(),
 		P2pConfig:             p2pConfig,
 		SyncTimer:             ncf.coreComponents.SyncTimer(),

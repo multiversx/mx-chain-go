@@ -25,16 +25,6 @@ func (s *recoveryTrieRoutingStub) RequestDataFromHashArrayForRecovery(_ [][]byte
 	return nil
 }
 
-func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunk(_ []byte, _ uint32) error {
-	s.calls <- "normal chunk"
-	return nil
-}
-
-func (s *recoveryTrieRoutingStub) RequestDataFromReferenceAndChunkForRecovery(_ []byte, _ uint32) error {
-	s.calls <- "recovery chunk"
-	return nil
-}
-
 func TestResolverRequestHandler_RecoveryTrieRouting(t *testing.T) {
 	requester := &recoveryTrieRoutingStub{calls: make(chan string, 1)}
 	handler, err := NewResolverRequestHandler(
@@ -61,7 +51,5 @@ func TestResolverRequestHandler_RecoveryTrieRouting(t *testing.T) {
 		handler.lastTrieRequestTime = time.Now().Add(-time.Second)
 		handler.RequestTrieNodesForEpoch(0, [][]byte{[]byte("hash")}, "trie", 6617)
 		await(prefix + " batch")
-		handler.RequestTrieNode([]byte("hash"), "trie", 1)
-		await(prefix + " chunk")
 	}
 }

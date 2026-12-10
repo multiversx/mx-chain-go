@@ -46,7 +46,7 @@ func Test_Bad_C_NoPanic(t *testing.T) {
 	require.Nil(t, err)
 
 	err = context.ExecuteSC(&context.Owner, "badRecursive")
-	require.Equal(t, fmt.Errorf("execution failed"), err)
+	require.Equal(t, fmt.Errorf("stack limit reached"), err)
 }
 
 func Test_Empty_C_NoPanic(t *testing.T) {

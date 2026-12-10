@@ -131,6 +131,7 @@ func NewTxProcessor(args ArgsNewTxProcessor) (*txProcessor, error) {
 		common.RelayedNonceFixFlag,
 		common.FixRelayedBaseCostFlag,
 		common.RelayedTransactionsV1V2DisableFlag,
+		common.RelayedTransactionsV3FixChecksFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -225,6 +226,14 @@ func (txProc *txProcessor) ProcessTransaction(tx *transaction.Transaction) (vmco
 	}()
 
 	txType, dstShardTxType, isRelayedV3 := txProc.txTypeHandler.ComputeTransactionType(tx)
+	verifyRelayedTxV3First := isRelayedV3 && txProc.enableEpochsHandler.IsFlagEnabled(common.RelayedTransactionsV3FixChecksFlag)
+	if verifyRelayedTxV3First {
+		err = txProc.verifyRelayedTxV3(tx)
+		if err != nil {
+			return vmcommon.UserError, err
+		}
+	}
+
 	err = txProc.checkTxValues(tx, acntSnd, acntDst, false)
 	if err != nil {
 		if errors.Is(err, process.ErrInsufficientFunds) {
@@ -251,7 +260,7 @@ func (txProc *txProcessor) ProcessTransaction(tx *transaction.Transaction) (vmco
 		return vmcommon.UserError, err
 	}
 
-	if isRelayedV3 {
+	if isRelayedV3 && !verifyRelayedTxV3First {
 		err = txProc.verifyRelayedTxV3(tx)
 		if err != nil {
 			return vmcommon.UserError, err
@@ -749,7 +758,7 @@ func (txProc *txProcessor) verifyRelayedTxV3(tx *transaction.Transaction) error 
 
 	relayerAccount, err := txProc.getAccountFromAddress(tx.RelayerAddr)
 	if err != nil {
-		return fmt.Errorf("%w, %s", process.ErrTransactionNotExecutable, err)
+		return err
 	}
 
 	if !check.IfNil(relayerAccount) && relayerAccount.IsGuarded() {

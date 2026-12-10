@@ -111,6 +111,10 @@ func TestWebServer_StartHttpServer(t *testing.T) {
 
 		err := ws.StartHttpServer()
 		require.Nil(t, err)
+		server := ws.httpServer.(*httpServer).server.(*http.Server)
+		require.Equal(t, readRequestTimeout, server.ReadTimeout)
+		require.Equal(t, readHeaderTimeout, server.ReadHeaderTimeout)
+		require.Equal(t, readHeaderTimeout, server.IdleTimeout)
 
 		time.Sleep(2 * time.Second)
 
@@ -202,4 +206,62 @@ func TestWebServer_CloseWithDisabledServerShouldNotPanic(t *testing.T) {
 
 	err = ws.Close()
 	assert.Nil(t, err)
+}
+
+func TestWebServer_CreateMiddlewareLimiters_RequestBodySizeLimiter(t *testing.T) {
+	t.Parallel()
+
+	argsWithoutLimit := createMockArgsNewWebServer()
+	argsWithoutLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 0
+	wsWithoutLimit, err := NewGinWebServerHandler(argsWithoutLimit)
+	require.NoError(t, err)
+	defer func() {
+		_ = wsWithoutLimit.Close()
+	}()
+	limitersWithout, err := wsWithoutLimit.createMiddlewareLimiters()
+	require.NoError(t, err)
+
+	argsWithLimit := createMockArgsNewWebServer()
+	argsWithLimit.AntiFloodConfig.MaxRequestBodySizeInBytes = 1024
+	wsWithLimit, err := NewGinWebServerHandler(argsWithLimit)
+	require.NoError(t, err)
+	defer func() {
+		_ = wsWithLimit.Close()
+	}()
+	limitersWith, err := wsWithLimit.createMiddlewareLimiters()
+	require.NoError(t, err)
+
+	assert.Equal(t, len(limitersWithout)+1, len(limitersWith))
+}
+
+func TestWebServer_MiddlewareOrderKeepsTransfersOutsideSlots(t *testing.T) {
+	t.Parallel()
+	const bodySizeLimiterType = "*middleware.requestBodySizeLimiter"
+
+	for _, antiflood := range []bool{true, false} {
+		args := createMockArgsNewWebServer()
+		args.AntiFloodConfig.WebServerAntifloodEnabled = antiflood
+		args.AntiFloodConfig.MaxRequestBodySizeInBytes = 2097152
+		args.AntiFloodConfig.MaxSendMultipleBodyBytes = 16777216
+		ws, err := NewGinWebServerHandler(args)
+		require.NoError(t, err)
+		processors, err := ws.createMiddlewareLimiters()
+		require.NoError(t, err)
+		if ws.cancelFunc != nil {
+			ws.cancelFunc()
+		}
+		names := make([]string, 0, len(processors))
+		for _, processor := range processors {
+			names = append(names, fmt.Sprintf("%T", processor))
+		}
+		expected := []string{"*middleware.trieOperationsTransport", "*middleware.sourceThrottler", "*middleware.responseTransfer",
+			bodySizeLimiterType, bodySizeLimiterType,
+			"*middleware.requestBodyBuffer", "*middleware.globalThrottler", "*middleware.trieOperationsThrottler",
+			"*middleware.responseLoggerMiddleware"}
+		if !antiflood {
+			expected = []string{"*middleware.trieOperationsTransport", "*middleware.responseTransfer", bodySizeLimiterType,
+				"*middleware.requestBodyBuffer", "*middleware.trieOperationsThrottler", "*middleware.responseLoggerMiddleware"}
+		}
+		require.Equal(t, expected, names)
+	}
 }

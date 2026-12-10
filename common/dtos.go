@@ -13,9 +13,12 @@ type GetProofResponse struct {
 
 // TransactionsPoolAPIResponse is a struct that holds the data to be returned when getting the transaction pool from an API call
 type TransactionsPoolAPIResponse struct {
-	RegularTransactions  []Transaction `json:"regularTransactions"`
-	SmartContractResults []Transaction `json:"smartContractResults"`
-	Rewards              []Transaction `json:"rewards"`
+	RegularTransactions     []Transaction `json:"regularTransactions"`
+	SmartContractResults    []Transaction `json:"smartContractResults"`
+	Rewards                 []Transaction `json:"rewards"`
+	NumRegularTransactions  uint64        `json:"numRegularTransactions"`
+	NumSmartContractResults uint64        `json:"numSmartContractResults"`
+	NumRewards              uint64        `json:"numRewards"`
 }
 
 // Transaction is a struct that holds transaction fields to be returned when getting the transactions from pool

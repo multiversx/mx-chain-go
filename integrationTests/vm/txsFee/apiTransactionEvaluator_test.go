@@ -30,7 +30,9 @@ func TestSCCallCostTransactionCost(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{}, 1)
+	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
+	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
 
@@ -55,7 +57,9 @@ func TestScDeployTransactionCost(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{}, 1)
+	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
+	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
 
@@ -75,7 +79,9 @@ func TestAsyncCallsTransactionCost(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{}, 1)
+	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
+	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
 
@@ -132,7 +138,9 @@ func TestESDTTransfer(t *testing.T) {
 		t.Skip("this is not a short test")
 	}
 
-	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{}, 1)
+	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
+		VMHardeningV1EnableEpoch: integrationTests.UnreachableEpoch,
+	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()
 
@@ -157,6 +165,7 @@ func TestAsyncESDTTransfer(t *testing.T) {
 
 	testContext, err := vm.CreatePreparedTxProcessorWithVMs(config.EnableEpochs{
 		DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+		VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 	}, 1)
 	require.Nil(t, err)
 	defer testContext.Close()

@@ -405,7 +405,7 @@ func createProcessorsForShardGenesisBlock(arg ArgsGenesisBlockCreator, enableEpo
 		EpochStartTrigger:        epochStart.NewEpochStartTrigger(),
 		RoundHandler:             &disabled.RoundHandler{},
 	}
-	esdtTransferParser, err := parsers.NewESDTTransferParser(arg.Core.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(arg.Core.InternalMarshalizer(), enableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}

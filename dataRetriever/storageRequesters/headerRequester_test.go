@@ -1,7 +1,10 @@
 package storagerequesters
 
 import (
+	"encoding/binary"
+	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/multiversx/mx-chain-go/testscommon/p2pmocks"
 	storageStubs "github.com/multiversx/mx-chain-go/testscommon/storage"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func createMockHeaderRequesterArg() ArgHeaderRequester {
@@ -302,7 +306,261 @@ func TestHeaderRequester_RequestDataFromNonceNotFoundShouldErr(t *testing.T) {
 	assert.Equal(t, expectedErr, err)
 	assert.False(t, newEpochCalled)
 	assert.False(t, sendCalled)
-	assert.True(t, hdReq.signaled)
+	assert.NotNil(t, hdReq.nonceMissTimer)
+	assert.False(t, hdReq.signaled)
+}
+
+// nonceIndexTestEnv wires a header requester whose nonce->hash index answers every nonce except the missing ones
+type nonceIndexTestEnv struct {
+	requester *headerRequester
+	chanClose chan endProcess.ArgEndProcess
+}
+
+func createNonceIndexTestEnv(t *testing.T, delay time.Duration, missingNonces ...uint64) *nonceIndexTestEnv {
+	missing := make(map[uint64]struct{}, len(missingNonces))
+	for _, nonce := range missingNonces {
+		missing[nonce] = struct{}{}
+	}
+
+	arg := createMockHeaderRequesterArg()
+	arg.ResponseTopicName = "headers-topic"
+	arg.DelayBeforeGracefulClose = delay
+	arg.ChanGracefullyClose = make(chan endProcess.ArgEndProcess, 1)
+	arg.NonceConverter = &mock.Uint64ByteSliceConverterMock{
+		ToByteSliceCalled: func(u uint64) []byte {
+			buff := make([]byte, 8)
+			binary.BigEndian.PutUint64(buff, u)
+			return buff
+		},
+		ToUint64Called: func(buff []byte) (uint64, error) {
+			return binary.BigEndian.Uint64(buff), nil
+		},
+	}
+	arg.HeadersNoncesStorage = &storageStubs.StorerStub{
+		SearchFirstCalled: func(key []byte) ([]byte, error) {
+			nonce := binary.BigEndian.Uint64(key)
+			if _, isMissing := missing[nonce]; isMissing {
+				return nil, expectedErr
+			}
+			return []byte(fmt.Sprintf("hash-%d", nonce)), nil
+		},
+	}
+	arg.HdrStorage = &storageStubs.StorerStub{
+		SearchFirstCalled: func(key []byte) ([]byte, error) {
+			return []byte("header"), nil
+		},
+	}
+	arg.Messenger = &p2pmocks.MessengerStub{
+		SendToConnectedPeerCalled: func(topic string, buff []byte, peerID core.PeerID) error {
+			return nil
+		},
+	}
+
+	hdReq, err := NewHeaderRequester(arg)
+	require.Nil(t, err)
+	t.Cleanup(func() {
+		hdReq.mutNonceMiss.Lock()
+		defer hdReq.mutNonceMiss.Unlock()
+		if hdReq.nonceMissTimer != nil {
+			hdReq.nonceMissTimer.Stop()
+			hdReq.nonceMissTimer = nil
+		}
+	})
+
+	return &nonceIndexTestEnv{
+		requester: hdReq,
+		chanClose: arg.ChanGracefullyClose,
+	}
+}
+
+func (env *nonceIndexTestEnv) expectNoSignalFor(t *testing.T, duration time.Duration) {
+	select {
+	case argClose := <-env.chanClose:
+		assert.Fail(t, "unexpected import completion signal", "description: %s", argClose.Description)
+	case <-time.After(duration):
+	}
+}
+
+func (env *nonceIndexTestEnv) expectSignalWithin(t *testing.T, duration time.Duration) endProcess.ArgEndProcess {
+	select {
+	case argClose := <-env.chanClose:
+		return argClose
+	case <-time.After(duration):
+		require.Fail(t, "import completion signal did not arrive in time")
+	}
+
+	return endProcess.ArgEndProcess{}
+}
+
+func TestHeaderRequester_NonceIndexMiss_NoHigherNonceSignalsOnce(t *testing.T) {
+	t.Parallel()
+
+	delay := 200 * time.Millisecond
+	env := createNonceIndexTestEnv(t, delay, 5)
+
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+
+	env.expectNoSignalFor(t, delay/2)
+	argClose := env.expectSignalWithin(t, 2*delay)
+	assert.Equal(t, common.ImportComplete, argClose.Reason)
+	assert.Contains(t, argClose.Description, "nonce 5")
+	assert.Contains(t, argClose.Description, "headers-topic")
+
+	// repeated misses after the signal do not restart the timer
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	env.expectNoSignalFor(t, 2*delay)
+	assert.False(t, env.requester.signaled)
+}
+
+func TestHeaderRequester_NonceIndexMiss_RepeatedMissesDoNotRestartTimer(t *testing.T) {
+	t.Parallel()
+
+	delay := 300 * time.Millisecond
+	env := createNonceIndexTestEnv(t, delay, 5)
+
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	for i := 0; i < 4; i++ {
+		time.Sleep(delay / 5)
+		assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	}
+
+	// the timer was armed by the first miss, so the signal arrives one delay after it
+	env.expectSignalWithin(t, delay/2)
+}
+
+func TestHeaderRequester_NonceIndexMiss_BelowPreviouslyFoundNonceDoesNotArmTimer(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 5)
+
+	require.NoError(t, env.requester.RequestDataFromNonce(6, 0))
+	require.NoError(t, env.requester.RequestDataFromNonce(4, 0))
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(5, 0), expectedErr)
+	require.Nil(t, env.requester.nonceMissTimer)
+}
+
+func TestHeaderRequester_NonceIndexMiss_HigherNonceCancelsAndNextMissRearms(t *testing.T) {
+	t.Parallel()
+
+	delay := 200 * time.Millisecond
+	env := createNonceIndexTestEnv(t, delay, 5, 8)
+
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	time.Sleep(delay / 2)
+	assert.Nil(t, env.requester.RequestDataFromNonce(6, 0))
+	assert.Nil(t, env.requester.nonceMissTimer)
+
+	// Retrying the known gap must not start another timer.
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	assert.Nil(t, env.requester.nonceMissTimer)
+	env.expectNoSignalFor(t, 2*delay)
+
+	// A miss beyond the highest hit can still end the import.
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(8, 0))
+	assert.Nil(t, env.requester.RequestDataFromNonce(7, 0))
+	argClose := env.expectSignalWithin(t, 2*delay)
+	assert.Equal(t, common.ImportComplete, argClose.Reason)
+	assert.Contains(t, argClose.Description, "nonce 8")
+}
+
+func TestHeaderRequester_NonceIndexMiss_CancelledCallbackDoesNotSignal(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 5, 8)
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(5, 0), expectedErr)
+	require.NoError(t, env.requester.RequestDataFromNonce(6, 0))
+	require.ErrorIs(t, env.requester.RequestDataFromNonce(8, 0), expectedErr)
+	require.NotNil(t, env.requester.nonceMissTimer)
+
+	// Simulate a callback which had already started when the first timer was stopped.
+	env.requester.signalImportCompleteOnNonceMiss(5)
+	require.Empty(t, env.chanClose)
+}
+
+func TestHeaderRequester_NonceIndexMiss_LowerNonceDoesNotCancel(t *testing.T) {
+	t.Parallel()
+
+	delay := 200 * time.Millisecond
+	env := createNonceIndexTestEnv(t, delay, 10)
+
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(10, 0))
+	for _, nonce := range []uint64{7, 8, 9} {
+		time.Sleep(delay / 5)
+		assert.Nil(t, env.requester.RequestDataFromNonce(nonce, 0))
+	}
+	assert.NotNil(t, env.requester.nonceMissTimer)
+
+	env.expectSignalWithin(t, 2*delay)
+}
+
+func TestHeaderRequester_NonceIndexMiss_ConcurrentHitsAndMisses(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 100)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(2)
+		go func(n uint64) {
+			defer wg.Done()
+			_ = env.requester.RequestDataFromNonce(100, 0)
+		}(uint64(i))
+		go func(n uint64) {
+			defer wg.Done()
+			_ = env.requester.RequestDataFromNonce(101+n, 0)
+		}(uint64(i))
+	}
+	wg.Wait()
+
+	// A higher successful lookup rules out completion at the gap regardless of request order.
+	assert.Nil(t, env.requester.nonceMissTimer)
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(100, 0))
+	assert.Nil(t, env.requester.nonceMissTimer)
+	env.expectNoSignalFor(t, 50*time.Millisecond)
+}
+
+func TestHeaderRequester_HashMissArmsBaseLatchIndependentlyOfNonceTimer(t *testing.T) {
+	t.Parallel()
+
+	delay := 200 * time.Millisecond
+	env := createNonceIndexTestEnv(t, delay, 5)
+	headerMissing := false
+	env.requester.hdrStorage = &storageStubs.StorerStub{
+		SearchFirstCalled: func(key []byte) ([]byte, error) {
+			if headerMissing {
+				return nil, expectedErr
+			}
+			return []byte("header"), nil
+		},
+	}
+
+	// the nonce timer gets cancelled by a higher nonce...
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	assert.Nil(t, env.requester.RequestDataFromNonce(6, 0))
+	assert.Nil(t, env.requester.nonceMissTimer)
+	assert.False(t, env.requester.signaled)
+
+	// ...but a by-hash miss still arms the base timer unconditionally
+	headerMissing = true
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(7, 0))
+	assert.True(t, env.requester.signaled)
+
+	argClose := env.expectSignalWithin(t, 2*delay)
+	assert.Equal(t, common.ImportComplete, argClose.Reason)
+	assert.NotContains(t, argClose.Description, "no header found for nonce")
+}
+
+func TestHeaderRequester_HashAndEpochLookupsDoNotTouchNonceTimer(t *testing.T) {
+	t.Parallel()
+
+	env := createNonceIndexTestEnv(t, time.Hour, 5)
+
+	assert.Equal(t, expectedErr, env.requester.RequestDataFromNonce(5, 0))
+	assert.Nil(t, env.requester.RequestDataFromHash([]byte("hash"), 0))
+	assert.Nil(t, env.requester.RequestDataFromEpoch([]byte(core.EpochStartIdentifier(7))))
+	assert.NotNil(t, env.requester.nonceMissTimer)
+	assert.False(t, env.requester.signaled)
 }
 
 func TestHeaderRequester_RequestDataFromNonceShouldWork(t *testing.T) {

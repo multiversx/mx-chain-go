@@ -421,6 +421,19 @@ func TestStorageServiceFactory_CreateForShard(t *testing.T) {
 
 		_ = storageService.CloseAll()
 	})
+	t.Run("should work with full history trie storers", func(t *testing.T) {
+		t.Parallel()
+
+		args := createMockArgument(t)
+		args.Config.StateTriesConfig.SnapshotsEnabled = true
+		storageServiceFactory, _ := NewStorageServiceFactory(args)
+		storageService, err := storageServiceFactory.CreateForShard()
+		require.Nil(t, err)
+
+		storer, _ := storageService.GetStorer(dataRetriever.UserAccountsUnit)
+		assert.Equal(t, "*pruning.fullHistoryTriePruningStorer", fmt.Sprintf("%T", storer))
+		_ = storageService.CloseAll()
+	})
 	t.Run("should work without DbLookupExtensions", func(t *testing.T) {
 		t.Parallel()
 
@@ -563,4 +576,24 @@ func TestStorageServiceFactory_CreateForMeta(t *testing.T) {
 
 		_ = storageService.CloseAll()
 	})
+}
+
+func TestValueOrDefault(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, uint32(7), valueOrDefault(7, 4, "setting", true))
+	require.Equal(t, uint32(4), valueOrDefault(0, 4, "setting", true))
+	require.Equal(t, uint32(4), valueOrDefault(0, 4, "setting", false))
+}
+
+func TestNewStorageServiceFactory_ColdOpenLimitsFallBackToDefaults(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgument(t)
+	args.Config.DbLookupExtensions.Enabled = true
+	require.Zero(t, args.Config.StoragePruning.FullHistoryColdOpensBurst)
+
+	storageServiceFactory, err := NewStorageServiceFactory(args)
+	require.NoError(t, err)
+	require.False(t, check.IfNil(storageServiceFactory.coldOpenLimiter))
 }
