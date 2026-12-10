@@ -40,7 +40,7 @@ func (rt *responseTransfer) MiddlewareHandlerFunc() gin.HandlerFunc {
 		writer := &transferWriter{
 			ResponseWriter:   c.Writer,
 			transfer:         rt,
-			hasRouteDeadline: isTrieListing(c),
+			hasRouteDeadline: isTrieOperation(c),
 			held:             budgetedBuffer{budget: rt.budget, unreservedBytes: rt.smallMaxBytes},
 		}
 		c.Writer = writer
