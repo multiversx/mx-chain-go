@@ -11,7 +11,7 @@ import (
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
 
-var ErrNilAccountAuthorizer = errors.New("nil account authorizer")
+var ErrNilAccountAuthorizer = process.ErrNilAccountAuthorizer
 
 func (txProc *txProcessor) processAccountKeyUpdate(tx *transaction.Transaction, sender state.UserAccountHandler, txHash, commitment []byte) (code vmcommon.ReturnCode, err error) {
 	handler, ok := sender.(state.AccountAuthenticationHandler)

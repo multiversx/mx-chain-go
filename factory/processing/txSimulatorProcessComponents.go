@@ -15,7 +15,6 @@ import (
 	"github.com/multiversx/mx-chain-go/genesis"
 	processDisabled "github.com/multiversx/mx-chain-go/genesis/process/disabled"
 	"github.com/multiversx/mx-chain-go/process"
-	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/block/preprocess"
 	"github.com/multiversx/mx-chain-go/process/coordinator"
 	"github.com/multiversx/mx-chain-go/process/factory/shard"
@@ -413,7 +412,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 		return args, nil, nil, nil, err
 	}
 
-	accountAuthorizer, err := accountAuthentication.NewAuthorizer(pcf.crypto.AccountSignatureRegistry(), pcf.coreData.EnableEpochsHandler(), pcf.bootstrapComponents.GuardedAccountHandler(), []byte(pcf.coreData.ChainID()))
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
 	if err != nil {
 		return args, nil, nil, nil, err
 	}

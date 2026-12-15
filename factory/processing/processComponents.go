@@ -52,6 +52,7 @@ import (
 	processGenesis "github.com/multiversx/mx-chain-go/genesis/process"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/block"
 	"github.com/multiversx/mx-chain-go/process/block/bootstrapStorage"
 	"github.com/multiversx/mx-chain-go/process/block/cutoff"
@@ -1780,7 +1781,12 @@ func (pcf *processComponentsFactory) newShardInterceptorContainerFactory(
 	nodeOperationMode common.NodeOperation,
 ) (process.InterceptorsContainerFactory, process.TimeCacher, error) {
 	headerBlackList := cache.NewTimeCache(timeSpanForBadHeaders)
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
+	if err != nil {
+		return nil, nil, err
+	}
 	shardInterceptorsContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       accountAuthorizer,
 		CoreComponents:                          pcf.coreData,
 		CryptoComponents:                        pcf.crypto,
 		Accounts:                                pcf.state.AccountsAdapterAPI(),
@@ -1838,7 +1844,12 @@ func (pcf *processComponentsFactory) newMetaInterceptorContainerFactory(
 	nodeOperationMode common.NodeOperation,
 ) (process.InterceptorsContainerFactory, process.TimeCacher, error) {
 	headerBlackList := cache.NewTimeCache(timeSpanForBadHeaders)
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
+	if err != nil {
+		return nil, nil, err
+	}
 	metaInterceptorsContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       accountAuthorizer,
 		CoreComponents:                          pcf.coreData,
 		CryptoComponents:                        pcf.crypto,
 		ShardCoordinator:                        pcf.bootstrapComponents.ShardCoordinator(),
@@ -1970,7 +1981,12 @@ func (pcf *processComponentsFactory) createExportFactoryHandler(
 	if pcf.prefConfigs.Preferences.FullArchive {
 		nodeOperationMode = common.FullArchiveMode
 	}
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
+	if err != nil {
+		return nil, err
+	}
 	argsExporter := updateFactory.ArgsExporter{
+		AccountAuthorizer:                       accountAuthorizer,
 		CoreComponents:                          pcf.coreData,
 		CryptoComponents:                        pcf.crypto,
 		StatusCoreComponents:                    pcf.statusCoreComponents,
@@ -2258,4 +2274,8 @@ func wrapLogs(logs []*transaction.LogData) []data.LogDataHandler {
 	}
 
 	return ret
+}
+
+func (pcf *processComponentsFactory) newAccountAuthorizer() (process.AccountAuthorizer, error) {
+	return accountAuthentication.NewAuthorizer(pcf.crypto.AccountSignatureRegistry(), pcf.coreData.EnableEpochsHandler(), pcf.bootstrapComponents.GuardedAccountHandler(), []byte(pcf.coreData.ChainID()))
 }

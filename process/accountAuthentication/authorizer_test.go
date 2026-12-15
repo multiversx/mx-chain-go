@@ -328,6 +328,8 @@ func TestAuthorizerRejectsUnsupportedAndCorruptAccountState(t *testing.T) {
 	sc, err := accounts.NewUserAccount(scAddress, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
 	require.NoError(t, err)
 	tx.SndAddr, tx.RcvAddr = scAddress, scAddress
+	tx.Authentication.PublicKey = scAddress
+	tx.Authentication.PolicyVersion = 0
 	_, err = f.authorizer.Authorize(tx, sc, 10)
 	require.ErrorIs(t, err, ErrUnsupportedAccount)
 }
@@ -363,4 +365,69 @@ func TestAuthorizerConcurrentReadOnlyVerification(t *testing.T) {
 	workers.Wait()
 	version, _, _ := state.GetAccountAuthentication(f.account)
 	require.Equal(t, uint64(1), version)
+}
+
+func TestVerifySignaturesIndependentOfSourcePolicy(t *testing.T) {
+	f := newAuthFixture(t)
+	registration := f.update(t, 10, nil, f.first)
+	require.NoError(t, f.authorizer.VerifySignatures(registration))
+	_, err := f.authorizer.CheckAuthority(registration, f.account, 9)
+	require.ErrorIs(t, err, ErrAuthenticationDisabled)
+	require.NoError(t, f.authorizer.VerifySignatures(registration))
+	f.install(t, 1, f.first)
+	rotation := f.update(t, 20, f.first, f.second)
+	require.NoError(t, f.authorizer.VerifySignatures(rotation))
+	_, err = f.authorizer.CheckAuthority(rotation, f.account, 30)
+	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
+	require.NoError(t, f.authorizer.VerifySignatures(rotation))
+	rotation.Authentication.Signature[0] ^= 1
+	require.Error(t, f.authorizer.VerifySignatures(rotation))
+	rotation.Authentication.Signature[0] ^= 1
+	rotation.Authentication.PossessionSignature[0] ^= 1
+	require.Error(t, f.authorizer.VerifySignatures(rotation))
+	require.Error(t, f.authorizer.VerifySignatures(nil))
+	require.Error(t, f.authorizer.VerifySignatures(&transaction.Transaction{}))
+	registration.ChainID = []byte("X")
+	require.ErrorIs(t, f.authorizer.VerifySignatures(registration), ErrInvalidAuthority)
+}
+
+func TestCheckAuthorityLegacyMissingSenderAtActivation(t *testing.T) {
+	f := newAuthFixture(t)
+	tx := &transaction.Transaction{RelayerAddr: []byte("relayer")}
+	_, err := f.authorizer.CheckAuthority(tx, nil, 19)
+	require.NoError(t, err)
+	_, err = f.authorizer.CheckAuthority(tx, nil, 20)
+	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
+}
+
+func TestPolicyPreflightAccountRequirement(t *testing.T) {
+	f := newAuthFixture(t)
+	registration := f.update(t, 10, nil, f.first)
+	required, err := f.authorizer.CheckPolicy(registration, 9)
+	require.False(t, required)
+	require.ErrorIs(t, err, ErrAuthenticationDisabled)
+	required, err = f.authorizer.CheckPolicy(registration, 10)
+	require.True(t, required)
+	require.NoError(t, err)
+	legacy := &transaction.Transaction{}
+	required, err = f.authorizer.CheckPolicy(legacy, 19)
+	require.False(t, required)
+	require.NoError(t, err)
+	legacy.Data = []byte("SetGuardian@key")
+	required, err = f.authorizer.CheckPolicy(legacy, 19)
+	require.True(t, required)
+	require.NoError(t, err)
+	required, err = f.authorizer.CheckPolicy(legacy, 20)
+	require.False(t, required)
+	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
+	_, err = f.authorizer.CheckPolicy(nil, 20)
+	require.ErrorIs(t, err, transaction.ErrInvalidAccountAuthentication)
+}
+
+func TestUnsupportedPossessionSchemeRejectedBeforeApprovalSignature(t *testing.T) {
+	f := newAuthFixture(t)
+	tx := f.update(t, 10, nil, f.first)
+	tx.Authentication.Signature[0] ^= 1
+	tx.Authentication.RequestedSchemeID = 123
+	require.ErrorIs(t, f.authorizer.VerifySignatures(tx), cryptoFactory.ErrUnsupportedAccountSignatureScheme)
 }

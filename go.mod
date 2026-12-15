@@ -5,6 +5,7 @@ go 1.26
 require (
 	github.com/beevik/ntp v1.3.0
 	github.com/davecgh/go-spew v1.1.1
+	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-contrib/pprof v1.5.4
 	github.com/gin-gonic/gin v1.12.0
@@ -17,7 +18,7 @@ require (
 	github.com/libp2p/go-libp2p-pubsub v0.16.0
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/multiversx/mx-chain-communication-go v1.4.2
-	github.com/multiversx/mx-chain-core-go v1.5.1
+	github.com/multiversx/mx-chain-core-go v1.5.2-0.20261205165419-bfc6a9da7491
 	github.com/multiversx/mx-chain-crypto-go v1.3.3
 	github.com/multiversx/mx-chain-es-indexer-go v1.10.3
 	github.com/multiversx/mx-chain-logger-go v1.2.0
@@ -57,7 +58,6 @@ require (
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/cpuguy83/go-md2man/v2 v2.0.7 // indirect
 	github.com/davidlazar/go-crypto v0.0.0-20200604182044-b73af7476f6c // indirect
-	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect
 	github.com/denisbrodbeck/machineid v1.0.1 // indirect
 	github.com/dunglas/httpsfv v1.1.0 // indirect
 	github.com/elastic/go-elasticsearch/v7 v7.12.0 // indirect

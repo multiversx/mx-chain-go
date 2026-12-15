@@ -241,7 +241,7 @@ func (txProc *txProcessor) ProcessTransaction(tx *transaction.Transaction) (vmco
 	if txProc.shardCoordinator.ComputeId(tx.SndAddr) == txProc.shardCoordinator.SelfId() {
 		targetCommitment, err = txProc.accountAuthorizer.Authorize(tx, acntSnd, txProc.accountAuthenticationEpoch())
 		if err != nil {
-			return vmcommon.UserError, err
+			return vmcommon.UserError, errors.Join(process.ErrTransactionNotExecutable, err)
 		}
 	}
 
@@ -1215,4 +1215,28 @@ func isNonExecutableError(executionErr error) bool {
 // IsInterfaceNil returns true if there is no value under the interface
 func (txProc *txProcessor) IsInterfaceNil() bool {
 	return txProc == nil
+}
+
+func (txProc *txProcessor) CheckSelectionAuthority(tx *transaction.Transaction, accounts *state.AccountsEphemeralProvider, epoch uint32) error {
+	if tx == nil {
+		return process.ErrNilTransaction
+	}
+	if !process.IsAccountPolicyRequired(tx, txProc.enableEpochsHandler, epoch) {
+		return nil
+	}
+	if tx.Authentication == nil {
+		requiresAccount, err := txProc.accountAuthorizer.CheckPolicy(tx, epoch)
+		if err != nil || !requiresAccount {
+			return err
+		}
+	}
+	if accounts == nil {
+		return process.ErrNilAccountsAdapter
+	}
+	account, err := accounts.GetUserAccount(tx.SndAddr)
+	if err != nil {
+		return err
+	}
+	_, err = txProc.accountAuthorizer.CheckAuthority(tx, account, epoch)
+	return err
 }

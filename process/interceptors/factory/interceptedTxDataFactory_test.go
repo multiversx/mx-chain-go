@@ -1,14 +1,19 @@
 package factory
 
 import (
+	"bytes"
+	"errors"
 	"math/big"
 	"testing"
 
 	dataTransaction "github.com/multiversx/mx-chain-core-go/data/transaction"
+	"github.com/multiversx/mx-chain-core-go/marshal"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/mock"
 	"github.com/multiversx/mx-chain-go/process/transaction"
+	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewInterceptedTxDataFactory_NilArgumentShouldErr(t *testing.T) {
@@ -201,4 +206,46 @@ func TestInterceptedTxDataFactory_ShouldWorkAndCreate(t *testing.T) {
 
 	_, ok := interceptedData.(*transaction.InterceptedTransaction)
 	assert.True(t, ok)
+}
+
+func TestNewInterceptedTxDataFactory_NilAccountAuthorizer(t *testing.T) {
+	coreComponents, cryptoComponents := createMockComponentHolders()
+	args := createMockArgument(coreComponents, cryptoComponents)
+	args.AccountAuthorizer = nil
+	factory, err := NewInterceptedTxDataFactory(args)
+	assert.ErrorIs(t, err, process.ErrNilAccountAuthorizer)
+	assert.Nil(t, factory)
+}
+
+func TestInterceptedTxDataFactoryUsesAccountAuthorizer(t *testing.T) {
+	coreComponents, cryptoComponents := createMockComponentHolders()
+	coreComponents.IntMarsh = &marshal.GogoProtoMarshalizer{}
+	args := createMockArgument(coreComponents, cryptoComponents)
+	calls := 0
+	signatureError := errors.New("signature rejected")
+	args.AccountAuthorizer = &testscommon.AccountAuthorizerStub{VerifySignaturesCalled: func(*dataTransaction.Transaction) error {
+		calls++
+		return signatureError
+	}}
+	args.WhiteListerVerifiedTxs = &testscommon.WhiteListHandlerStub{IsWhiteListedCalled: func(process.InterceptedData) bool { return true }}
+	factory, err := NewInterceptedTxDataFactory(args)
+	require.NoError(t, err)
+	tx := &dataTransaction.Transaction{Value: big.NewInt(0), SndAddr: bytes.Repeat([]byte{1}, 32), RcvAddr: bytes.Repeat([]byte{2}, 32),
+		ChainID: []byte(coreComponents.ChainID()), Version: dataTransaction.AccountAuthenticationTransactionVersion,
+		Authentication: &dataTransaction.AccountAuthentication{FormatVersion: 1, Operation: dataTransaction.AccountOperationNormal,
+			SchemeID: 1, PublicKey: []byte("key"), Signature: []byte("signature")},
+	}
+	wire, err := coreComponents.IntMarsh.Marshal(tx)
+	require.NoError(t, err)
+	intercepted, err := factory.Create(wire, "peer")
+	require.NoError(t, err)
+	require.ErrorIs(t, intercepted.CheckValidity(), signatureError)
+	require.Equal(t, 1, calls)
+	tx.Signature = []byte("conflicting legacy signature")
+	wire, err = coreComponents.IntMarsh.Marshal(tx)
+	require.NoError(t, err)
+	intercepted, err = factory.Create(wire, "peer")
+	require.NoError(t, err)
+	require.ErrorIs(t, intercepted.CheckValidity(), dataTransaction.ErrInvalidAccountAuthentication)
+	require.Equal(t, 1, calls)
 }

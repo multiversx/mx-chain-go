@@ -2,6 +2,7 @@ package processing_test
 
 import (
 	"bytes"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -167,7 +168,7 @@ func TestAPISimulationAuthorizesAtExecutionEpoch(t *testing.T) {
 		result, simulationErr := evaluator.SimulateTransactionExecution(tx)
 		require.NoError(t, simulationErr)
 		if epoch == 20 {
-			require.Equal(t, accountAuthentication.ErrConfiguredKeyRequired.Error(), result.FailReason)
+			require.Equal(t, errors.Join(process.ErrTransactionNotExecutable, accountAuthentication.ErrConfiguredKeyRequired).Error(), result.FailReason)
 		} else {
 			require.Equal(t, process.ErrHigherNonceInTransaction.Error(), result.FailReason)
 		}

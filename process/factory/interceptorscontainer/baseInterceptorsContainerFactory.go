@@ -279,6 +279,7 @@ func (bicf *baseInterceptorsContainerFactory) createOneTxInterceptor(topic strin
 		bicf.argInterceptorFactory.CoreComponents.TxVersionChecker(),
 		bicf.enableEpochsHandler,
 		bicf.maxTxNonceDeltaAllowed,
+		bicf.argInterceptorFactory.AccountAuthorizer,
 	)
 	if err != nil {
 		return nil, err
@@ -304,6 +305,11 @@ func (bicf *baseInterceptorsContainerFactory) createOneTxInterceptor(topic strin
 		return nil, err
 	}
 
+	policyVerifier, err := interceptors.NewTransactionPolicyVerifier(interceptedDataVerifier, txValidator, bicf.whiteListHandler, isCrossShard)
+	if err != nil {
+		return nil, err
+	}
+
 	internalMarshaller := bicf.argInterceptorFactory.CoreComponents.InternalMarshalizer()
 	interceptor, err := interceptors.NewMultiDataInterceptor(
 		interceptors.ArgMultiDataInterceptor{
@@ -317,7 +323,7 @@ func (bicf *baseInterceptorsContainerFactory) createOneTxInterceptor(topic strin
 			WhiteListRequest:        bicf.whiteListHandler,
 			CurrentPeerId:           bicf.mainMessenger.ID(),
 			PreferredPeersHolder:    bicf.preferredPeersHolder,
-			InterceptedDataVerifier: interceptedDataVerifier,
+			InterceptedDataVerifier: policyVerifier,
 			ManagedPeersHolder:      bicf.argInterceptorFactory.CryptoComponents.ManagedPeersHolder(),
 		},
 	)

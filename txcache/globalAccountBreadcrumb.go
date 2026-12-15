@@ -10,9 +10,10 @@ import (
 // globalAccountBreadcrumb will be used for the elements stored in the globalAccountBreadcrumbs from the SelectionTracker.
 // A globalAccountBreadcrumb should be affected each time a tracked block is added or removed.
 type globalAccountBreadcrumb struct {
-	firstNonce      core.OptionalUint64
-	lastNonce       core.OptionalUint64
-	consumedBalance *big.Int
+	firstNonce             core.OptionalUint64
+	lastNonce              core.OptionalUint64
+	consumedBalance        *big.Int
+	pendingKeyUpdateBlocks int
 }
 
 // newGlobalAccountBreadcrumb creates a new global account breadcrumb
@@ -41,6 +42,9 @@ func (gab *globalAccountBreadcrumb) resetNonces() {
 // but should be used only after the validation of the proposed block passed.
 func (gab *globalAccountBreadcrumb) updateOnAddedBreadcrumb(receivedBreadcrumb *accountBreadcrumb) {
 	gab.extendConsumedBalance(receivedBreadcrumb)
+	if receivedBreadcrumb.hasKeyUpdate {
+		gab.pendingKeyUpdateBlocks++
+	}
 
 	// when a tracked block is added, we should only extend the nonce range of the global account breadcrumb
 	if receivedBreadcrumb.hasUnknownNonce() {
@@ -64,7 +68,7 @@ func (gab *globalAccountBreadcrumb) extendRightNonceRange(receivedBreadcrumb *ac
 
 // updateOnRemovedBreadcrumbWithSameNonceOrBelow updates the global account breadcrumb when a block is removed on the OnExecutedBlock notification
 func (gab *globalAccountBreadcrumb) updateOnRemovedBreadcrumbWithSameNonceOrBelow(receivedBreadcrumb *accountBreadcrumb) (bool, error) {
-	err := gab.reduceConsumedBalance(receivedBreadcrumb)
+	err := gab.removeBlockContribution(receivedBreadcrumb)
 	if err != nil {
 		return false, err
 	}
@@ -97,7 +101,7 @@ func (gab *globalAccountBreadcrumb) reduceLeftNonceRange(receivedBreadcrumb *acc
 // updateOnRemoveBreadcrumbWithSameNonceOrAbove updates the global account breadcrumb when a block is removed on the OnProposedBlock notification,
 // but should be used only after the validation of the proposed block passed.
 func (gab *globalAccountBreadcrumb) updateOnRemoveBreadcrumbWithSameNonceOrAbove(receivedBreadcrumb *accountBreadcrumb) (bool, error) {
-	err := gab.reduceConsumedBalance(receivedBreadcrumb)
+	err := gab.removeBlockContribution(receivedBreadcrumb)
 	if err != nil {
 		return false, err
 	}
@@ -127,8 +131,10 @@ func (gab *globalAccountBreadcrumb) reduceRightNonceRange(receivedBreadcrumb *ac
 	gab.lastNonce.HasValue = true
 }
 
-// reduceConsumedBalance reduces the consumed balance of the global account breadcrumb by subtracting the received balance
-func (gab *globalAccountBreadcrumb) reduceConsumedBalance(receivedBreadcrumb *accountBreadcrumb) error {
+func (gab *globalAccountBreadcrumb) removeBlockContribution(receivedBreadcrumb *accountBreadcrumb) error {
+	if receivedBreadcrumb.hasKeyUpdate {
+		gab.pendingKeyUpdateBlocks--
+	}
 	_ = gab.consumedBalance.Sub(gab.consumedBalance, receivedBreadcrumb.consumedBalance)
 	if gab.consumedBalance.Sign() == -1 {
 		return errNegativeBalanceForBreadcrumb
@@ -172,6 +178,7 @@ func (gab *globalAccountBreadcrumb) isContinuousWithSessionNonce(sessionNonce ui
 func (gab *globalAccountBreadcrumb) getSnapshotOfGlobalBreadcrumb() *globalAccountBreadcrumb {
 	gabCopy := newGlobalAccountBreadcrumb()
 
+	gabCopy.pendingKeyUpdateBlocks = gab.pendingKeyUpdateBlocks
 	gabCopy.firstNonce = gab.firstNonce
 	gabCopy.lastNonce = gab.lastNonce
 	gabCopy.consumedBalance = big.NewInt(0).Set(gab.consumedBalance)

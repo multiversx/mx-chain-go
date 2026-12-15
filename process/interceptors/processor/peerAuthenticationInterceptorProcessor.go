@@ -60,7 +60,7 @@ func checkArgsPeerAuthentication(args ArgPeerAuthenticationInterceptorProcessor)
 
 // Validate checks if the intercepted data can be processed
 // returns nil as proper validity checks are done at intercepted data level
-func (paip *peerAuthenticationInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (paip *peerAuthenticationInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

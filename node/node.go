@@ -36,6 +36,7 @@ import (
 	"github.com/multiversx/mx-chain-go/node/external"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/dataValidators"
 	"github.com/multiversx/mx-chain-go/process/smartContract"
 	procTx "github.com/multiversx/mx-chain-go/process/transaction"
@@ -732,13 +733,12 @@ func (n *Node) ValidateTransaction(tx *transaction.Transaction) error {
 		return err
 	}
 
-	txValidator, intTx, err := n.commonTransactionValidation(tx, n.processComponents.WhiteListerVerifiedTxs(), n.processComponents.WhiteListHandler(), true)
-	if err != nil {
-		return err
+	txValidator, intTx, err := n.commonTransactionValidation(tx, n.processComponents.WhiteListerVerifiedTxs(), n.processComponents.WhiteListHandler(), true, false)
+	if err == nil {
+		err = txValidator.CheckTxValidity(intTx)
 	}
 
-	err = txValidator.CheckTxValidity(intTx)
-	if errors.Is(err, process.ErrAccountNotFound) {
+	if tx.Authentication == nil && errors.Is(err, process.ErrAccountNotFound) {
 		return fmt.Errorf("%w for address %s",
 			process.ErrInsufficientFunds,
 			n.extractAddressFromError(err),
@@ -751,18 +751,22 @@ func (n *Node) ValidateTransaction(tx *transaction.Transaction) error {
 // ValidateTransactionForSimulation will validate a transaction for use in transaction simulation process
 func (n *Node) ValidateTransactionForSimulation(tx *transaction.Transaction, checkSignature bool) error {
 	disabledWhiteListHandler := disabled.NewDisabledWhiteListDataVerifier()
-	txValidator, intTx, err := n.commonTransactionValidation(tx, disabledWhiteListHandler, disabledWhiteListHandler, checkSignature)
+	txValidator, intTx, err := n.commonTransactionValidation(tx, disabledWhiteListHandler, disabledWhiteListHandler, checkSignature, n.canSimulateMissingAccount(tx))
 	if err != nil {
 		return err
 	}
 
 	err = txValidator.CheckTxValidity(intTx)
-	if errors.Is(err, process.ErrAccountNotFound) {
-		// we allow the broadcast of provided transaction even if that transaction is not targeted on the current shard
+	if errors.Is(err, process.ErrAccountNotFound) && n.canSimulateMissingAccount(tx) {
 		return nil
 	}
 
 	return err
+}
+
+func (n *Node) canSimulateMissingAccount(tx *transaction.Transaction) bool {
+	return tx != nil && tx.Authentication == nil && !n.coreComponents.EnableEpochsHandler().IsFlagEnabledInEpoch(
+		common.AccountConfiguredKeyEnforceFlag, n.coreComponents.EnableEpochsHandler().GetCurrentEpoch())
 }
 
 func (n *Node) commonTransactionValidation(
@@ -770,7 +774,12 @@ func (n *Node) commonTransactionValidation(
 	whiteListerVerifiedTxs process.WhiteListHandler,
 	whiteListRequest process.WhiteListHandler,
 	checkSignature bool,
+	allowMissingAccount bool,
 ) (process.TxValidator, process.InterceptedTransactionHandler, error) {
+	accountAuthorizer, err := accountAuthentication.NewAuthorizer(n.cryptoComponents.AccountSignatureRegistry(), n.coreComponents.EnableEpochsHandler(), n.bootstrapComponents.GuardedAccountHandler(), []byte(n.coreComponents.ChainID()))
+	if err != nil {
+		return nil, nil, err
+	}
 	txValidator, err := dataValidators.NewTxValidator(
 		n.stateComponents.AccountsAdapterAPI(),
 		n.processComponents.ShardCoordinator(),
@@ -779,6 +788,7 @@ func (n *Node) commonTransactionValidation(
 		n.coreComponents.TxVersionChecker(),
 		n.coreComponents.EnableEpochsHandler(),
 		n.maxTxNonceDeltaAllowed,
+		accountAuthorizer,
 	)
 
 	if err != nil {
@@ -818,8 +828,16 @@ func (n *Node) commonTransactionValidation(
 		n.coreComponents.TxSignHasher(),
 		n.coreComponents.TxVersionChecker(),
 		n.coreComponents.EnableEpochsHandler(),
+		accountAuthorizer,
 	)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err = intTx.CheckIntegrity(); err != nil {
+		return nil, nil, err
+	}
+	if err = txValidator.CheckTxPolicy(intTx); err != nil && !(allowMissingAccount && errors.Is(err, process.ErrAccountNotFound)) {
 		return nil, nil, err
 	}
 

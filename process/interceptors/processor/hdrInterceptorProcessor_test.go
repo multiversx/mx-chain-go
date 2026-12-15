@@ -1,6 +1,7 @@
 package processor_test
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -105,7 +106,7 @@ func TestHdrInterceptorProcessor_ValidateNilHdrShouldErr(t *testing.T) {
 
 	hip, _ := processor.NewHdrInterceptorProcessor(createMockHdrArgument())
 
-	err := hip.Validate(nil, "")
+	err := hip.Validate(nil, "", p2p.Broadcast)
 
 	assert.Equal(t, process.ErrWrongTypeAssertion, err)
 }
@@ -136,7 +137,7 @@ func TestHdrInterceptorProcessor_ValidateHeaderIsBlackListedShouldErr(t *testing
 			},
 		},
 	}
-	err := hip.Validate(hdrInterceptedData, "")
+	err := hip.Validate(hdrInterceptedData, "", p2p.Broadcast)
 
 	assert.Equal(t, process.ErrHeaderIsBlackListed, err)
 }
@@ -163,7 +164,7 @@ func TestHdrInterceptorProcessor_ValidateReturnsNil(t *testing.T) {
 			},
 		},
 	}
-	err := hip.Validate(hdrInterceptedData, "")
+	err := hip.Validate(hdrInterceptedData, "", p2p.Broadcast)
 
 	assert.Nil(t, err)
 }
@@ -196,7 +197,7 @@ func TestHdrInterceptorProcessor_ValidateExcludedRoundShouldReturnBeforeBlacklis
 		},
 	}
 
-	err = hip.Validate(hdrInterceptedData, "")
+	err = hip.Validate(hdrInterceptedData, "", p2p.Broadcast)
 
 	assert.ErrorIs(t, err, common.ErrRoundExcluded)
 }

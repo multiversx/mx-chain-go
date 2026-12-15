@@ -1,7 +1,13 @@
 package interceptorscontainer_test
 
 import (
+	"bytes"
 	"errors"
+	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-core-go/data/batch"
+	"github.com/multiversx/mx-chain-core-go/data/transaction"
+	"github.com/multiversx/mx-chain-core-go/marshal"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -743,6 +749,7 @@ func getArgumentsShard(
 	cryptoComp *mock.CryptoComponentsMock,
 ) interceptorscontainer.CommonInterceptorsContainerFactoryArgs {
 	return interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       &testscommon.AccountAuthorizerStub{},
 		CoreComponents:                          coreComp,
 		CryptoComponents:                        cryptoComp,
 		Accounts:                                &stateMock.AccountsStub{},
@@ -783,4 +790,34 @@ func getArgumentsShard(
 			},
 		},
 	}
+}
+
+func TestTransactionFactoryFiltersPolicyBeforeSignatureVerifier(t *testing.T) {
+	coreComp, cryptoComp := createMockComponentHolders()
+	coreComp.IntMarsh = &marshal.GogoProtoMarshalizer{}
+	coreComp.EnableEpochsHandlerField = &enableEpochsHandlerMock.EnableEpochsHandlerStub{IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, _ uint32) bool { return flag == common.AccountConfiguredKeyEnforceFlag }}
+	args := getArgumentsShard(coreComp, cryptoComp)
+	denied := errors.New("configured key required")
+	policyCalls, signatureCalls := 0, 0
+	args.AccountAuthorizer = &testscommon.AccountAuthorizerStub{CheckPolicyCalled: func(*transaction.Transaction, uint32) (bool, error) { policyCalls++; return false, denied }}
+	args.InterceptedDataVerifierFactory = &mock.InterceptedDataVerifierFactoryMock{CreateCalled: func(string) (process.InterceptedDataVerifier, error) {
+		return &mock.InterceptedDataVerifierMock{VerifyCalled: func(process.InterceptedData, string, p2p.BroadcastMethod) error { signatureCalls++; return nil }}, nil
+	}}
+	factoryInstance, err := interceptorscontainer.NewShardInterceptorsContainerFactory(args)
+	require.NoError(t, err)
+	main, _, err := factoryInstance.Create()
+	require.NoError(t, err)
+	topic := factory.GossipTopics().Transactions.To(args.ShardCoordinator, args.ShardCoordinator.SelfId())
+	handler, err := main.Get(topic)
+	require.NoError(t, err)
+	tx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: bytes.Repeat([]byte{1}, 32), RcvAddr: bytes.Repeat([]byte{2}, 32), ChainID: []byte(chainID), Version: 1, Signature: bytes.Repeat([]byte{3}, 64)}
+	encoded, err := coreComp.IntMarsh.Marshal(tx)
+	require.NoError(t, err)
+	payload, err := coreComp.IntMarsh.Marshal(&batch.Batch{Data: [][]byte{encoded}})
+	require.NoError(t, err)
+	_, err = handler.ProcessReceivedMessage(&p2pmocks.P2PMessageMock{DataField: payload, TopicField: topic, BroadcastMethodField: p2p.Broadcast}, "peer", &p2pmocks.MessengerStub{})
+	require.ErrorIs(t, err, p2p.ErrMessageShouldBeIgnored)
+	require.ErrorIs(t, err, denied)
+	require.Equal(t, 1, policyCalls)
+	require.Zero(t, signatureCalls)
 }

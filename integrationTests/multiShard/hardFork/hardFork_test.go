@@ -629,6 +629,7 @@ func createHardForkExporter(
 			},
 		}
 		argsExportHandler := factory.ArgsExporter{
+			AccountAuthorizer:    &testscommon.AccountAuthorizerStub{},
 			CoreComponents:       coreComponents,
 			CryptoComponents:     cryptoComponents,
 			StatusCoreComponents: statusCoreComponents,

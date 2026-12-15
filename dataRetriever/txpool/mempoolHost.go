@@ -138,3 +138,11 @@ func (host *mempoolHost) GetTransferredValue(tx data.TransactionHandler) *big.In
 func (host *mempoolHost) IsInterfaceNil() bool {
 	return host == nil
 }
+
+func (host *mempoolHost) GetCurrentEpoch() uint32 {
+	return host.txGasHandler.GetCurrentEpoch()
+}
+
+func (host *mempoolHost) ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (*big.Int, error) {
+	return host.txGasHandler.ComputePoolFeeInEpoch(tx, epoch)
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/economicsmocks"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
+	stateMock "github.com/multiversx/mx-chain-go/testscommon/state"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/stretchr/testify/require"
 )
@@ -35,6 +36,27 @@ func (a *registrationAccounts) RevertToSnapshot(snapshot int) error {
 		return a.revert(snapshot)
 	}
 	return a.AccountsAdapter.RevertToSnapshot(snapshot)
+}
+
+func TestSelectionAuthorityBeforeRegistrationAndOnLookupFailure(t *testing.T) {
+	t.Parallel()
+	args := createArgsForTxProcessor()
+	processor, err := txproc.NewTxProcessor(args)
+	require.NoError(t, err)
+	require.ErrorIs(t, processor.CheckSelectionAuthority(nil, nil, 0), process.ErrNilTransaction)
+	tx := &transaction.Transaction{SndAddr: []byte("sender")}
+	require.NoError(t, processor.CheckSelectionAuthority(tx, nil, 0))
+
+	lookupErr := errors.New("account read failed")
+	accounts, err := state.NewAccountsEphemeralProvider(&stateMock.AccountsStub{
+		GetExistingAccountCalled: func(address []byte) (vmcommon.AccountHandler, error) {
+			require.Equal(t, tx.SndAddr, address)
+			return nil, lookupErr
+		},
+	})
+	require.NoError(t, err)
+	tx.Authentication = &transaction.AccountAuthentication{}
+	require.ErrorIs(t, processor.CheckSelectionAuthority(tx, accounts, 10), lookupErr)
 }
 
 func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
@@ -146,6 +168,9 @@ func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
 			root, rootErr := adb.RootHash()
 			require.NoError(t, rootErr)
 			require.Equal(t, originalRoot, root)
+			if failure == "authorization" {
+				require.ErrorIs(t, err, process.ErrTransactionNotExecutable)
+			}
 			if failure == "authorization" || failure == "nonce" {
 				require.Zero(t, writes)
 			}

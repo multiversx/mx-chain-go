@@ -23,7 +23,7 @@ type EpochStartMetaBlockProcessorStub struct {
 }
 
 // Validate -
-func (esmbps *EpochStartMetaBlockProcessorStub) Validate(data process.InterceptedData, fromConnectedPeer core.PeerID) error {
+func (esmbps *EpochStartMetaBlockProcessorStub) Validate(data process.InterceptedData, fromConnectedPeer core.PeerID, _ p2p.BroadcastMethod) error {
 	if esmbps.ValidateCalled != nil {
 		return esmbps.ValidateCalled(data, fromConnectedPeer)
 	}

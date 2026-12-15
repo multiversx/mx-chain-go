@@ -15,6 +15,7 @@ import (
 var _ process.InterceptedDataFactory = (*interceptedTxDataFactory)(nil)
 
 type interceptedTxDataFactory struct {
+	accountAuthorizer      process.AccountAuthorizer
 	protoMarshalizer       marshal.Marshalizer
 	signMarshalizer        marshal.Marshalizer
 	hasher                 hashing.Hasher
@@ -90,7 +91,12 @@ func NewInterceptedTxDataFactory(argument *ArgInterceptedDataFactory) (*intercep
 		return nil, process.ErrNilEnableEpochsHandler
 	}
 
+	if check.IfNil(argument.AccountAuthorizer) {
+		return nil, process.ErrNilAccountAuthorizer
+	}
+
 	itdf := &interceptedTxDataFactory{
+		accountAuthorizer:      argument.AccountAuthorizer,
 		protoMarshalizer:       argument.CoreComponents.InternalMarshalizer(),
 		signMarshalizer:        argument.CoreComponents.TxMarshalizer(),
 		hasher:                 argument.CoreComponents.Hasher(),
@@ -131,6 +137,7 @@ func (itdf *interceptedTxDataFactory) Create(buff []byte, _ core.PeerID) (proces
 		itdf.txSignHasher,
 		itdf.txVersionChecker,
 		itdf.enableEpochsHandler,
+		itdf.accountAuthorizer,
 	)
 }
 

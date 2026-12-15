@@ -236,3 +236,23 @@ func TestAccountSignatureGasRejectsRepricingWithinInterval(t *testing.T) {
 		require.NoError(t, fees.CheckAccountSignatureGas(configuredScheme, 30, math.MaxUint32))
 	}
 }
+
+func TestRecoveryAndPoolFeeBounds(t *testing.T) {
+	t.Parallel()
+	args := accountGasArgs()
+	args.Economics.FeeSettings.GasLimitSettings[0].MaxGasLimitPerTx = "1000000"
+	fees, err := economics.NewEconomicsData(args)
+	require.NoError(t, err)
+	tx := accountGasTransaction()
+	require.NoError(t, fees.CheckRecoveryTxValues(tx))
+	_, err = fees.ComputePoolFeeInEpoch(tx, 9)
+	require.ErrorIs(t, err, economics.ErrAccountSignatureGasUnavailable)
+	tx.GasLimit = 1000001
+	_, err = fees.ComputePoolFeeInEpoch(tx, 10)
+	require.ErrorIs(t, err, process.ErrMaxGasLimitPerTransactionIsReached)
+	tx.Value = new(big.Int).Lsh(big.NewInt(1), 200)
+	require.ErrorIs(t, fees.CheckRecoveryTxValues(tx), process.ErrTxValueOutOfBounds)
+	tx.Value = big.NewInt(0)
+	tx.GasPrice--
+	require.ErrorIs(t, fees.CheckRecoveryTxValues(tx), process.ErrInsufficientGasPriceInTx)
+}

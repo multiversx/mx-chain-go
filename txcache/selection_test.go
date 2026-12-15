@@ -12,6 +12,8 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/block"
+	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/stretchr/testify/require"
 
 	"github.com/multiversx/mx-chain-go/common"
@@ -430,7 +432,7 @@ func TestTxCache_selectTransactionsFromBunches(t *testing.T) {
 		session := mempool.NewSelectionSessionMock()
 		virtualSession := newVirtualSelectionSession(session, make(map[string]*virtualAccountRecord))
 		options := createMockTxSelectionOptions(10_000_000_000, math.MaxInt)
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, []bunchOfTransactions{}, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, []bunchOfTransactions{}, options, 0, mempool.NewMempoolHostMock())
 
 		require.Equal(t, 0, len(selected))
 		require.Equal(t, uint64(0), accumulatedGas)
@@ -550,7 +552,7 @@ func TestBenchmarkTxCache_selectTransactionsFromBunches(t *testing.T) {
 		bunches := createBunchesOfTransactionsWithUniformDistribution(1000, 1000)
 
 		sw.Start(t.Name())
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0, mempool.NewMempoolHostMock())
 		sw.Stop(t.Name())
 
 		require.Equal(t, 200000, len(selected))
@@ -564,7 +566,7 @@ func TestBenchmarkTxCache_selectTransactionsFromBunches(t *testing.T) {
 		bunches := createBunchesOfTransactionsWithUniformDistribution(1000, 1000)
 
 		sw.Start(t.Name())
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0, mempool.NewMempoolHostMock())
 		sw.Stop(t.Name())
 
 		require.Equal(t, 200000, len(selected))
@@ -578,7 +580,7 @@ func TestBenchmarkTxCache_selectTransactionsFromBunches(t *testing.T) {
 		bunches := createBunchesOfTransactionsWithUniformDistribution(100000, 3)
 
 		sw.Start(t.Name())
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0, mempool.NewMempoolHostMock())
 		sw.Stop(t.Name())
 
 		// Limited by maxAccountsPerBlock (maxAccountsPerBlock unique senders); exact count depends on heap interleaving
@@ -595,7 +597,7 @@ func TestBenchmarkTxCache_selectTransactionsFromBunches(t *testing.T) {
 		bunches := createBunchesOfTransactionsWithUniformDistribution(300000, 1)
 
 		sw.Start(t.Name())
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0, mempool.NewMempoolHostMock())
 		sw.Stop(t.Name())
 
 		// Limited by maxAccountsPerBlock (maxAccountsPerBlock unique senders)
@@ -627,7 +629,7 @@ func TestTxCache_selectTransactionsFromBunches_loopBreaks_whenTakesTooLong(t *te
 		virtualSession := newVirtualSelectionSession(session, make(map[string]*virtualAccountRecord))
 		options := createMockTxSelectionOptionsWithTimeFunc(10_000_000_000, 50_000, haveTimeFalseForSelection)
 		bunches := createBunchesOfTransactionsWithUniformDistribution(300000, 1)
-		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0)
+		selected, accumulatedGas := selectTransactionsFromBunches(virtualSession, bunches, options, 0, mempool.NewMempoolHostMock())
 
 		require.Less(t, len(selected), 50_000)
 		require.Less(t, int(accumulatedGas), 10_000_000_000)
@@ -1046,4 +1048,167 @@ func TestTxCache_PropagationGracePeriod(t *testing.T) {
 		require.Nil(t, err)
 		require.Equal(t, 2, len(selected))
 	})
+}
+
+func TestSelectionDefersSenderUntilKeyUpdateResolves(t *testing.T) {
+	t.Parallel()
+	cache := newUnconstrainedCacheToTest(createMockTxBoundsConfig())
+	session := mempool.NewSelectionSessionMock()
+	options := createMockTxSelectionOptions(500_000, 10)
+	rotation := createTx([]byte("rotation"), "alice", 0).withValue(big.NewInt(0))
+	rotation.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationUpdate}
+	next := createTx([]byte("next"), "alice", 1).withValue(big.NewInt(0))
+	next.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationNormal}
+	other := createTx([]byte("other"), "bob", 0).withValue(big.NewInt(0))
+	for _, tx := range []*WrappedTransaction{rotation, next, other} {
+		_, added := cache.AddTx(tx)
+		require.True(t, added)
+	}
+	checkSelection := func(nonce uint64, expected ...*WrappedTransaction) {
+		t.Helper()
+		selected, _, err := cache.SelectTransactions(session, options, nonce)
+		require.NoError(t, err)
+		require.ElementsMatch(t, expected, selected)
+	}
+	checkSelection(1, rotation, other)
+	header := &block.Header{Nonce: 1, PrevHash: []byte("parent")}
+	body := &block.Body{MiniBlocks: block.MiniBlockSlice{&block.MiniBlock{Type: block.TxBlock, TxHashes: [][]byte{rotation.TxHash}}}}
+	require.NoError(t, cache.OnProposedBlock([]byte("proposed"), body, header, session, header.PrevHash))
+	checkSelection(2, other)
+	simulated, _, err := cache.SimulateSelectTransactions(session, options, 2)
+	require.NoError(t, err)
+	require.Equal(t, []*WrappedTransaction{other}, simulated)
+
+	checkSelection(1, rotation, other)
+	require.NoError(t, cache.OnBackfilledBlock([]byte("backfilled"), body, header))
+	checkSelection(2, other)
+	session.SetNonce(rotation.Tx.GetSndAddr(), 1)
+	require.NoError(t, cache.OnExecutedBlock(header, nil))
+	checkSelection(2, next, other)
+}
+
+func TestSelectionSkipsUnauthorizedCandidateAtSameNonce(t *testing.T) {
+	t.Parallel()
+	cache := newUnconstrainedCacheToTest(createMockTxBoundsConfig())
+	session := mempool.NewSelectionSessionMock()
+	session.IsAuthorizedForSelectionCalled = func(tx data.TransactionHandler, epoch uint32) bool {
+		require.Equal(t, uint32(10), epoch)
+		return tx.GetGasPrice() == oneBillion
+	}
+	options, err := holders.NewTxSelectionOptions(math.MaxUint64, 10, 10, haveTimeTrueForSelection)
+	require.NoError(t, err)
+	options.SetProposalEpoch(10)
+	rejected := createTx([]byte("retired"), "alice", 0).withValue(big.NewInt(0)).withGasPrice(2 * oneBillion)
+	eligible := createTx([]byte("active"), "alice", 0).withValue(big.NewInt(0))
+	next := createTx([]byte("next"), "alice", 1).withValue(big.NewInt(0))
+	for _, tx := range []*WrappedTransaction{rejected, eligible, next} {
+		_, added := cache.AddTx(tx)
+		require.True(t, added)
+	}
+	selected, gas, err := cache.SelectTransactions(session, options, 1)
+	require.NoError(t, err)
+	require.Equal(t, []*WrappedTransaction{eligible, next}, selected)
+	require.Equal(t, eligible.Tx.GetGasLimit()+next.Tx.GetGasLimit(), gas)
+}
+
+func TestSelectionChecksAuthorityBeforeEndingOnGasBudget(t *testing.T) {
+	t.Parallel()
+	cache := newUnconstrainedCacheToTest(createMockTxBoundsConfig())
+	legacy := createTx([]byte("retired"), "alice", 0).withValue(big.NewInt(0)).withGasLimit(2_000_000).withGasPrice(4 * oneBillion)
+	active := createTx([]byte("active"), "alice", 0).withValue(big.NewInt(0)).withGasLimit(1_000_000)
+	other := createTx([]byte("other"), "bob", 0).withValue(big.NewInt(0)).withGasLimit(500_000)
+	for _, tx := range []*WrappedTransaction{active, other} {
+		tx.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationNormal}
+	}
+	for _, tx := range []*WrappedTransaction{legacy, active, other} {
+		_, added := cache.AddTx(tx)
+		require.True(t, added)
+	}
+	session := mempool.NewSelectionSessionMock()
+	session.IsAuthorizedForSelectionCalled = func(tx data.TransactionHandler, epoch uint32) bool {
+		return epoch < 20 || tx.(*transaction.Transaction).Authentication != nil
+	}
+	options, err := holders.NewTxSelectionOptions(1_500_000, 10, 10, haveTimeTrueForSelection)
+	require.NoError(t, err)
+	options.SetProposalEpoch(19)
+	selected, gas, err := cache.SelectTransactions(session, options, 1)
+	require.NoError(t, err)
+	require.Empty(t, selected)
+	require.Zero(t, gas)
+	options.SetProposalEpoch(20)
+	selected, gas, err = cache.SelectTransactions(session, options, 1)
+	require.NoError(t, err)
+	require.Len(t, selected, 2)
+	require.Equal(t, other.TxHash, selected[0].TxHash)
+	require.Equal(t, active.TxHash, selected[1].TxHash)
+	require.Equal(t, options.GetGasRequested(), gas)
+}
+
+func TestSelectionStopsRepricingAtDeadline(t *testing.T) {
+	t.Parallel()
+	host := mempool.NewMempoolHostMock()
+	priced := 0
+	host.ComputeTxFeeCalled = func(_ data.TransactionWithFeeHandler) *big.Int {
+		priced++
+		return big.NewInt(1)
+	}
+	options, err := holders.NewTxSelectionOptions(500_000, 10, 2, func() bool { return priced < 2 })
+	require.NoError(t, err)
+	options.SetProposalEpoch(1)
+	session := newVirtualSelectionSession(mempool.NewSelectionSessionMock(), make(map[string]*virtualAccountRecord))
+	var bunches []bunchOfTransactions
+	for _, sender := range []string{"alice", "bob", "carol"} {
+		tx := createTx([]byte(sender), sender, 0)
+		tx.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{}
+		bunches = append(bunches, bunchOfTransactions{tx})
+	}
+	selected, gas := selectTransactionsFromBunches(session, bunches, options, 0, host)
+	require.Equal(t, 2, priced)
+	require.Empty(t, selected)
+	require.Zero(t, gas)
+}
+
+func TestSelectionGasBudgetBoundary(t *testing.T) {
+	t.Parallel()
+	for _, secondGas := range []uint64{math.MaxUint64 - 50000, math.MaxUint64 - 49999} {
+		first := createTx([]byte("first"), "alice", 0).withTransferredValue(big.NewInt(0)).withFee(big.NewInt(1))
+		second := createTx([]byte("second"), "alice", 1).withTransferredValue(big.NewInt(0)).withFee(big.NewInt(1)).withGasLimit(secondGas)
+		first.FeePayer, second.FeePayer = first.Tx.GetSndAddr(), second.Tx.GetSndAddr()
+		session := newVirtualSelectionSession(mempool.NewSelectionSessionMock(), make(map[string]*virtualAccountRecord))
+		options := createMockTxSelectionOptions(math.MaxUint64, 2)
+		selected, gas := selectTransactionsFromBunches(session, []bunchOfTransactions{{first, second}}, options, 0, mempool.NewMempoolHostMock())
+		if secondGas == math.MaxUint64-50000 {
+			require.Len(t, selected, 2)
+			require.Equal(t, uint64(math.MaxUint64), gas)
+		} else {
+			require.Len(t, selected, 1)
+			require.Equal(t, uint64(50000), gas)
+		}
+	}
+}
+
+func TestSelectionSkipsUnpricedEnvelopeBeforeGasBudget(t *testing.T) {
+	t.Parallel()
+	host := mempool.NewMempoolHostMock()
+	ineligible := createTx([]byte("unpriced"), "alice", 0).withGasLimit(60000)
+	ineligible.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{}
+	eligible := createTx([]byte("eligible"), "alice", 0).withValue(big.NewInt(0))
+	eligible.precomputeFields(host)
+	bunches := []bunchOfTransactions{{ineligible, eligible}}
+	for _, haveTime := range []bool{false, true} {
+		checks := 0
+		options := createMockTxSelectionOptionsWithTimeFunc(50000, 2, func() bool {
+			checks++
+			return checks == 1 || haveTime
+		})
+		session := newVirtualSelectionSession(mempool.NewSelectionSessionMock(), make(map[string]*virtualAccountRecord))
+		selected, gas := selectTransactionsFromBunches(session, bunches, options, 0, host)
+		if haveTime {
+			require.Equal(t, bunchOfTransactions{eligible}, selected)
+			require.Equal(t, eligible.Tx.GetGasLimit(), gas)
+		} else {
+			require.Empty(t, selected)
+			require.Zero(t, gas)
+		}
+	}
 }

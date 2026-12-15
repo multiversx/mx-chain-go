@@ -1,6 +1,7 @@
 package processor_test
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -112,7 +113,7 @@ func TestMiniblockInterceptorProcessor_ValidateShouldWork(t *testing.T) {
 
 	mip, _ := processor.NewMiniblockInterceptorProcessor(createMockMiniblockArgument())
 
-	assert.Nil(t, mip.Validate(nil, ""))
+	assert.Nil(t, mip.Validate(nil, "", p2p.Broadcast))
 }
 
 // ------- Save

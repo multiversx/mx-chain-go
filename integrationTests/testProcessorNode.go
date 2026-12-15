@@ -87,6 +87,7 @@ import (
 	"github.com/multiversx/mx-chain-go/p2p"
 	p2pFactory "github.com/multiversx/mx-chain-go/p2p/factory"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/block"
 	"github.com/multiversx/mx-chain-go/process/block/bootstrapStorage"
 	"github.com/multiversx/mx-chain-go/process/block/postprocess"
@@ -1441,6 +1442,11 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 	cryptoComponents.MultiSigContainer = cryptoMocks.NewMultiSignerContainerMock(TestMultiSig)
 	cryptoComponents.BlKeyGen = tpn.OwnAccount.KeygenBlockSign
 	cryptoComponents.TxKeyGen = tpn.OwnAccount.KeygenTxSign
+	accountAuthorizer, authErr := accountAuthentication.NewAuthorizer(cryptoComponents.AccountSignatureRegistry(), tpn.EnableEpochsHandler, tpn.GuardedAccountHandler, tpn.ChainID)
+	if authErr != nil {
+		log.Error("cannot create account authorizer", "error", authErr)
+		return
+	}
 
 	interceptorDataVerifierArgs := interceptorsFactory.InterceptedDataVerifierFactoryArgs{
 		InterceptedDataVerifierConfig: config.InterceptedDataVerifierConfig{
@@ -1468,6 +1474,7 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 		coreComponents.HardforkTriggerPubKeyField = providedHardforkPk
 
 		metaInterceptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+			AccountAuthorizer:                       accountAuthorizer,
 			CoreComponents:                          coreComponents,
 			CryptoComponents:                        cryptoComponents,
 			Accounts:                                tpn.AccntState,
@@ -1548,6 +1555,7 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 		coreComponents.HardforkTriggerPubKeyField = providedHardforkPk
 
 		shardIntereptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+			AccountAuthorizer:                       accountAuthorizer,
 			CoreComponents:                          coreComponents,
 			CryptoComponents:                        cryptoComponents,
 			Accounts:                                tpn.AccntState,
@@ -3996,6 +4004,7 @@ func GetDefaultDataComponents() *mock.DataComponentsStub {
 // GetDefaultCryptoComponents -
 func GetDefaultCryptoComponents() *mock.CryptoComponentsStub {
 	return &mock.CryptoComponentsStub{
+		AccountRegistry:         &cryptoMocks.AccountSignatureRegistryStub{},
 		PubKey:                  &mock.PublicKeyMock{},
 		PrivKey:                 &mock.PrivateKeyMock{},
 		PubKeyString:            "pubKey",

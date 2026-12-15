@@ -24,4 +24,8 @@ func TestNewTxSelectionOptions(t *testing.T) {
 	assert.Equal(t, 30_000, options.GetMaxNumTxs())
 	assert.Equal(t, 10, options.GetLoopDurationCheckInterval())
 	assert.True(t, options.HaveTimeForSelection())
+	assert.False(t, options.GetProposalEpoch().HasValue)
+	options.SetProposalEpoch(0)
+	assert.True(t, options.GetProposalEpoch().HasValue)
+	assert.Zero(t, options.GetProposalEpoch().Value)
 }

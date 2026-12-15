@@ -26,7 +26,6 @@ import (
 	processOutport "github.com/multiversx/mx-chain-go/outport/process"
 	factoryOutportProvider "github.com/multiversx/mx-chain-go/outport/process/factory"
 	"github.com/multiversx/mx-chain-go/process"
-	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/aotSelection"
 	"github.com/multiversx/mx-chain-go/process/block"
 	"github.com/multiversx/mx-chain-go/process/block/cutoff"
@@ -365,7 +364,7 @@ func (pcf *processComponentsFactory) newShardBlockProcessor(
 		return nil, err
 	}
 
-	accountAuthorizer, err := accountAuthentication.NewAuthorizer(pcf.crypto.AccountSignatureRegistry(), pcf.coreData.EnableEpochsHandler(), pcf.bootstrapComponents.GuardedAccountHandler(), []byte(pcf.coreData.ChainID()))
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
 	if err != nil {
 		return nil, err
 	}

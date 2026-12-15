@@ -1,6 +1,7 @@
 package processor
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -150,7 +151,7 @@ func TestPeerShardInterceptorProcessor_DisabledMethod(t *testing.T) {
 	assert.Nil(t, err)
 	assert.False(t, check.IfNil(processor))
 
-	err = processor.Validate(nil, "")
+	err = processor.Validate(nil, "", p2p.Broadcast)
 	assert.Nil(t, err)
 
 	processor.RegisterHandler(nil)

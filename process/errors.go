@@ -1597,3 +1597,5 @@ var ErrOutgoingTxsDisabled = errors.New("outgoing transactions are disabled")
 var ErrAccountAddressMismatch = errors.New("account address mismatch")
 
 var ErrNilAccountAuthenticationEpoch = errors.New("nil account authentication epoch provider")
+
+var ErrNilAccountAuthorizer = errors.New("nil account authorizer")

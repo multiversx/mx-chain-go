@@ -522,6 +522,7 @@ func (tcn *TestConsensusNode) initInterceptors(
 	whiteListerVerifiedTxs, _ := interceptors.NewWhiteListDataVerifier(cacheVerified, 0)
 
 	interceptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       &testscommon.AccountAuthorizerStub{},
 		CoreComponents:                          coreComponents,
 		CryptoComponents:                        cryptoComponents,
 		Accounts:                                accountsAdapter,

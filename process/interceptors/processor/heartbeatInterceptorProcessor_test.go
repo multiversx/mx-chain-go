@@ -2,6 +2,7 @@ package processor_test
 
 import (
 	"bytes"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -184,7 +185,7 @@ func TestHeartbeatInterceptorProcessor_Validate(t *testing.T) {
 	hip, err := processor.NewHeartbeatInterceptorProcessor(createHeartbeatInterceptorProcessArg())
 	assert.Nil(t, err)
 	assert.False(t, hip.IsInterfaceNil())
-	assert.Nil(t, hip.Validate(nil, ""))
+	assert.Nil(t, hip.Validate(nil, "", p2p.Broadcast))
 }
 
 func TestHeartbeatInterceptorProcessor_RegisterHandler(t *testing.T) {

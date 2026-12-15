@@ -361,6 +361,18 @@ func (ed *economicsData) CheckValidityTxValuesInEpoch(tx data.TransactionWithFee
 		return process.ErrMoreGasThanGasLimitPerBlock
 	}
 
+	return ed.checkTransferValue(tx)
+}
+
+// CheckRecoveryTxValues applies only the bounds shared by all fee schedules.
+func (ed *economicsData) CheckRecoveryTxValues(tx data.TransactionWithFeeHandler) error {
+	if tx.GetGasPrice() < ed.minGasPrice {
+		return process.ErrInsufficientGasPriceInTx
+	}
+	return ed.checkTransferValue(tx)
+}
+
+func (ed *economicsData) checkTransferValue(tx data.TransactionWithFeeHandler) error {
 	// The following is required to mitigate a "big value" attack
 	if len(tx.GetValue().Bytes()) > len(ed.genesisTotalSupply.Bytes()) {
 		return process.ErrTxValueOutOfBounds
@@ -679,4 +691,18 @@ func (ed *economicsData) GrowthDividendAddressInEpoch(epoch uint32) string {
 // IsInterfaceNil returns true if there is no value under the interface
 func (ed *economicsData) IsInterfaceNil() bool {
 	return ed == nil
+}
+
+func (ed *economicsData) GetCurrentEpoch() uint32 {
+	return ed.enableEpochsHandler.GetCurrentEpoch()
+}
+
+func (ed *economicsData) ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (*big.Int, error) {
+	if err := ed.CheckValidityTxValuesInEpoch(tx, epoch); err != nil {
+		return nil, err
+	}
+	if tx.GetGasLimit() > ed.MaxGasLimitPerTxInEpoch(epoch) {
+		return nil, process.ErrMaxGasLimitPerTransactionIsReached
+	}
+	return ed.ComputeTxFeeInEpoch(tx, epoch), nil
 }
