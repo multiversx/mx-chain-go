@@ -347,6 +347,7 @@ type ArgTestProcessorNode struct {
 	EconomicsConfig         *config.EconomicsConfig
 	DataPool                dataRetriever.PoolsHolder
 	TrieStore               storage.Storer
+	SkipFullSCQueryService  bool
 	HardforkPk              crypto.PublicKey
 	GenesisFile             string
 	NodeKeys                *TestNodeKeys
@@ -952,8 +953,8 @@ func (tpn *TestProcessorNode) initTestNodeWithArgs(args ArgTestProcessorNode) {
 			Uint64ByteSliceConverter: TestUint64Converter,
 		}
 		tpn.SCQueryService, _ = smartContract.NewSCQueryService(argsNewScQueryService)
-	} else {
-		tpn.createFullSCQueryService(gasMap, vmConfig)
+	} else if !args.SkipFullSCQueryService {
+		log.LogIfError(tpn.createFullSCQueryService(gasMap, vmConfig))
 	}
 
 	if args.WithSync {
@@ -993,16 +994,19 @@ func (tpn *TestProcessorNode) initTestNodeWithArgs(args ArgTestProcessorNode) {
 	}
 }
 
-func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[string]uint64, vmConfig *config.VirtualMachineConfig) {
+func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[string]uint64, vmConfig *config.VirtualMachineConfig) error {
 	var vmFactory process.VirtualMachinesContainerFactory
 
+	// Queries must load committed roots independently of in-flight transactions.
+	storageManager := tpn.TrieStorageManagers[dataRetriever.UserAccountsUnit.String()]
+	queryAccounts, _ := CreateAccountsDBWithEnableEpochsHandler(UserAccount, storageManager, tpn.EnableEpochsHandler)
 	gasSchedule := mock.NewGasScheduleNotifierMock(gasMap)
 	argsBuiltIn := builtInFunctions.ArgsCreateBuiltInFunctionContainer{
 		GasSchedule:               gasSchedule,
 		MapDNSAddresses:           make(map[string]struct{}),
 		MapDNSV2Addresses:         make(map[string]struct{}),
 		Marshalizer:               TestMarshalizer,
-		Accounts:                  tpn.AccntState,
+		Accounts:                  queryAccounts,
 		ShardCoordinator:          tpn.ShardCoordinator,
 		EpochNotifier:             tpn.EpochNotifier,
 		EnableEpochsHandler:       tpn.EnableEpochsHandler,
@@ -1010,12 +1014,15 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		GuardedAccountHandler:     tpn.GuardedAccountHandler,
 	}
 	argsBuiltIn.AutomaticCrawlerAddresses = GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
-	builtInFuncFactory, _ := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
+	builtInFuncFactory, err := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
+	if err != nil {
+		return err
+	}
 
 	smartContractsCache := cacheMocks.NewCacherMock()
 
 	argsHook := hooks.ArgBlockChainHook{
-		Accounts:                 tpn.AccntState,
+		Accounts:                 queryAccounts,
 		PubkeyConv:               TestAddressPubkeyConverter,
 		StorageService:           tpn.Storage,
 		ShardCoordinator:         tpn.ShardCoordinator,
@@ -1036,15 +1043,26 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		RoundHandler:             tpn.RoundHandler,
 	}
 
-	var apiBlockchain data.ChainHandler
-	if tpn.ShardCoordinator.SelfId() == core.MetachainShardId {
-		apiBlockchain, _ = blockchain.NewMetaChain(statusHandlerMock.NewAppStatusHandlerMock())
-		argsHook.BlockChain = apiBlockchain
+	isMeta := tpn.ShardCoordinator.SelfId() == core.MetachainShardId
+	if isMeta {
+		argsHook.BlockChain, err = blockchain.NewMetaChain(statusHandlerMock.NewAppStatusHandlerMock())
+	} else {
+		argsHook.BlockChain, err = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
+	}
+	if err != nil {
+		return err
+	}
+	blockChainHookImpl, err := hooks.NewBlockChainHookImpl(argsHook)
+	if err != nil {
+		return err
+	}
 
+	if isMeta {
 		tpn.EnableEpochs = config.EnableEpochs{}
-		sigVerifier, _ := disabled.NewMessageSignVerifier(&mock.KeyGenMock{})
-
-		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
+		sigVerifier, verifierErr := disabled.NewMessageSignVerifier(&mock.KeyGenMock{})
+		if verifierErr != nil {
+			return verifierErr
+		}
 		argsNewVmFactory := metaProcess.ArgsNewVMContainerFactory{
 			BlockChainHook:      blockChainHookImpl,
 			PubkeyConv:          argsHook.PubkeyConv,
@@ -1111,7 +1129,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 				},
 			},
 			ValidatorAccountsDB: tpn.PeerState,
-			UserAccountsDB:      tpn.AccntState,
+			UserAccountsDB:      queryAccounts,
 			ChanceComputer:      tpn.NodesCoordinator,
 			ShardCoordinator:    tpn.ShardCoordinator,
 			EnableEpochsHandler: tpn.EnableEpochsHandler,
@@ -1121,13 +1139,12 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		tpn.EpochNotifier.CheckEpoch(&testscommon.HeaderHandlerStub{
 			EpochField: tpn.EnableEpochs.DelegationSmartContractEnableEpoch,
 		})
-		vmFactory, _ = metaProcess.NewVMContainerFactory(argsNewVmFactory)
+		vmFactory, err = metaProcess.NewVMContainerFactory(argsNewVmFactory)
 	} else {
-		apiBlockchain, _ = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
-		argsHook.BlockChain = apiBlockchain
-
-		esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
-		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
+		esdtTransferParser, parserErr := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
+		if parserErr != nil {
+			return parserErr
+		}
 		argsNewVMFactory := shard.ArgVMContainerFactory{
 			Config:              *vmConfig,
 			BlockChainHook:      blockChainHookImpl,
@@ -1141,18 +1158,26 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 			Hasher:              TestHasher,
 			PubKeyConverter:     TestAddressPubkeyConverter,
 		}
-		vmFactory, _ = shard.NewVMContainerFactory(argsNewVMFactory)
+		vmFactory, err = shard.NewVMContainerFactory(argsNewVMFactory)
+	}
+	if err != nil {
+		return err
+	}
+	vmContainer, err := vmFactory.Create()
+	if err != nil {
+		return err
+	}
+	err = builtInFuncFactory.SetPayableHandler(vmFactory.BlockChainHookImpl())
+	if err != nil {
+		return errors.Join(err, vmContainer.Close())
 	}
 
-	vmContainer, _ := vmFactory.Create()
-
-	_ = builtInFuncFactory.SetPayableHandler(vmFactory.BlockChainHookImpl())
 	argsNewScQueryService := smartContract.ArgsNewSCQueryService{
 		VmContainer:              vmContainer,
 		EconomicsFee:             tpn.EconomicsData,
 		BlockChainHook:           vmFactory.BlockChainHookImpl(),
 		MainBlockChain:           tpn.BlockChain,
-		APIBlockChain:            apiBlockchain,
+		APIBlockChain:            argsHook.BlockChain,
 		WasmVMChangeLocker:       tpn.WasmVMChangeLocker,
 		Bootstrapper:             tpn.Bootstrapper,
 		AllowExternalQueriesChan: common.GetClosedUnbufferedChannel(),
@@ -1163,7 +1188,12 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		Hasher:                   TestHasher,
 		Uint64ByteSliceConverter: TestUint64Converter,
 	}
-	tpn.SCQueryService, _ = smartContract.NewSCQueryService(argsNewScQueryService)
+	service, err := smartContract.NewSCQueryService(argsNewScQueryService)
+	if err != nil {
+		return errors.Join(err, vmContainer.Close())
+	}
+	tpn.SCQueryService = service
+	return nil
 }
 
 // InitializeProcessors will reinitialize processors

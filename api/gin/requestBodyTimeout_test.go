@@ -187,17 +187,26 @@ func TestStalledRequestBodiesDoNotHoldEndpointThrottler(t *testing.T) {
 			c.Status(http.StatusOK)
 		})
 	})
-	conns := []net.Conn{
-		sendIncompleteBody(t, server, "Content-Length: 100\r\n", "{"),
-		sendIncompleteBody(t, server, "Content-Length: 100\r\n", "{"),
+	// Wait for both body reads before testing the single endpoint slot.
+	startUpload := func() (net.Conn, *bufio.Reader) {
+		conn := sendIncompleteBody(t, server, "Content-Length: 2\r\nExpect: 100-continue\r\n", "")
+		reader := bufio.NewReader(conn)
+		response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
+		require.NoError(t, err)
+		_ = response.Body.Close()
+		require.Equal(t, http.StatusContinue, response.StatusCode)
+		return conn, reader
 	}
-	postBody := func() (int, error) {
-		return readStatus(server.Client().Post(server.URL+"/body", "application/json", strings.NewReader("{}")))
-	}
-	requireOKWhile(t, 300*time.Millisecond, postBody)
-	for _, conn := range conns {
-		require.Equal(t, http.StatusRequestTimeout, readFinalStatus(t, bufio.NewReader(conn), http.MethodPost))
-	}
+	first, firstReader := startUpload()
+	_, secondReader := startUpload()
+
+	status, err := readStatus(server.Client().Post(server.URL+"/body", "application/json", strings.NewReader("{}")))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	_, err = io.WriteString(first, "{}")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, readFinalStatus(t, firstReader, http.MethodPost))
+	require.Equal(t, http.StatusRequestTimeout, readFinalStatus(t, secondReader, http.MethodPost))
 	require.True(t, endpointThrottler.CanProcess())
 }
 
