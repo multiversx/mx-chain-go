@@ -54,6 +54,7 @@ func NewTransactionsFeeProcessor(arg ArgTransactionsFeeProcessor) (*transactions
 		AddressLength:                       arg.PubKeyConverter.Len(),
 		Marshalizer:                         arg.Marshaller,
 		RelayedTransactionsV1V2DisableEpoch: arg.EnableEpochsHandler.GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 arg.EnableEpochsHandler,
 	})
 	if err != nil {
 		return nil, err
@@ -93,8 +94,11 @@ func checkArg(arg ArgTransactionsFeeProcessor) error {
 	if check.IfNil(arg.EnableEpochsHandler) {
 		return process.ErrNilEnableEpochsHandler
 	}
-
-	return nil
+	return core.CheckHandlerCompatibility(arg.EnableEpochsHandler, []core.EnableEpochFlag{
+		common.FixRelayedBaseCostFlag,
+		common.RelayedTransactionsV1V2DisableFlag,
+		common.FixRawHooksCopyGasLimitsFlag,
+	})
 }
 
 // PutFeeAndGasUsed will compute and set in transactions pool fee and gas used

@@ -37,6 +37,8 @@ type peerMiniBlockSyncer struct {
 
 	mapAllPeerMiniBlocks      map[string]*block.MiniBlock
 	mapAllValidatorsInfo      map[string]*state.ShardValidatorInfo
+	validatorsInfoByCandidate map[string]map[string]*state.ShardValidatorInfo
+	validatorsInfoCandidate   string
 	chRcvAllMiniBlocks        chan struct{}
 	chRcvAllValidatorsInfo    chan struct{}
 	mutMiniBlocksForBlock     sync.RWMutex
@@ -66,6 +68,7 @@ func NewPeerMiniBlockSyncer(arguments ArgPeerMiniBlockSyncer) (*peerMiniBlockSyn
 	// TODO: change the registerHandler for the miniblockPool to call
 	// directly with hash and value - like func (sp *shardProcessor) receivedMetaBlock
 	p.miniBlocksPool.RegisterHandler(p.receivedMiniBlock, core.UniqueIdentifier())
+	p.initValidatorsInfo()
 	p.validatorsInfoPool.RegisterOnAdded(p.receivedValidatorInfo)
 
 	return p, nil
@@ -81,7 +84,8 @@ func (p *peerMiniBlockSyncer) initMiniBlocks() {
 func (p *peerMiniBlockSyncer) initValidatorsInfo() {
 	p.mutValidatorsInfoForBlock.Lock()
 	p.mapAllValidatorsInfo = make(map[string]*state.ShardValidatorInfo)
-	p.chRcvAllValidatorsInfo = make(chan struct{})
+	p.validatorsInfoByCandidate = make(map[string]map[string]*state.ShardValidatorInfo)
+	p.chRcvAllValidatorsInfo = make(chan struct{}, 1)
 	p.mutValidatorsInfoForBlock.Unlock()
 }
 
@@ -111,8 +115,8 @@ func (p *peerMiniBlockSyncer) SyncMiniBlocks(headerHandler data.HeaderHandler) (
 	return nil, peerBlockBody, nil
 }
 
-// SyncValidatorsInfo synchronizes validators info from a block body of an epoch start meta block
-func (p *peerMiniBlockSyncer) SyncValidatorsInfo(bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
+// SyncValidatorsInfo synchronizes validator information for one epoch-start candidate. The trigger serializes attempts.
+func (p *peerMiniBlockSyncer) SyncValidatorsInfo(candidateHash string, bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
 	if check.IfNil(bodyHandler) {
 		return nil, nil, epochStart.ErrNilBlockBody
 	}
@@ -122,9 +126,7 @@ func (p *peerMiniBlockSyncer) SyncValidatorsInfo(bodyHandler data.BodyHandler) (
 		return nil, nil, epochStart.ErrWrongTypeAssertion
 	}
 
-	p.initValidatorsInfo()
-
-	p.computeMissingValidatorsInfo(body)
+	p.computeMissingValidatorsInfo(candidateHash, body)
 
 	allMissingValidatorsInfoHashes, err := p.retrieveMissingValidatorsInfo()
 	if err != nil {
@@ -134,6 +136,41 @@ func (p *peerMiniBlockSyncer) SyncValidatorsInfo(bodyHandler data.BodyHandler) (
 	validatorsInfo := p.getAllValidatorsInfo(body)
 
 	return nil, validatorsInfo, nil
+}
+
+// HasRetainedValidatorInfo reports whether a pending candidate already received the requested entry.
+func (p *peerMiniBlockSyncer) HasRetainedValidatorInfo(hash string) bool {
+	p.mutValidatorsInfoForBlock.RLock()
+	defer p.mutValidatorsInfoForBlock.RUnlock()
+
+	return p.retainedValidatorInfo(hash) != nil
+}
+
+// retainedValidatorInfo must be called with mutValidatorsInfoForBlock held.
+func (p *peerMiniBlockSyncer) retainedValidatorInfo(hash string) *state.ShardValidatorInfo {
+	for _, candidateInfo := range p.validatorsInfoByCandidate {
+		if info := candidateInfo[hash]; info != nil {
+			return info
+		}
+	}
+	return nil
+}
+
+// RetainValidatorsInfoForCandidates releases progress for candidates the trigger will no longer check.
+func (p *peerMiniBlockSyncer) RetainValidatorsInfoForCandidates(candidateHashes map[string]struct{}) {
+	p.mutValidatorsInfoForBlock.Lock()
+	defer p.mutValidatorsInfoForBlock.Unlock()
+
+	for hash := range p.validatorsInfoByCandidate {
+		if _, keep := candidateHashes[hash]; !keep {
+			delete(p.validatorsInfoByCandidate, hash)
+		}
+	}
+	if _, keep := candidateHashes[p.validatorsInfoCandidate]; !keep {
+		p.validatorsInfoCandidate = ""
+		p.mapAllValidatorsInfo = nil
+		p.numMissingValidatorsInfo = 0
+	}
 }
 
 func (p *peerMiniBlockSyncer) receivedMiniBlock(key []byte, val interface{}) {
@@ -178,21 +215,37 @@ func (p *peerMiniBlockSyncer) receivedValidatorInfo(key []byte, val interface{})
 	log.Debug("peerMiniBlockSyncer.receivedValidatorInfo", "pk", validatorInfo.PublicKey)
 
 	p.mutValidatorsInfoForBlock.Lock()
-	havingValidatorInfo, ok := p.mapAllValidatorsInfo[string(key)]
+	hash := string(key)
+	havingValidatorInfo, ok := p.mapAllValidatorsInfo[hash]
+	for candidateHash, candidateInfo := range p.validatorsInfoByCandidate {
+		if candidateHash == p.validatorsInfoCandidate {
+			continue
+		}
+		if info, outstanding := candidateInfo[hash]; outstanding && info == nil {
+			candidateInfo[hash] = validatorInfo
+		}
+	}
 	if !ok || havingValidatorInfo != nil {
 		p.mutValidatorsInfoForBlock.Unlock()
 		return
 	}
 
-	p.mapAllValidatorsInfo[string(key)] = validatorInfo
-	p.numMissingValidatorsInfo--
+	p.mapAllValidatorsInfo[hash] = validatorInfo
+	if p.numMissingValidatorsInfo > 0 {
+		p.numMissingValidatorsInfo--
+	}
 	numMissingValidatorsInfo := p.numMissingValidatorsInfo
+	chRcvAllValidatorsInfo := p.chRcvAllValidatorsInfo
 	p.mutValidatorsInfoForBlock.Unlock()
 
 	log.Debug("peerMiniBlockSyncer.receivedValidatorInfo", "tx hash", key, "num missing validators info", numMissingValidatorsInfo)
 
 	if numMissingValidatorsInfo == 0 {
-		p.chRcvAllValidatorsInfo <- struct{}{}
+		// the sync attempt which waited for this notification might have already timed out, so do not block
+		select {
+		case chRcvAllValidatorsInfo <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -277,9 +330,15 @@ func (p *peerMiniBlockSyncer) computeMissingPeerBlocks(metaBlock data.HeaderHand
 	return nil
 }
 
-func (p *peerMiniBlockSyncer) computeMissingValidatorsInfo(body *block.Body) {
+func (p *peerMiniBlockSyncer) computeMissingValidatorsInfo(candidateHash string, body *block.Body) {
 	p.mutValidatorsInfoForBlock.Lock()
 	defer p.mutValidatorsInfoForBlock.Unlock()
+
+	alreadySyncedValidatorsInfo := p.validatorsInfoByCandidate[candidateHash]
+	p.mapAllValidatorsInfo = make(map[string]*state.ShardValidatorInfo, len(alreadySyncedValidatorsInfo))
+	p.validatorsInfoByCandidate[candidateHash] = p.mapAllValidatorsInfo
+	p.validatorsInfoCandidate = candidateHash
+	p.chRcvAllValidatorsInfo = make(chan struct{}, 1)
 
 	numMissingValidatorsInfo := uint32(0)
 	for _, miniBlock := range body.MiniBlocks {
@@ -287,16 +346,32 @@ func (p *peerMiniBlockSyncer) computeMissingValidatorsInfo(body *block.Body) {
 			continue
 		}
 
-		numMissingValidatorsInfo += p.setMissingValidatorsInfo(miniBlock)
+		numMissingValidatorsInfo += p.setMissingValidatorsInfo(miniBlock, alreadySyncedValidatorsInfo)
 	}
 
 	p.numMissingValidatorsInfo = numMissingValidatorsInfo
 }
 
-func (p *peerMiniBlockSyncer) setMissingValidatorsInfo(miniBlock *block.MiniBlock) uint32 {
+func (p *peerMiniBlockSyncer) setMissingValidatorsInfo(
+	miniBlock *block.MiniBlock,
+	alreadySyncedValidatorsInfo map[string]*state.ShardValidatorInfo,
+) uint32 {
 	numMissingValidatorsInfo := uint32(0)
 	for _, txHash := range miniBlock.TxHashes {
-		p.mapAllValidatorsInfo[string(txHash)] = nil
+		hash := string(txHash)
+		if _, present := p.mapAllValidatorsInfo[hash]; present {
+			continue
+		}
+		alreadySyncedValidatorInfo := alreadySyncedValidatorsInfo[hash]
+		if alreadySyncedValidatorInfo == nil {
+			alreadySyncedValidatorInfo = p.retainedValidatorInfo(hash)
+		}
+		if alreadySyncedValidatorInfo != nil {
+			p.mapAllValidatorsInfo[hash] = alreadySyncedValidatorInfo
+			continue
+		}
+
+		p.mapAllValidatorsInfo[hash] = nil
 
 		val, ok := p.validatorsInfoPool.SearchFirstData(txHash)
 		if !ok {
@@ -310,7 +385,7 @@ func (p *peerMiniBlockSyncer) setMissingValidatorsInfo(miniBlock *block.MiniBloc
 			continue
 		}
 
-		p.mapAllValidatorsInfo[string(txHash)] = validatorInfo
+		p.mapAllValidatorsInfo[hash] = validatorInfo
 	}
 
 	return numMissingValidatorsInfo
@@ -350,6 +425,7 @@ func (p *peerMiniBlockSyncer) retrieveMissingValidatorsInfo() ([][]byte, error) 
 		}
 	}
 	p.numMissingValidatorsInfo = uint32(len(missingValidatorsInfo))
+	chRcvAllValidatorsInfo := p.chRcvAllValidatorsInfo
 	p.mutValidatorsInfoForBlock.Unlock()
 
 	if len(missingValidatorsInfo) == 0 {
@@ -359,7 +435,7 @@ func (p *peerMiniBlockSyncer) retrieveMissingValidatorsInfo() ([][]byte, error) 
 	go p.requestHandler.RequestValidatorsInfo(missingValidatorsInfo)
 
 	select {
-	case <-p.chRcvAllValidatorsInfo:
+	case <-chRcvAllValidatorsInfo:
 		return nil, nil
 	case <-time.After(waitTime):
 		return p.getAllMissingValidatorsInfoHashes(), process.ErrTimeIsOut

@@ -1174,3 +1174,41 @@ func TestGuardAccounts_RelayedTransactionV2(t *testing.T) {
 	assert.Equal(t, charlieExpectedBalance, getBalance(testContext, charlie))
 	assert.Equal(t, initialMint, getBalance(testContext, david))
 }
+
+func TestGuardAccounts_RelayedTransactionV3(t *testing.T) {
+	if testing.Short() {
+		t.Skip("this is not a short test")
+	}
+
+	testContext := prepareTestContextForGuardedAccounts(t)
+	defer testContext.Close()
+
+	// alice: guarded relayer (guardian bob), charlie: sender
+	mintAddress(t, testContext, alice, initialMint, "alice")
+	mintAddress(t, testContext, charlie, transferValue, "charlie")
+
+	returnCode, err := setGuardian(testContext, alice, bob, uuid)
+	require.Nil(t, err)
+	require.Equal(t, vmcommon.Ok, returnCode)
+	setNewEpochOnContext(testContext, vm.EpochGuardianDelay)
+	returnCode, err = guardAccount(testContext, alice)
+	require.Nil(t, err)
+	require.Equal(t, vmcommon.Ok, returnCode)
+	_, _, isGuarded := getGuardiansData(t, testContext, alice)
+	require.True(t, isGuarded)
+
+	aliceBalance := getBalance(testContext, alice)
+	charlieNonce := getNonce(testContext, charlie)
+	valueAboveCharlieBalance := big.NewInt(0).Add(transferValue, big.NewInt(1))
+
+	rtx := vm.CreateTransaction(charlieNonce, valueAboveCharlieBalance, charlie, david, gasPrice, transferGas, make([]byte, 0))
+	rtx.RelayerAddr = alice
+	rtx.RelayerSignature = []byte("relayer signature")
+
+	returnCode, err = testContext.TxProcessor.ProcessTransaction(rtx)
+	require.ErrorIs(t, err, process.ErrTransactionNotExecutable)
+	require.ErrorContains(t, err, process.ErrGuardedRelayerNotAllowed.Error())
+	require.Equal(t, vmcommon.UserError, returnCode)
+	require.Equal(t, aliceBalance, getBalance(testContext, alice))
+	require.Equal(t, charlieNonce, getNonce(testContext, charlie))
+}

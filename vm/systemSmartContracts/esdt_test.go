@@ -4949,3 +4949,446 @@ func TestESDT_DecimalsNarrowingValidation(t *testing.T) {
 		assert.Equal(t, "invalid number of decimals, minimum: 0, maximum: 18, provided: 1701149285", eei.returnMessage)
 	})
 }
+
+func TestEsdt_GetAllAddressesAndRoles_ResourceLimitsAndGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	token := &ESDTDataV2{
+		OwnerAddress: []byte("owner"),
+		SpecialRoles: make([]*ESDTRoles, 150),
+	}
+	for i := 0; i < 150; i++ {
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: []byte(fmt.Sprintf("addr_%d", i)),
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	e.gasCost.MetaChainSystemSCsCost.ESDTOperations = 1000
+	e.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getAllAddressesAndRoles", [][]byte{tokenName})
+
+	// 1. With flag disabled: 0 gas is consumed
+	eei.gasRemaining = 0
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// 2. With flag enabled: charges ESDTOperations (1000) + (150 - 100) * 100 = 6000
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	// Insufficient base gas (999) -> OutOfGas
+	eei.gasRemaining = 999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	// Insufficient extra gas (5999) -> OutOfGas
+	eei.gasRemaining = 5999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	// Sufficient gas (6000) -> Ok
+	eei.gasRemaining = 6000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestEsdt_GetSpecialRoles_DynamicGas(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	token := &ESDTDataV2{
+		OwnerAddress: []byte("owner"),
+		SpecialRoles: make([]*ESDTRoles, 120),
+	}
+	for i := 0; i < 120; i++ {
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: bytes.Repeat([]byte{byte(i + 1)}, 32),
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	e.gasCost.MetaChainSystemSCsCost.ESDTOperations = 1000
+	e.gasCost.MetaChainSystemSCsCost.GetActiveFund = 100
+
+	vmInput := getDefaultVmInputForFunc("getSpecialRoles", [][]byte{tokenName})
+
+	// 1. With flag disabled: only charges flat ESDTOperations (1000)
+	eei.gasRemaining = 1000
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+
+	// 2. With flag enabled: charges 1000 + (120 - 100) * 100 = 3000
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+
+	eei.gasRemaining = 2999
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.OutOfGas, ret)
+
+	eei.gasRemaining = 3000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+	assert.Equal(t, uint64(0), eei.gasRemaining)
+}
+
+func TestEsdt_SetSpecialRole_MaxAddressesLimit(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	tokenName := []byte("TOKEN-123456")
+	owner := bytes.Repeat([]byte{1}, 32)
+	token := &ESDTDataV2{
+		OwnerAddress:       owner,
+		CanAddSpecialRoles: true,
+		SpecialRoles:       make([]*ESDTRoles, 1000),
+	}
+	for i := 0; i < 1000; i++ {
+		addr := make([]byte, 32)
+		big.NewInt(int64(i + 1)).FillBytes(addr)
+		token.SpecialRoles[i] = &ESDTRoles{
+			Address: addr,
+			Roles:   [][]byte{[]byte(core.ESDTRoleLocalMint)},
+		}
+	}
+	_ = e.saveToken(tokenName, token)
+
+	// Address 1001 (new address)
+	newAddr := make([]byte, 32)
+	big.NewInt(1001).FillBytes(newAddr)
+
+	// 1. With flag enabled, adding 1001st address fails
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	vmInput := getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, newAddr, []byte(core.ESDTRoleLocalMint)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret := e.Execute(vmInput)
+	assert.Equal(t, vmcommon.UserError, ret)
+	assert.Equal(t, vm.ErrMaxSpecialRolesLimitReached.Error(), eei.returnMessage)
+
+	// 2. With flag enabled, adding another role to an EXISTING address (e.g. address 1) succeeds
+	existingAddr := make([]byte, 32)
+	big.NewInt(1).FillBytes(existingAddr)
+	eei.returnMessage = ""
+	vmInput = getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, existingAddr, []byte(core.ESDTRoleLocalBurn)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+
+	// 3. With flag disabled, adding 1001st address succeeds
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	eei.returnMessage = ""
+	vmInput = getDefaultVmInputForFunc("setSpecialRole", [][]byte{tokenName, newAddr, []byte(core.ESDTRoleLocalMint)})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret = e.Execute(vmInput)
+	assert.Equal(t, vmcommon.Ok, ret)
+}
+
+func TestEsdt_TransferNFTCreateRole_CleanupAndMaxAddressesLimit(t *testing.T) {
+	t.Parallel()
+
+	makeAddress := func(id int64) []byte {
+		addr := make([]byte, 32)
+		big.NewInt(id).FillBytes(addr)
+		return addr
+	}
+
+	buildTokenAtLimit := func(oldCreatorRoles [][]byte) (*ESDTDataV2, []byte, []byte) {
+		owner := makeAddress(1)
+		oldCreator := makeAddress(1000)
+		token := &ESDTDataV2{
+			OwnerAddress:             owner,
+			TokenType:                []byte(core.NonFungibleESDT),
+			CanTransferNFTCreateRole: true,
+			SpecialRoles:             make([]*ESDTRoles, MaxSpecialRolesAddressesPerToken),
+		}
+		for i := 0; i < MaxSpecialRolesAddressesPerToken-1; i++ {
+			token.SpecialRoles[i] = &ESDTRoles{
+				Address: makeAddress(int64(i + 1)),
+				Roles:   [][]byte{[]byte(core.ESDTRoleNFTBurn)},
+			}
+		}
+		token.SpecialRoles[MaxSpecialRolesAddressesPerToken-1] = &ESDTRoles{
+			Address: oldCreator,
+			Roles:   oldCreatorRoles,
+		}
+		return token, owner, oldCreator
+	}
+
+	t.Run("flag enabled removes dead entry so transfer from single-role creator at cap succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		args := createMockArgumentsForESDT()
+		eei := createDefaultEei()
+		args.Eei = eei
+		enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+		enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		e, _ := NewESDTSmartContract(args)
+
+		tokenName := []byte("NFT-123456")
+		token, owner, oldCreator := buildTokenAtLimit([][]byte{[]byte(core.ESDTRoleNFTCreate)})
+		_ = e.saveToken(tokenName, token)
+
+		newAddr := makeAddress(1001)
+		vmInput := getDefaultVmInputForFunc("transferNFTCreateRole", [][]byte{tokenName, oldCreator, newAddr})
+		vmInput.CallerAddr = owner
+		eei.gasRemaining = 100000000
+		ret := e.Execute(vmInput)
+		require.Equal(t, vmcommon.Ok, ret)
+
+		updatedToken, err := e.getExistingToken(tokenName)
+		require.NoError(t, err)
+		require.Equal(t, MaxSpecialRolesAddressesPerToken, len(updatedToken.SpecialRoles))
+		_, isNewOld := getRolesForAddress(updatedToken, oldCreator)
+		assert.True(t, isNewOld) // dead entry for oldCreator was removed
+		newRole, isNewTarget := getRolesForAddress(updatedToken, newAddr)
+		assert.False(t, isNewTarget)
+		assert.Equal(t, [][]byte{[]byte(core.ESDTRoleNFTCreate)}, newRole.Roles)
+	})
+
+	t.Run("flag enabled enforces limit when old creator retains another role", func(t *testing.T) {
+		t.Parallel()
+
+		args := createMockArgumentsForESDT()
+		eei := createDefaultEei()
+		args.Eei = eei
+		enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+		enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		e, _ := NewESDTSmartContract(args)
+
+		tokenName := []byte("NFT-654321")
+		token, owner, oldCreator := buildTokenAtLimit([][]byte{[]byte(core.ESDTRoleNFTCreate), []byte(core.ESDTRoleNFTBurn)})
+		_ = e.saveToken(tokenName, token)
+
+		newAddr := makeAddress(1001)
+		vmInput := getDefaultVmInputForFunc("transferNFTCreateRole", [][]byte{tokenName, oldCreator, newAddr})
+		vmInput.CallerAddr = owner
+		eei.gasRemaining = 100000000
+		ret := e.Execute(vmInput)
+		assert.Equal(t, vmcommon.UserError, ret)
+		assert.Equal(t, vm.ErrMaxSpecialRolesLimitReached.Error(), eei.returnMessage)
+
+		// Transferring to an address already in SpecialRoles succeeds even at cap
+		existingAddr := makeAddress(2)
+		eei.returnMessage = ""
+		vmInput = getDefaultVmInputForFunc("transferNFTCreateRole", [][]byte{tokenName, oldCreator, existingAddr})
+		vmInput.CallerAddr = owner
+		eei.gasRemaining = 100000000
+		ret = e.Execute(vmInput)
+		require.Equal(t, vmcommon.Ok, ret)
+
+		updatedToken, err := e.getExistingToken(tokenName)
+		require.NoError(t, err)
+		assert.Equal(t, MaxSpecialRolesAddressesPerToken, len(updatedToken.SpecialRoles))
+		oldRole, _ := getRolesForAddress(updatedToken, oldCreator)
+		assert.Equal(t, [][]byte{[]byte(core.ESDTRoleNFTBurn)}, oldRole.Roles)
+	})
+
+	t.Run("flag disabled preserves legacy dead entry and exceeds limit", func(t *testing.T) {
+		t.Parallel()
+
+		args := createMockArgumentsForESDT()
+		eei := createDefaultEei()
+		args.Eei = eei
+		enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+		enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		e, _ := NewESDTSmartContract(args)
+
+		tokenName := []byte("NFT-999999")
+		token, owner, oldCreator := buildTokenAtLimit([][]byte{[]byte(core.ESDTRoleNFTCreate)})
+		_ = e.saveToken(tokenName, token)
+
+		newAddr := makeAddress(1001)
+		vmInput := getDefaultVmInputForFunc("transferNFTCreateRole", [][]byte{tokenName, oldCreator, newAddr})
+		vmInput.CallerAddr = owner
+		eei.gasRemaining = 100000000
+		ret := e.Execute(vmInput)
+		require.Equal(t, vmcommon.Ok, ret)
+
+		updatedToken, err := e.getExistingToken(tokenName)
+		require.NoError(t, err)
+		assert.Equal(t, MaxSpecialRolesAddressesPerToken+1, len(updatedToken.SpecialRoles))
+	})
+}
+
+func TestEsdt_StopNFTCreate_CleanupDeadEntry(t *testing.T) {
+	t.Parallel()
+
+	args := createMockArgumentsForESDT()
+	eei := createDefaultEei()
+	args.Eei = eei
+	enableEpochsHandler, _ := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+	e, _ := NewESDTSmartContract(args)
+
+	owner := bytes.Repeat([]byte{1}, 32)
+	otherAddr := bytes.Repeat([]byte{2}, 32)
+	tokenName := []byte("NFT-111111")
+
+	token := &ESDTDataV2{
+		OwnerAddress: owner,
+		TokenType:    []byte(core.NonFungibleESDT),
+		SpecialRoles: []*ESDTRoles{
+			{
+				Address: owner,
+				Roles:   [][]byte{[]byte(core.ESDTRoleNFTCreate)},
+			},
+			{
+				Address: otherAddr,
+				Roles:   [][]byte{[]byte(core.ESDTRoleNFTCreate), []byte(core.ESDTRoleLocalMint)},
+			},
+		},
+	}
+
+	// With flag enabled, empty owner entry is removed while otherAddr retains ESDTRoleLocalMint
+	enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	_ = e.saveToken(tokenName, token)
+
+	vmInput := getDefaultVmInputForFunc("stopNFTCreate", [][]byte{tokenName})
+	vmInput.CallerAddr = owner
+	eei.gasRemaining = 100000000
+	ret := e.Execute(vmInput)
+	require.Equal(t, vmcommon.Ok, ret)
+
+	updatedToken, err := e.getExistingToken(tokenName)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(updatedToken.SpecialRoles))
+	assert.Equal(t, otherAddr, updatedToken.SpecialRoles[0].Address)
+	assert.Equal(t, [][]byte{[]byte(core.ESDTRoleLocalMint)}, updatedToken.SpecialRoles[0].Roles)
+
+	// With flag disabled, legacy empty entry is kept
+	enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+	token.NFTCreateStopped = false
+	token.SpecialRoles = []*ESDTRoles{
+		{
+			Address: owner,
+			Roles:   [][]byte{[]byte(core.ESDTRoleNFTCreate)},
+		},
+	}
+	_ = e.saveToken(tokenName, token)
+
+	ret = e.Execute(vmInput)
+	require.Equal(t, vmcommon.Ok, ret)
+	updatedToken, err = e.getExistingToken(tokenName)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(updatedToken.SpecialRoles))
+	assert.Empty(t, updatedToken.SpecialRoles[0].Roles)
+}
+
+func TestEsdt_FreezeUnfreezeWipeTransferOwnership_SystemAccount(t *testing.T) {
+	t.Parallel()
+
+	tokenName := []byte("esdtToken")
+	testCases := []struct {
+		fn        string
+		buildArgs func() [][]byte
+	}{
+		{
+			fn: "freeze",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "unFreeze",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "freezeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "unFreezeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "wipe",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "wipeSingleNFT",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, {1}, core.SystemAccountAddress}
+			},
+		},
+		{
+			fn: "transferOwnership",
+			buildArgs: func() [][]byte {
+				return [][]byte{tokenName, core.SystemAccountAddress}
+			},
+		},
+	}
+
+	runCase := func(t *testing.T, fn string, callArgs [][]byte, flagEnabled bool) vmcommon.ReturnCode {
+		args := createMockArgumentsForESDT()
+		eei := createDefaultEei()
+		args.Eei = eei
+
+		enableEpochsHandler := args.EnableEpochsHandler.(*enableEpochsHandlerMock.EnableEpochsHandlerStub)
+		if flagEnabled {
+			enableEpochsHandler.AddActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		} else {
+			enableEpochsHandler.RemoveActiveFlags(common.FixSystemSCsResourceLimitsFlag)
+		}
+
+		tokenBytes, err := args.Marshalizer.Marshal(ESDTDataV2{
+			TokenName:      tokenName,
+			OwnerAddress:   []byte("owner"),
+			TokenType:      []byte(core.NonFungibleESDT),
+			CanFreeze:      true,
+			CanWipe:        true,
+			CanChangeOwner: true,
+		})
+		require.NoError(t, err)
+		eei.storageUpdate[string(eei.scAddress)] = map[string][]byte{
+			string(tokenName): tokenBytes,
+		}
+
+		e, err := NewESDTSmartContract(args)
+		require.NoError(t, err)
+
+		vmInput := getDefaultVmInputForFunc(fn, callArgs)
+		return e.Execute(vmInput)
+	}
+
+	for _, tc := range testCases {
+		tc := tc
+		t.Run(tc.fn, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, vmcommon.UserError, runCase(t, tc.fn, tc.buildArgs(), true))
+			assert.Equal(t, vmcommon.Ok, runCase(t, tc.fn, tc.buildArgs(), false))
+		})
+	}
+}

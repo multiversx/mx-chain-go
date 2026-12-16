@@ -2,7 +2,6 @@ package txcache
 
 import (
 	"math"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,56 +50,83 @@ func TestSendersMap_removeTransactionsWithLowerOrEqualNonceReturnHashes_alsoRemo
 	require.Equal(t, int64(0), myMap.counter.Get())
 }
 
-func TestSendersMap_RemoveSender(t *testing.T) {
-	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+func TestSendersMap_RemoveSenderIfEmpty(t *testing.T) {
+	t.Parallel()
 
-	myMap := newSendersMapToTest()
+	t.Run("list with transactions is kept", func(t *testing.T) {
+		t.Parallel()
 
-	myMap.addTxReturnEvicted(createTx([]byte("a"), "alice", 1), txCache.tracker)
-	require.Equal(t, int64(1), myMap.counter.Get())
+		tracker := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32).tracker
+		myMap := newSendersMapToTest()
+		myMap.addTxReturnEvicted(createTx([]byte("a"), "alice", 1), tracker)
 
-	// Bob is unknown
-	myMap.removeSender("bob")
-	require.Equal(t, int64(1), myMap.counter.Get())
+		myMap.removeSenderIfEmpty(myMap.testGetListForSender("alice"))
 
-	myMap.removeSender("alice")
-	require.Equal(t, int64(0), myMap.counter.Get())
+		require.Equal(t, int64(1), myMap.counter.Get())
+		_, ok := myMap.getListForSender("alice")
+		require.True(t, ok)
+	})
+	t.Run("empty list is removed", func(t *testing.T) {
+		t.Parallel()
+
+		tracker := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32).tracker
+		myMap := newSendersMapToTest()
+		tx := createTx([]byte("a"), "alice", 1)
+		myMap.addTxReturnEvicted(tx, tracker)
+		listForSender := myMap.testGetListForSender("alice")
+		listForSender.removeTransactions([]*WrappedTransaction{tx})
+
+		myMap.removeSenderIfEmpty(listForSender)
+
+		require.Equal(t, int64(0), myMap.counter.Get())
+		_, ok := myMap.getListForSender("alice")
+		require.False(t, ok)
+	})
+	t.Run("newer list of the same sender is kept", func(t *testing.T) {
+		t.Parallel()
+
+		tracker := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32).tracker
+		myMap := newSendersMapToTest()
+		tx := createTx([]byte("a"), "alice", 1)
+		myMap.addTxReturnEvicted(tx, tracker)
+		emptiedList := myMap.testGetListForSender("alice")
+		emptiedList.removeTransactions([]*WrappedTransaction{tx})
+		myMap.removeSenderIfEmpty(emptiedList)
+		myMap.addTxReturnEvicted(createTx([]byte("b"), "alice", 2), tracker)
+		newerList := myMap.testGetListForSender("alice")
+
+		myMap.removeSenderIfEmpty(emptiedList)
+
+		require.Equal(t, int64(1), myMap.counter.Get())
+		require.Same(t, newerList, myMap.testGetListForSender("alice"))
+	})
 }
 
-func TestSendersMap_RemoveSendersBulk_ConcurrentWithAddition(t *testing.T) {
+func TestSendersMap_AddTx_DetachedListStillInMapIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	tracker := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32).tracker
 	myMap := newSendersMapToTest()
-	txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, math.MaxUint32)
+	tx := createTx([]byte("a"), "alice", 1)
+	myMap.addTxReturnEvicted(tx, tracker)
+	detachedList := myMap.testGetListForSender("alice")
+	detachedList.removeTransactions([]*WrappedTransaction{tx})
+	// a concurrent removal detached the list, but did not remove it from the map yet
+	require.True(t, detachedList.detachIfEmpty())
 
-	var wg sync.WaitGroup
+	added, _ := myMap.addTxReturnEvicted(createTx([]byte("b"), "alice", 2), tracker)
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	require.True(t, added)
+	newList := myMap.testGetListForSender("alice")
+	require.NotSame(t, detachedList, newList)
+	require.Equal(t, []string{"b"}, newList.getTxHashesAsStrings())
+	require.True(t, detachedList.IsEmpty())
+	require.Equal(t, int64(1), myMap.counter.Get())
 
-		for i := 0; i < 100; i++ {
-			numRemoved := myMap.RemoveSendersBulk([]string{"alice"})
-			require.LessOrEqual(t, numRemoved, uint32(1))
+	myMap.removeSenderIfEmpty(detachedList)
 
-			numRemoved = myMap.RemoveSendersBulk([]string{"bob"})
-			require.LessOrEqual(t, numRemoved, uint32(1))
-
-			numRemoved = myMap.RemoveSendersBulk([]string{"carol"})
-			require.LessOrEqual(t, numRemoved, uint32(1))
-		}
-	}()
-
-	wg.Add(100)
-	for i := 0; i < 100; i++ {
-		go func(i int) {
-			myMap.addTxReturnEvicted(createTx([]byte("a"), "alice", uint64(i)), txCache.tracker)
-			myMap.addTxReturnEvicted(createTx([]byte("b"), "bob", uint64(i)), txCache.tracker)
-			myMap.addTxReturnEvicted(createTx([]byte("c"), "carol", uint64(i)), txCache.tracker)
-
-			wg.Done()
-		}(i)
-	}
-
-	wg.Wait()
+	require.Same(t, newList, myMap.testGetListForSender("alice"))
+	require.Equal(t, int64(1), myMap.counter.Get())
 }
 
 func newSendersMapToTest() *txListBySenderMap {

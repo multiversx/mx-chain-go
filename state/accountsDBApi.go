@@ -100,6 +100,11 @@ func (accountsDB *accountsDBApi) GetAccountFromBytes(address []byte, accountByte
 		return nil, err
 	}
 
+	// The read mutex is held while the inner adapter loads the data trie, so that a concurrent trie recreation
+	// (which resets the inner data tries holder) cannot interleave with this load. See LoadAccount.
+	accountsDB.mutRecreatedTrieBlockInfo.RLock()
+	defer accountsDB.mutRecreatedTrieBlockInfo.RUnlock()
+
 	return accountsDB.innerAccountsAdapter.GetAccountFromBytes(address, accountBytes)
 }
 
@@ -109,6 +114,12 @@ func (accountsDB *accountsDBApi) LoadAccount(address []byte) (vmcommon.AccountHa
 	if err != nil {
 		return nil, err
 	}
+
+	// We hold the read mutex over the whole inner load, as GetAccountWithBlockInfo does. Without it, a concurrent
+	// "recreateTrieIfNecessary()" for the next block can run between resolving the account (at the old root hash)
+	// and caching its data trie, which would leave the old block's data trie in the inner data tries holder.
+	accountsDB.mutRecreatedTrieBlockInfo.RLock()
+	defer accountsDB.mutRecreatedTrieBlockInfo.RUnlock()
 
 	return accountsDB.innerAccountsAdapter.LoadAccount(address)
 }

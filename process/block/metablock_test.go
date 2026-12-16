@@ -4323,6 +4323,7 @@ func TestMetaProcessor_ProcessEpochStartMetaBlock(t *testing.T) {
 	headerMeta := &block.MetaBlock{
 		Nonce:           1,
 		Round:           1,
+		Epoch:           3,
 		PrevHash:        []byte("hash1"),
 		AccumulatedFees: big.NewInt(0),
 		DeveloperFees:   big.NewInt(0),
@@ -4356,10 +4357,20 @@ func TestMetaProcessor_ProcessEpochStartMetaBlock(t *testing.T) {
 			},
 		}
 
+		wasVerifyCalled := false
+		arguments.EpochValidatorInfoCreator = &testscommon.EpochValidatorInfoCreatorStub{
+			VerifyValidatorInfoMiniBlocksCalled: func(_ []*block.MiniBlock, _ state.ShardValidatorsInfoMapHandler, epoch uint32) error {
+				assert.Equal(t, headerMeta.GetEpoch(), epoch)
+				wasVerifyCalled = true
+				return nil
+			},
+		}
+
 		mp, _ := processBlock.NewMetaProcessor(arguments)
 
 		err := mp.ProcessEpochStartMetaBlock(headerMeta, &block.Body{})
 		assert.Nil(t, err)
+		assert.True(t, wasVerifyCalled)
 	})
 
 	t.Run("rewards V2 Not enabled", func(t *testing.T) {
@@ -4621,8 +4632,9 @@ func TestMetaProcessor_CreateEpochStartBodyShouldWork(t *testing.T) {
 		}
 
 		arguments.EpochValidatorInfoCreator = &testscommon.EpochValidatorInfoCreatorStub{
-			CreateValidatorInfoMiniBlocksCalled: func(validatorsInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error) {
+			CreateValidatorInfoMiniBlocksCalled: func(validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error) {
 				assert.Equal(t, expectedValidatorsInfo, validatorsInfo)
+				assert.Equal(t, mb.GetEpoch(), epoch)
 				return validatorInfoMiniBlocks, nil
 			},
 		}
@@ -4691,8 +4703,9 @@ func TestMetaProcessor_CreateEpochStartBodyShouldWork(t *testing.T) {
 		}
 
 		arguments.EpochValidatorInfoCreator = &testscommon.EpochValidatorInfoCreatorStub{
-			CreateValidatorInfoMiniBlocksCalled: func(validatorsInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error) {
+			CreateValidatorInfoMiniBlocksCalled: func(validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error) {
 				assert.Equal(t, expectedValidatorsInfo, validatorsInfo)
+				assert.Equal(t, mb.GetEpoch(), epoch)
 				return validatorInfoMiniBlocks, nil
 			},
 		}

@@ -1,6 +1,7 @@
 package disabled
 
 import (
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/batch"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
@@ -15,7 +16,7 @@ func NewDisabledInterceptedChunksProcessor() *disabledInterceptedChunksProcessor
 }
 
 // CheckBatch returns a checked chunk result that signals that no chunk has been received
-func (d *disabledInterceptedChunksProcessor) CheckBatch(_ *batch.Batch, _ process.WhiteListHandler, _ p2p.BroadcastMethod) (process.CheckedChunkResult, error) {
+func (d *disabledInterceptedChunksProcessor) CheckBatch(_ *batch.Batch, _ process.WhiteListHandler, _ p2p.BroadcastMethod, _ core.PeerID) (process.CheckedChunkResult, error) {
 	return process.CheckedChunkResult{
 		IsChunk:        false,
 		HaveAllChunks:  false,

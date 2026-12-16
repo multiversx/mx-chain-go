@@ -14,7 +14,7 @@ type trieOperationsThrottler struct {
 	slots chan struct{}
 }
 
-// NewTrieOperationsThrottler holds admission through logging and response flushing.
+// NewTrieOperationsThrottler holds admission through logging; the response is sent after the slot is released.
 func NewTrieOperationsThrottler(cfg config.TrieOperationsConfig) *trieOperationsThrottler {
 	return &trieOperationsThrottler{slots: make(chan struct{}, cfg.WithDefaults().MaxConcurrentRequests)}
 }

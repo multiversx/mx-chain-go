@@ -73,6 +73,13 @@ type snapshotInfo struct {
 }
 
 // AccountsDB is the struct used for accessing accounts. This struct is concurrent safe.
+//
+// Concurrency model: each instance has at most one goroutine that mutates state (SaveAccount, RemoveAccount,
+// RevertToSnapshot, Commit, RecreateTrie, RecreateTrieIfNeeded). Read-only instances (the API, SC query and
+// proposal adapters) are read by several goroutines at once and are recreated at a new root hash between blocks.
+// Such a recreation can interleave with a concurrent LoadAccount/GetExistingAccount: the account is resolved at
+// the old root hash, the holder is reset, and the old data trie is then put into the holder. This is why
+// loadDataTrieConcurrentSafe reuses a cached data trie only when its root hash matches the account's root hash.
 type AccountsDB struct {
 	mainTrie               common.Trie
 	hasher                 hashing.Hasher
@@ -90,6 +97,7 @@ type AccountsDB struct {
 	loadCodeMeasurements   *loadingMeasurements
 	addressConverter       core.PubkeyConverter
 	pruningEnabled         bool
+	readOnly               bool
 
 	stackDebug []byte
 }
@@ -107,6 +115,7 @@ type ArgsAccountsDB struct {
 	SnapshotsManager       SnapshotsManager
 	StateAccessesCollector StateAccessesCollector
 	PruningEnabled         bool
+	ReadOnly               bool
 }
 
 // NewAccountsDB creates a new account manager
@@ -137,6 +146,7 @@ func createAccountsDb(args ArgsAccountsDB) *AccountsDB {
 		snapshotsManger:        args.SnapshotsManager,
 		stateAccessesCollector: args.StateAccessesCollector,
 		pruningEnabled:         args.PruningEnabled,
+		readOnly:               args.ReadOnly,
 	}
 }
 
@@ -264,7 +274,7 @@ func (adb *AccountsDB) SaveAccount(account vmcommon.AccountHandler) error {
 
 	var entry JournalEntry
 	if check.IfNil(oldAccount) {
-		entry, err = NewJournalEntryAccountCreation(account.AddressBytes(), adb.mainTrie)
+		entry, err = NewJournalEntryAccountCreation(account.AddressBytes(), adb.mainTrie, adb.dataTries)
 		if err != nil {
 			return err
 		}
@@ -503,30 +513,76 @@ func saveCodeEntry(codeHash []byte, entry *CodeEntry, trie Updater, marshalizer 
 }
 
 // loadDataTrieConcurrentSafe retrieves and saves the SC data inside accountHandler object.
+// A cached data trie is reused only when its root hash matches the account's root hash. Otherwise the cached
+// trie is stale (the account bytes come from another root hash, or a concurrent RecreateTrie reset the holder
+// after the account was resolved) and it is replaced by a trie recreated from the account's root hash. A stale
+// entry must never be left in the holder: saveDataTrie only caches a new trie when the slot is empty, so a stale
+// entry would keep the account's real data trie out of the holder and out of the next Commit.
 // Errors if something went wrong
 func (adb *AccountsDB) loadDataTrieConcurrentSafe(accountHandler baseAccountHandler, mainTrie common.Trie) error {
 	adb.mutOp.Lock()
 	defer adb.mutOp.Unlock()
 
-	dataTrie := adb.dataTries.Get(accountHandler.AddressBytes())
-	if dataTrie != nil {
-		accountHandler.SetDataTrie(dataTrie)
+	address := accountHandler.AddressBytes()
+	accountRootHash := accountHandler.GetRootHash()
+
+	cachedDataTrie := adb.dataTries.Get(address)
+	if cachedDataTrie != nil {
+		cachedRootHash, err := cachedDataTrie.RootHash()
+		if err != nil {
+			return err
+		}
+		if isSameDataTrieRootHash(cachedRootHash, accountRootHash) {
+			accountHandler.SetDataTrie(cachedDataTrie)
+			return nil
+		}
+
+		adb.logDataTrieMismatch(address, cachedRootHash, accountRootHash)
+	}
+
+	// only a zero-length root hash means "no data trie". An account whose root hash is common.EmptyTrieHash
+	// (its last key was deleted and committed) must still get an empty data trie attached, as on any other root hash
+	if len(accountRootHash) == 0 {
+		if cachedDataTrie != nil {
+			adb.dataTries.Remove(address)
+		}
 		return nil
 	}
 
-	if len(accountHandler.GetRootHash()) == 0 {
-		return nil
-	}
-
-	rootHashHolder := holders.NewDefaultRootHashesHolder(accountHandler.GetRootHash())
+	rootHashHolder := holders.NewDefaultRootHashesHolder(accountRootHash)
 	dataTrie, err := mainTrie.Recreate(rootHashHolder)
 	if err != nil {
-		return fmt.Errorf("trie was not found for hash, rootHash = %s, err = %w", hex.EncodeToString(accountHandler.GetRootHash()), err)
+		return fmt.Errorf("trie was not found for hash, rootHash = %s, err = %w", hex.EncodeToString(accountRootHash), err)
 	}
 
 	accountHandler.SetDataTrie(dataTrie)
-	adb.dataTries.Put(accountHandler.AddressBytes(), dataTrie)
+	adb.dataTries.Replace(address, dataTrie)
 	return nil
+}
+
+// logDataTrieMismatch logs a cached data trie that does not match the account root hash.
+func (adb *AccountsDB) logDataTrieMismatch(address []byte, cachedRootHash []byte, accountRootHash []byte) {
+	logLevel := log.Warn
+	if adb.readOnly {
+		logLevel = log.Debug
+	}
+
+	logLevel("loadDataTrieConcurrentSafe: cached data trie does not match the account root hash, recreating it",
+		"address", address,
+		"cached root hash", cachedRootHash,
+		"account root hash", accountRootHash,
+	)
+}
+
+// isSameDataTrieRootHash treats a nil root hash and the empty trie hash as the same root: after reverting the
+// writes of a data trie that was created in the current block, the account root hash is nil while the (empty)
+// cached data trie reports common.EmptyTrieHash
+func isSameDataTrieRootHash(cachedRootHash []byte, accountRootHash []byte) bool {
+	if common.IsEmptyTrie(cachedRootHash) && common.IsEmptyTrie(accountRootHash) {
+		return true
+	}
+
+	return bytes.Equal(cachedRootHash, accountRootHash)
 }
 
 // saveDataTrie is used to save the data trie (not committing it) and to recompute the new Root value
@@ -608,6 +664,16 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 	}
 	adb.journalize(entry)
 
+	// Preserve the cached pointer for rollback before indexing the removal accesses, so the last access index
+	// matches the journal length after removal. There is nothing to restore when no trie is cached.
+	if !check.IfNil(adb.dataTries.Get(address)) {
+		evictionEntry, err := NewJournalEntryDataTrieEviction(address, adb.dataTries)
+		if err != nil {
+			return err
+		}
+		adb.journalize(evictionEntry)
+	}
+
 	err = adb.removeCodeAndDataTrie(acnt)
 	if err != nil {
 		return err
@@ -617,7 +683,16 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 		"address", hex.EncodeToString(address),
 	)
 
-	return adb.mainTrie.Delete(address)
+	err = adb.mainTrie.Delete(address)
+	if err != nil {
+		return err
+	}
+
+	// Do not reuse or commit the removed account's data trie. In the rare case where committed storage was
+	// cleared before removal, evicting this trie also discards its obsolete hashes; those nodes will not be pruned.
+	adb.dataTries.Remove(address)
+
+	return nil
 }
 
 func (adb *AccountsDB) removeCodeAndDataTrie(acnt vmcommon.AccountHandler) error {

@@ -37,4 +37,5 @@ type EpochArgs struct {
 type FullHistoryStorerArgs struct {
 	StorerArgs
 	NumOfOldActivePersisters uint32
+	ColdOpenLimiter          ColdOpenLimiter
 }

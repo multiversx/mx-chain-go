@@ -102,6 +102,7 @@ func NewESDTSmartContract(args ArgsNewESDTSmartContract) (*esdt, error) {
 		common.ESDTNFTCreateOnMultiShardFlag,
 		common.NFTStopCreateFlag,
 		common.DynamicESDTFlag,
+		common.FixSystemSCsResourceLimitsFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -1407,6 +1408,11 @@ func (e *esdt) getSpecialRoles(args *vmcommon.ContractCallInput) vmcommon.Return
 	}
 
 	specialRoles := esdtToken.SpecialRoles
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(specialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
+	}
 	for _, specialRole := range specialRoles {
 		rolesAsString := make([]string, 0)
 		for _, role := range specialRole.Roles {
@@ -1873,6 +1879,10 @@ func (e *esdt) setRolesForTokenAndAddress(
 
 	esdtRole, isNew := getRolesForAddress(token, address)
 	if isNew {
+		if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) >= MaxSpecialRolesAddressesPerToken {
+			e.eei.AddReturnMessage(vm.ErrMaxSpecialRolesLimitReached.Error())
+			return nil, vmcommon.UserError
+		}
 		esdtRole.Roles = append(esdtRole.Roles, roles...)
 		token.SpecialRoles = append(token.SpecialRoles, esdtRole)
 	} else {
@@ -2116,9 +2126,11 @@ func (e *esdt) sendAllTransferRoleAddresses(args *vmcommon.ContractCallInput) vm
 
 func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []byte) ([][]byte, vmcommon.ReturnCode) {
 	creatorAddresses := make([][]byte, 0)
+	newRoles := make([]*ESDTRoles, 0, len(token.SpecialRoles))
 	for _, esdtRole := range token.SpecialRoles {
 		index := getRoleIndex(esdtRole, []byte(core.ESDTRoleNFTCreate))
 		if index < 0 {
+			newRoles = append(newRoles, esdtRole)
 			continue
 		}
 
@@ -2131,10 +2143,17 @@ func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []by
 		esdtRole.Roles[len(esdtRole.Roles)-1] = nil
 		esdtRole.Roles = esdtRole.Roles[:len(esdtRole.Roles)-1]
 
+		if len(esdtRole.Roles) > 0 || !e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			newRoles = append(newRoles, esdtRole)
+		}
+
 		creatorAddresses = append(creatorAddresses, esdtRole.Address)
 	}
 
 	if len(creatorAddresses) > 0 {
+		if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			token.SpecialRoles = newRoles
+		}
 		return creatorAddresses, vmcommon.Ok
 	}
 	e.eei.AddReturnMessage("no address is holding the NFT create role")
@@ -2186,6 +2205,10 @@ func (e *esdt) transferNFTCreateRole(args *vmcommon.ContractCallInput) vmcommon.
 
 	nextNFTCreateOwner := args.Arguments[2]
 	esdtRole, isNew := getRolesForAddress(token, nextNFTCreateOwner)
+	if isNew && e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) >= MaxSpecialRolesAddressesPerToken {
+		e.eei.AddReturnMessage(vm.ErrMaxSpecialRolesLimitReached.Error())
+		return vmcommon.UserError
+	}
 	esdtRole.Roles = append(esdtRole.Roles, []byte(core.ESDTRoleNFTCreate))
 	if isNew {
 		token.SpecialRoles = append(token.SpecialRoles, esdtRole)
@@ -2518,10 +2541,24 @@ func (e *esdt) getAllAddressesAndRoles(args *vmcommon.ContractCallInput) vmcommo
 		return vmcommon.UserError
 	}
 
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+		err := e.eei.UseGas(e.gasCost.MetaChainSystemSCsCost.ESDTOperations)
+		if err != nil {
+			e.eei.AddReturnMessage(err.Error())
+			return vmcommon.OutOfGas
+		}
+	}
+
 	token, err := e.getExistingToken(args.Arguments[0])
 	if err != nil {
 		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
+	}
+
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(token.SpecialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 
 	for _, esdtRole := range token.SpecialRoles {
@@ -2683,6 +2720,9 @@ func (e *esdt) SetNewGasCost(gasCost vm.GasCost) {
 func (e *esdt) isAddressValid(addressBytes []byte) bool {
 	isLengthOk := len(addressBytes) == e.addressPubKeyConverter.Len()
 	if !isLengthOk {
+		return false
+	}
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && core.IsSystemAccountAddress(addressBytes) {
 		return false
 	}
 

@@ -75,6 +75,21 @@ func TestConcurrentMap_Remove(t *testing.T) {
 	require.False(t, myMap.Has("b"))
 }
 
+func TestConcurrentMap_RemoveIfValue(t *testing.T) {
+	myMap := NewConcurrentMap(4)
+	first := &struct{ id int }{id: 1}
+	second := &struct{ id int }{id: 2}
+	myMap.Set("a", first)
+
+	require.False(t, myMap.RemoveIfValue("a", second))
+	require.True(t, myMap.Has("a"))
+	require.False(t, myMap.RemoveIfValue("b", nil))
+
+	require.True(t, myMap.RemoveIfValue("a", first))
+	require.False(t, myMap.Has("a"))
+	require.False(t, myMap.RemoveIfValue("a", first))
+}
+
 func TestConcurrentMap_Clear(t *testing.T) {
 	myMap := NewConcurrentMap(4)
 	myMap.SetIfAbsent("a", "a")

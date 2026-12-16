@@ -1271,10 +1271,11 @@ func (tpn *TestFullNode) initBlockProcessor(
 	}
 
 	argsHeadersExecutor := asyncExecution.ArgsHeadersExecutor{
-		BlocksCache:      tpn.BlocksCache,
-		ExecutionTracker: executionResultsTracker,
-		BlockProcessor:   tpn.BlockProcessor,
-		BlockChain:       tpn.BlockChain,
+		BlocksCache:           tpn.BlocksCache,
+		ExecutionTracker:      executionResultsTracker,
+		BlockProcessor:        tpn.BlockProcessor,
+		BlockChain:            tpn.BlockChain,
+		ProcessConfigsHandler: tpn.ProcessConfigsHandler,
 	}
 	headerExecutor, err := asyncExecution.NewHeadersExecutor(argsHeadersExecutor)
 	log.LogIfError(err)

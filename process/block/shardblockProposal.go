@@ -2,8 +2,10 @@ package block
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -295,16 +297,45 @@ func (sp *shardProcessor) updateMetrics(header data.HeaderHandler, body *block.B
 	go getMetricsFromHeader(header, uint64(txCounts.GetTotal()), sp.marshalizer, sp.appStatusHandler)
 }
 
-func getHaveTimeForProposal(startTime time.Time, maxDuration time.Duration) func() time.Duration {
+// getHaveTimeForProposal bounds the wait for the block data; it runs out early if the execution is canceled
+func getHaveTimeForProposal(ctx context.Context, startTime time.Time, maxDuration time.Duration) func() time.Duration {
 	timeOut := startTime.Add(maxDuration)
-	haveTime := func() time.Duration {
+	return func() time.Duration {
+		if ctx.Err() != nil {
+			return -1
+		}
 		return time.Until(timeOut)
 	}
-	return haveTime
+}
+
+// getHaveTimeForExecution never runs out for a committed block, unless the execution is canceled
+func getHaveTimeForExecution(ctx context.Context) func() time.Duration {
+	return func() time.Duration {
+		if ctx.Err() != nil {
+			return -1
+		}
+		return math.MaxInt64
+	}
+}
+
+func warnIfExecutionExceededBudget(header data.HeaderHandler, elapsed time.Duration, budget time.Duration) {
+	if elapsed <= budget {
+		return
+	}
+
+	log.Warn("block execution exceeded the expected budget",
+		"shard", header.GetShardID(),
+		"round", header.GetRound(),
+		"nonce", header.GetNonce(),
+		"num txs", header.GetTxCount(),
+		"elapsed", elapsed,
+		"budget", budget,
+	)
 }
 
 // ProcessBlockProposal processes the proposed block. It returns nil if all ok or the specific error
 func (sp *shardProcessor) ProcessBlockProposal(
+	ctx context.Context,
 	headerHandler data.HeaderHandler,
 	headerHash []byte,
 	bodyHandler data.BodyHandler,
@@ -361,10 +392,10 @@ func (sp *shardProcessor) ProcessBlockProposal(
 	sp.txCoordinator.RequestBlockTransactions(body)
 	sp.hdrsForCurrBlock.RequestMetaHeaders(header)
 
-	// although we can have a long time for processing, it being decoupled from consensus,
-	// we still give some reasonable timeout
+	// the budget bounds the wait for block data; a committed block's execution stops only when canceled
 	proposalStartTime := time.Now()
-	haveTime := getHaveTimeForProposal(proposalStartTime, sp.processConfigsHandler.GetMaxBlockProcessingTime(headerHandler.GetRound()))
+	budget := sp.processConfigsHandler.GetMaxBlockProcessingTime(headerHandler.GetRound())
+	haveTime := getHaveTimeForProposal(ctx, proposalStartTime, budget)
 
 	err = sp.txCoordinator.IsDataPreparedForProcessing(haveTime)
 	if err != nil {
@@ -398,7 +429,7 @@ func (sp *shardProcessor) ProcessBlockProposal(
 	}
 
 	startTime := time.Now()
-	err = sp.txCoordinator.ProcessBlockTransaction(header, body, haveTime)
+	err = sp.txCoordinator.ProcessBlockTransaction(header, body, getHaveTimeForExecution(ctx))
 	elapsedTime := time.Since(startTime)
 	log.Debug("elapsed time to process block transaction",
 		"time [s]", elapsedTime,
@@ -406,6 +437,7 @@ func (sp *shardProcessor) ProcessBlockProposal(
 	if err != nil {
 		return nil, err
 	}
+	warnIfExecutionExceededBudget(header, time.Since(proposalStartTime), budget)
 
 	err = sp.txCoordinator.VerifyCreatedBlockTransactions(header, body)
 	if err != nil {

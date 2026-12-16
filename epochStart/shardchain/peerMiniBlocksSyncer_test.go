@@ -383,7 +383,7 @@ func TestValidatorInfoProcessor_SyncValidatorsInfo(t *testing.T) {
 		args := createDefaultArguments()
 		syncer, _ := NewPeerMiniBlockSyncer(args)
 
-		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo(nil)
+		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo("candidate", nil)
 		assert.Nil(t, missingValidatorsInfoHashes)
 		assert.Nil(t, validatorsInfo)
 		assert.Equal(t, epochStart.ErrNilBlockBody, err)
@@ -403,7 +403,7 @@ func TestValidatorInfoProcessor_SyncValidatorsInfo(t *testing.T) {
 		body := &block.Body{}
 		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.TxBlock))
 		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.PeerBlock))
-		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo(body)
+		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo("candidate", body)
 
 		assert.Equal(t, 3, len(missingValidatorsInfoHashes))
 		assert.Nil(t, validatorsInfo)
@@ -437,7 +437,7 @@ func TestValidatorInfoProcessor_SyncValidatorsInfo(t *testing.T) {
 		body := &block.Body{}
 		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.TxBlock))
 		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.PeerBlock))
-		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo(body)
+		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo("candidate", body)
 
 		assert.Nil(t, err)
 		assert.Nil(t, missingValidatorsInfoHashes)
@@ -445,6 +445,122 @@ func TestValidatorInfoProcessor_SyncValidatorsInfo(t *testing.T) {
 		assert.Equal(t, svi1, validatorsInfo["a"])
 		assert.Equal(t, svi2, validatorsInfo["b"])
 		assert.Equal(t, svi3, validatorsInfo["c"])
+	})
+
+	t.Run("sync validators info retains progress across competing candidates until retirement", func(t *testing.T) {
+		t.Parallel()
+
+		svi1 := &state.ShardValidatorInfo{PublicKey: []byte("x")}
+		svi2 := &state.ShardValidatorInfo{PublicKey: []byte("y")}
+		svi3 := &state.ShardValidatorInfo{PublicKey: []byte("z")}
+
+		// the pool never holds the validators info, as if it had evicted them right after they were received
+		requestedHashes := make([][][]byte, 0)
+		mutRequestedHashes := sync.Mutex{}
+		chRequested := make(chan struct{}, 10)
+		args := createDefaultArguments()
+		args.ValidatorsInfoPool = &testscommon.ShardedDataStub{
+			SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+				return nil, false
+			},
+		}
+		args.RequestHandler = &testscommon.RequestHandlerStub{
+			RequestValidatorsInfoCalled: func(hashes [][]byte) {
+				mutRequestedHashes.Lock()
+				requestedHashes = append(requestedHashes, hashes)
+				mutRequestedHashes.Unlock()
+				chRequested <- struct{}{}
+			},
+		}
+		syncer, _ := NewPeerMiniBlockSyncer(args)
+
+		body := &block.Body{}
+		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.PeerBlock))
+
+		// first attempt: only one validator info arrives in time
+		go func() {
+			<-chRequested
+			syncer.receivedValidatorInfo([]byte("a"), svi1)
+		}()
+		missingValidatorsInfoHashes, validatorsInfo, err := syncer.SyncValidatorsInfo("candidate", body)
+		assert.Equal(t, process.ErrTimeIsOut, err)
+		assert.Nil(t, validatorsInfo)
+		assert.Equal(t, 2, len(missingValidatorsInfoHashes))
+
+		// An entry for the first candidate arrives while the second candidate is being synced.
+		otherBody := &block.Body{MiniBlocks: []*block.MiniBlock{{Type: block.PeerBlock, TxHashes: [][]byte{[]byte("a"), []byte("d")}}}}
+		go func() {
+			<-chRequested
+			syncer.receivedValidatorInfo([]byte("b"), svi2)
+			syncer.mutValidatorsInfoForBlock.RLock()
+			assert.Equal(t, uint32(1), syncer.numMissingValidatorsInfo)
+			assert.Empty(t, syncer.chRcvAllValidatorsInfo)
+			syncer.mutValidatorsInfoForBlock.RUnlock()
+			syncer.receivedValidatorInfo([]byte("d"), svi1)
+		}()
+		_, validatorsInfo, err = syncer.SyncValidatorsInfo("other", otherBody)
+		require.NoError(t, err)
+		require.Equal(t, map[string]*state.ShardValidatorInfo{"a": svi1, "d": svi1}, validatorsInfo)
+
+		// second attempt: only the validator info which is still missing has to be requested and received
+		go func() {
+			<-chRequested
+			syncer.receivedValidatorInfo([]byte("c"), svi3)
+		}()
+		missingValidatorsInfoHashes, validatorsInfo, err = syncer.SyncValidatorsInfo("candidate", body)
+		assert.Nil(t, err)
+		assert.Nil(t, missingValidatorsInfoHashes)
+		require.Equal(t, 3, len(validatorsInfo))
+		assert.Equal(t, svi1, validatorsInfo["a"])
+		assert.Equal(t, svi2, validatorsInfo["b"])
+		assert.Equal(t, svi3, validatorsInfo["c"])
+
+		mutRequestedHashes.Lock()
+		require.Equal(t, 3, len(requestedHashes))
+		assert.Equal(t, 3, len(requestedHashes[0]))
+		assert.Equal(t, [][]byte{[]byte("d")}, requestedHashes[1])
+		assert.Equal(t, [][]byte{[]byte("c")}, requestedHashes[2])
+		mutRequestedHashes.Unlock()
+
+		syncer.RetainValidatorsInfoForCandidates(map[string]struct{}{"other": {}})
+		assert.False(t, syncer.HasRetainedValidatorInfo("b"))
+		assert.True(t, syncer.HasRetainedValidatorInfo("a"))
+		syncer.mutValidatorsInfoForBlock.RLock()
+		assert.NotContains(t, syncer.validatorsInfoByCandidate, "candidate")
+		assert.Empty(t, syncer.mapAllValidatorsInfo)
+		syncer.mutValidatorsInfoForBlock.RUnlock()
+		_, validatorsInfo, err = syncer.SyncValidatorsInfo("other", otherBody)
+		require.NoError(t, err)
+		require.Equal(t, map[string]*state.ShardValidatorInfo{"a": svi1, "d": svi1}, validatorsInfo)
+	})
+
+	t.Run("sync validators info should drop the validators info which are not referenced by the new body", func(t *testing.T) {
+		t.Parallel()
+
+		svi := &state.ShardValidatorInfo{PublicKey: []byte("x")}
+
+		args := createDefaultArguments()
+		args.ValidatorsInfoPool = &testscommon.ShardedDataStub{
+			SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+				return svi, true
+			},
+		}
+		syncer, _ := NewPeerMiniBlockSyncer(args)
+
+		body := &block.Body{}
+		body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.PeerBlock))
+		_, validatorsInfo, err := syncer.SyncValidatorsInfo("candidate", body)
+		assert.Nil(t, err)
+		assert.Equal(t, 3, len(validatorsInfo))
+
+		otherBody := &block.Body{MiniBlocks: []*block.MiniBlock{{Type: block.PeerBlock, TxHashes: [][]byte{[]byte("d")}}}}
+		_, validatorsInfo, err = syncer.SyncValidatorsInfo("candidate", otherBody)
+		assert.Nil(t, err)
+		assert.Equal(t, 1, len(validatorsInfo))
+
+		syncer.mutValidatorsInfoForBlock.RLock()
+		assert.Equal(t, 1, len(syncer.mapAllValidatorsInfo))
+		syncer.mutValidatorsInfoForBlock.RUnlock()
 	})
 }
 
@@ -606,7 +722,7 @@ func TestValidatorInfoProcessor_ComputeMissingValidatorsInfoShouldWork(t *testin
 	body := &block.Body{}
 	body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.TxBlock))
 	body.MiniBlocks = append(body.MiniBlocks, createMockMiniBlock(core.MetachainShardId, 0, block.PeerBlock))
-	syncer.computeMissingValidatorsInfo(body)
+	syncer.computeMissingValidatorsInfo("candidate", body)
 
 	syncer.mutValidatorsInfoForBlock.RLock()
 	assert.Equal(t, uint32(1), syncer.numMissingValidatorsInfo)

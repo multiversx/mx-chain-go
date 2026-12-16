@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"math/big"
 	"time"
 
@@ -284,7 +285,7 @@ type PreProcessor interface {
 // BlockProcessor is the main interface for block execution engine
 type BlockProcessor interface {
 	ProcessBlock(header data.HeaderHandler, body data.BodyHandler, haveTime func() time.Duration) error
-	ProcessBlockProposal(header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
+	ProcessBlockProposal(ctx context.Context, header data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error)
 	CommitBlockProposalState(headerHandler data.HeaderHandler, headerHash []byte) error
 	DiscardStateAccessesForHeader(headerHash []byte)
 	RevertBlockProposalState()
@@ -339,7 +340,7 @@ type BlocksCache interface {
 // HeadersExecutor defines what a headers executor should be able to do
 type HeadersExecutor interface {
 	StartExecution()
-	PauseExecution()
+	PauseExecution(fromNonce uint64)
 	ResumeExecution()
 	GetSignalProcessCompletionChan() chan uint64
 	Close() error
@@ -736,7 +737,7 @@ type RequestHandler interface {
 	RequestInterval() time.Duration
 	SetNumPeersToQuery(key string, intra int, cross int) error
 	GetNumPeersToQuery(key string) (int, int, error)
-	RequestTrieNode(requestHash []byte, topic string, chunkIndex uint32)
+	RequestTrieNodeFromPeer(peer core.PeerID, requestHash []byte, topic string, chunkIndex uint32)
 	CreateTrieNodeIdentifier(requestHash []byte, chunkIndex uint32) []byte
 	RequestPeerAuthenticationsByHashes(destShardID uint32, hashes [][]byte)
 	RequestValidatorInfo(hash []byte)
@@ -1182,8 +1183,8 @@ type RewardsCreator interface {
 
 // EpochStartValidatorInfoCreator defines the functionality for the metachain to create validator statistics at end of epoch
 type EpochStartValidatorInfoCreator interface {
-	CreateValidatorInfoMiniBlocks(validatorInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error)
-	VerifyValidatorInfoMiniBlocks(miniBlocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler) error
+	CreateValidatorInfoMiniBlocks(validatorInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error)
+	VerifyValidatorInfoMiniBlocks(miniBlocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) error
 	GetLocalValidatorInfoCache() epochStart.ValidatorInfoCacher
 	CreateMarshalledData(body *block.Body) map[string][][]byte
 	GetValidatorInfoTxs(body *block.Body) map[string]*state.ShardValidatorInfo
@@ -1304,7 +1305,9 @@ type ChainParametersHandler interface {
 // ValidatorInfoSyncer defines the method needed for validatorInfoProcessing
 type ValidatorInfoSyncer interface {
 	SyncMiniBlocks(headerHandler data.HeaderHandler) ([][]byte, data.BodyHandler, error)
-	SyncValidatorsInfo(bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
+	SyncValidatorsInfo(candidateHash string, bodyHandler data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
+	HasRetainedValidatorInfo(hash string) bool
+	RetainValidatorsInfoForCandidates(candidateHashes map[string]struct{})
 	IsInterfaceNil() bool
 }
 
@@ -1492,7 +1495,7 @@ type CheckedChunkResult struct {
 
 // InterceptedChunksProcessor defines the component that is able to process chunks of intercepted data
 type InterceptedChunksProcessor interface {
-	CheckBatch(b *batch.Batch, whiteListHandler WhiteListHandler, broadcastMethod p2p.BroadcastMethod) (CheckedChunkResult, error)
+	CheckBatch(b *batch.Batch, whiteListHandler WhiteListHandler, broadcastMethod p2p.BroadcastMethod, originator core.PeerID) (CheckedChunkResult, error)
 	MarkVerified(b *batch.Batch, broadcastMethod p2p.BroadcastMethod)
 	Close() error
 	IsInterfaceNil() bool

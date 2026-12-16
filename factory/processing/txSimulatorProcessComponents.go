@@ -68,6 +68,7 @@ func (pcf *processComponentsFactory) createAPITransactionEvaluator(epochStartTri
 		AddressLength:                       pcf.coreData.AddressPubKeyConverter().Len(),
 		Marshalizer:                         pcf.coreData.InternalMarshalizer(),
 		RelayedTransactionsV1V2DisableEpoch: pcf.coreData.EnableEpochsHandler().GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 pcf.coreData.EnableEpochsHandler(),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -250,7 +251,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorForMeta(
 }
 
 func (pcf *processComponentsFactory) createTxTypeHandler(builtInFuncFactory vmcommon.BuiltInFunctionFactory) (process.TxTypeHandler, error) {
-	esdtTransferParser, err := parsers.NewESDTTransferParser(pcf.coreData.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(pcf.coreData.InternalMarshalizer(), pcf.coreData.EnableEpochsHandler())
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +309,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	}
 
 	smartContractStorageSimulate := pcf.config.SmartContractsStorageSimulate
-	esdtTransferParser, err := parsers.NewESDTTransferParser(pcf.coreData.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(pcf.coreData.InternalMarshalizer(), pcf.coreData.EnableEpochsHandler())
 	if err != nil {
 		return args, nil, nil, nil, err
 	}

@@ -292,6 +292,21 @@ func TestNewSmartContractProcessor_InvalidEnableEpochsHandlerShouldErr(t *testin
 	require.True(t, errors.Is(err, core.ErrInvalidEnableEpochsHandler))
 }
 
+func TestNewSmartContractProcessor_MissingFixRawHooksCopyGasLimitsFlagShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arguments := createMockSmartContractProcessorArguments()
+	arguments.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagDefinedCalled: func(flag core.EnableEpochFlag) bool {
+			return flag != common.FixRawHooksCopyGasLimitsFlag
+		},
+	}
+	sc, err := NewSmartContractProcessor(arguments)
+
+	require.Nil(t, sc)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+}
+
 func TestNewSmartContractProcessor_NilEconomicsFeeShouldErr(t *testing.T) {
 	t.Parallel()
 

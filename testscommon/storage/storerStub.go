@@ -8,6 +8,8 @@ import (
 type StorerStub struct {
 	PutCalled                    func(key, data []byte) error
 	PutInEpochCalled             func(key, data []byte, epoch uint32) error
+	PutInEpochWithoutCacheCalled func(key, data []byte, epoch uint32) error
+	PutForRecoveryCalled         func(key, value []byte, epoch uint32) error
 	GetCalled                    func(key []byte) ([]byte, error)
 	HasCalled                    func(key []byte) error
 	SearchFirstCalled            func(key []byte) ([]byte, error)
@@ -35,6 +37,22 @@ func (ss *StorerStub) Put(key, data []byte) error {
 func (ss *StorerStub) PutInEpoch(key, data []byte, epoch uint32) error {
 	if ss.PutInEpochCalled != nil {
 		return ss.PutInEpochCalled(key, data, epoch)
+	}
+	return nil
+}
+
+// PutInEpochWithoutCache -
+func (ss *StorerStub) PutInEpochWithoutCache(key, data []byte, epoch uint32) error {
+	if ss.PutInEpochWithoutCacheCalled != nil {
+		return ss.PutInEpochWithoutCacheCalled(key, data, epoch)
+	}
+	return nil
+}
+
+// PutForRecovery -
+func (ss *StorerStub) PutForRecovery(key, value []byte, epoch uint32) error {
+	if ss.PutForRecoveryCalled != nil {
+		return ss.PutForRecoveryCalled(key, value, epoch)
 	}
 	return nil
 }

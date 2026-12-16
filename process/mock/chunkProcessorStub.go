@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/batch"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
@@ -8,15 +9,15 @@ import (
 
 // ChunkProcessorStub -
 type ChunkProcessorStub struct {
-	CheckBatchCalled   func(b *batch.Batch, w process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod) (process.CheckedChunkResult, error)
+	CheckBatchCalled   func(b *batch.Batch, w process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod, originator core.PeerID) (process.CheckedChunkResult, error)
 	MarkVerifiedCalled func(b *batch.Batch, broadcastMethod p2p.BroadcastMethod)
 	CloseCalled        func() error
 }
 
 // CheckBatch -
-func (c *ChunkProcessorStub) CheckBatch(b *batch.Batch, w process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod) (process.CheckedChunkResult, error) {
+func (c *ChunkProcessorStub) CheckBatch(b *batch.Batch, w process.WhiteListHandler, broadcastMethod p2p.BroadcastMethod, originator core.PeerID) (process.CheckedChunkResult, error) {
 	if c.CheckBatchCalled != nil {
-		return c.CheckBatchCalled(b, w, broadcastMethod)
+		return c.CheckBatchCalled(b, w, broadcastMethod, originator)
 	}
 
 	return process.CheckedChunkResult{}, nil

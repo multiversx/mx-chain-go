@@ -8,7 +8,7 @@ import (
 type ValidatorInfoForCurrentEpochStub struct {
 	CleanCalled            func()
 	GetValidatorInfoCalled func(validatorInfoHash []byte) (*state.ShardValidatorInfo, error)
-	AddValidatorInfoCalled func(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo)
+	AddValidatorInfoCalled func(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32)
 }
 
 // Clean -
@@ -27,9 +27,9 @@ func (v *ValidatorInfoForCurrentEpochStub) GetValidatorInfo(validatorInfoHash []
 }
 
 // AddValidatorInfo -
-func (v *ValidatorInfoForCurrentEpochStub) AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo) {
+func (v *ValidatorInfoForCurrentEpochStub) AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32) {
 	if v.AddValidatorInfoCalled != nil {
-		v.AddValidatorInfoCalled(validatorInfoHash, validatorInfo)
+		v.AddValidatorInfoCalled(validatorInfoHash, validatorInfo, epoch)
 	}
 }
 

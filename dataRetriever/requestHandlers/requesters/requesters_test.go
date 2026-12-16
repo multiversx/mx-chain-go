@@ -44,8 +44,6 @@ func Test_Requesters(t *testing.T) {
 	testRequestDataFromHashArray(t, trieRequester)
 	testRequestDataFromHashArray(t, vInfoRequester)
 	testRequestDataFromHashArray(t, eqProofsRequester)
-
-	testRequestDataFromReferenceAndChunk(t, trieRequester)
 }
 
 func testNewRequester(t *testing.T, requesterType requestHandlerType) {
@@ -114,31 +112,6 @@ func testRequestDataFromHashArray(t *testing.T, requesterType requestHandlerType
 		assert.Nil(t, hashArrayHandler.RequestDataFromHashArray(providedHashes, providedEpoch))
 		assert.True(t, wasCalled)
 	})
-}
-
-func testRequestDataFromReferenceAndChunk(t *testing.T, requesterType requestHandlerType) {
-	providedChunkIndex := uint32(1234)
-	providedHash := []byte("hash 1")
-	providedHashes := [][]byte{providedHash}
-	args := createMockArgBaseRequester()
-	wasCalled := false
-	args.RequestSender = &dataRetrieverStub.TopicRequestSenderStub{
-		SendOnRequestTopicCalled: func(rd *dataRetriever.RequestData, originalHashes [][]byte) error {
-			wasCalled = true
-			assert.Equal(t, providedHash, rd.Value)
-			assert.Equal(t, providedHashes, originalHashes)
-			assert.Equal(t, dataRetriever.HashType, rd.Type)
-			assert.Equal(t, providedChunkIndex, rd.ChunkIndex)
-			return nil
-		},
-	}
-	requester, err := getHandler(requesterType, args)
-	assert.Nil(t, err)
-	assert.False(t, check.IfNil(requester))
-	chunkHandler, ok := requester.(requestHandlers.ChunkRequester)
-	assert.True(t, ok)
-	assert.Nil(t, chunkHandler.RequestDataFromReferenceAndChunk(providedHash, providedChunkIndex))
-	assert.True(t, wasCalled)
 }
 
 func getHandler(requesterType requestHandlerType, argsBase ArgBaseRequester) (check.NilInterfaceChecker, error) {

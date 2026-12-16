@@ -93,7 +93,7 @@ func NewValidatorInfoCreator(args ArgsNewValidatorInfoCreator) (*validatorInfoCr
 }
 
 // CreateValidatorInfoMiniBlocks creates the validatorInfo mini blocks according to the provided validatorInfo map
-func (vic *validatorInfoCreator) CreateValidatorInfoMiniBlocks(validatorsInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error) {
+func (vic *validatorInfoCreator) CreateValidatorInfoMiniBlocks(validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error) {
 	if validatorsInfo == nil {
 		return nil, epochStart.ErrNilValidatorInfo
 	}
@@ -109,7 +109,7 @@ func (vic *validatorInfoCreator) CreateValidatorInfoMiniBlocks(validatorsInfo st
 			continue
 		}
 
-		miniBlock, err := vic.createMiniBlock(validators)
+		miniBlock, err := vic.createMiniBlock(validators, epoch)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func (vic *validatorInfoCreator) CreateValidatorInfoMiniBlocks(validatorsInfo st
 		return miniBlocks, nil
 	}
 
-	miniBlock, err := vic.createMiniBlock(validators)
+	miniBlock, err := vic.createMiniBlock(validators, epoch)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (vic *validatorInfoCreator) CreateValidatorInfoMiniBlocks(validatorsInfo st
 	return miniBlocks, nil
 }
 
-func (vic *validatorInfoCreator) createMiniBlock(validatorsInfo []state.ValidatorInfoHandler) (*block.MiniBlock, error) {
+func (vic *validatorInfoCreator) createMiniBlock(validatorsInfo []state.ValidatorInfoHandler, epoch uint32) (*block.MiniBlock, error) {
 	miniBlock := &block.MiniBlock{}
 	miniBlock.SenderShardID = vic.shardCoordinator.SelfId()
 	miniBlock.ReceiverShardID = core.AllShardId
@@ -147,7 +147,7 @@ func (vic *validatorInfoCreator) createMiniBlock(validatorsInfo []state.Validato
 	for index, validator := range validatorCopy {
 		shardValidatorInfo := createShardValidatorInfo(validator)
 
-		shardValidatorInfoData, err := vic.getShardValidatorInfoData(shardValidatorInfo)
+		shardValidatorInfoData, err := vic.getShardValidatorInfoData(shardValidatorInfo, epoch)
 		if err != nil {
 			return nil, err
 		}
@@ -197,9 +197,9 @@ func (vic *validatorInfoCreator) legacySortValidators(validators []state.Validat
 	compatibility.SortSlice(swap, less, len(validators))
 }
 
-func (vic *validatorInfoCreator) getShardValidatorInfoData(shardValidatorInfo *state.ShardValidatorInfo) ([]byte, error) {
+func (vic *validatorInfoCreator) getShardValidatorInfoData(shardValidatorInfo *state.ShardValidatorInfo, epoch uint32) ([]byte, error) {
 	if vic.enableEpochsHandler.IsFlagEnabled(common.RefactorPeersMiniBlocksFlag) {
-		return vic.getShardValidatorInfoHash(shardValidatorInfo)
+		return vic.getShardValidatorInfoHash(shardValidatorInfo, epoch)
 	}
 
 	marshalledShardValidatorInfo, err := vic.marshalizer.Marshal(shardValidatorInfo)
@@ -210,14 +210,14 @@ func (vic *validatorInfoCreator) getShardValidatorInfoData(shardValidatorInfo *s
 	return marshalledShardValidatorInfo, nil
 }
 
-func (vic *validatorInfoCreator) getShardValidatorInfoHash(shardValidatorInfo *state.ShardValidatorInfo) ([]byte, error) {
+func (vic *validatorInfoCreator) getShardValidatorInfoHash(shardValidatorInfo *state.ShardValidatorInfo, epoch uint32) ([]byte, error) {
 	shardValidatorInfoHash, err := core.CalculateHash(vic.marshalizer, vic.hasher, shardValidatorInfo)
 	if err != nil {
 		return nil, err
 	}
 
 	validatorInfoCacher := vic.dataPool.CurrentEpochValidatorInfo()
-	validatorInfoCacher.AddValidatorInfo(shardValidatorInfoHash, shardValidatorInfo)
+	validatorInfoCacher.AddValidatorInfo(shardValidatorInfoHash, shardValidatorInfo, epoch)
 	return shardValidatorInfoHash, nil
 }
 
@@ -237,12 +237,13 @@ func createShardValidatorInfo(validator state.ValidatorInfoHandler) *state.Shard
 func (vic *validatorInfoCreator) VerifyValidatorInfoMiniBlocks(
 	miniBlocks []*block.MiniBlock,
 	validatorsInfo state.ShardValidatorsInfoMapHandler,
+	epoch uint32,
 ) error {
 	if len(miniBlocks) == 0 {
 		return epochStart.ErrNilMiniblocks
 	}
 
-	createdMiniBlocks, err := vic.CreateValidatorInfoMiniBlocks(validatorsInfo)
+	createdMiniBlocks, err := vic.CreateValidatorInfoMiniBlocks(validatorsInfo, epoch)
 	if err != nil {
 		return err
 	}

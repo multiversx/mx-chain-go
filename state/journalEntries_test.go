@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 
@@ -12,7 +13,57 @@ import (
 	stateMock "github.com/multiversx/mx-chain-go/testscommon/state"
 	trieMock "github.com/multiversx/mx-chain-go/testscommon/trie"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestNewJournalEntryDataTrieEviction_InvalidArguments(t *testing.T) {
+	t.Parallel()
+
+	_, err := state.NewJournalEntryDataTrieEviction([]byte("address"), nil)
+	require.ErrorIs(t, err, state.ErrNilTriesHolder)
+	_, err = state.NewJournalEntryDataTrieEviction(nil, state.NewDataTriesHolder())
+	require.ErrorIs(t, err, state.ErrInvalidAddressLength)
+}
+
+func TestJournalEntryDataTrieEviction_Revert(t *testing.T) {
+	t.Parallel()
+
+	for _, hadPreviousTrie := range []bool{false, true} {
+		name := "absent"
+		if hadPreviousTrie {
+			name = "cached"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			address := []byte("address")
+			originalAddress := bytes.Clone(address)
+			holder := state.NewDataTriesHolder()
+			previousTrie := &trieMock.TrieStub{}
+			if hadPreviousTrie {
+				holder.Put(address, previousTrie)
+			}
+			entry, err := state.NewJournalEntryDataTrieEviction(address, holder)
+			require.NoError(t, err)
+			require.False(t, check.IfNil(entry))
+			holder.Remove(address)
+			holder.Put(address, &trieMock.TrieStub{})
+			address[0]++ // Undo information must not retain the caller's mutable address slice.
+
+			for range 2 {
+				account, revertErr := entry.Revert()
+				require.NoError(t, revertErr)
+				require.Nil(t, account)
+				if hadPreviousTrie {
+					require.Same(t, previousTrie, holder.Get(originalAddress))
+				} else {
+					require.Nil(t, holder.Get(originalAddress))
+					require.Empty(t, holder.GetAll())
+				}
+			}
+		})
+	}
+}
 
 func TestNewJournalEntryCode_NilUpdaterShouldErr(t *testing.T) {
 	t.Parallel()
@@ -114,7 +165,7 @@ func TestJournalEntryAccount_Revert(t *testing.T) {
 func TestNewJournalEntryAccountCreation_InvalidAddressShouldErr(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte{}, &trieMock.TrieStub{})
+	entry, err := state.NewJournalEntryAccountCreation([]byte{}, &trieMock.TrieStub{}, state.NewDataTriesHolder())
 	assert.True(t, check.IfNil(entry))
 	assert.Equal(t, state.ErrInvalidAddressLength, err)
 }
@@ -122,7 +173,7 @@ func TestNewJournalEntryAccountCreation_InvalidAddressShouldErr(t *testing.T) {
 func TestNewJournalEntryAccountCreation_NilUpdaterShouldErr(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), nil)
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), nil, state.NewDataTriesHolder())
 	assert.True(t, check.IfNil(entry))
 	assert.Equal(t, state.ErrNilUpdater, err)
 }
@@ -130,9 +181,40 @@ func TestNewJournalEntryAccountCreation_NilUpdaterShouldErr(t *testing.T) {
 func TestNewJournalEntryAccountCreation_OkParams(t *testing.T) {
 	t.Parallel()
 
-	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{})
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{}, state.NewDataTriesHolder())
 	assert.Nil(t, err)
 	assert.False(t, check.IfNil(entry))
+}
+
+func TestNewJournalEntryAccountCreation_NilTriesHolderShouldErr(t *testing.T) {
+	t.Parallel()
+
+	entry, err := state.NewJournalEntryAccountCreation([]byte("address"), &trieMock.TrieStub{}, nil)
+	assert.True(t, check.IfNil(entry))
+	assert.Equal(t, state.ErrNilTriesHolder, err)
+}
+
+func TestJournalEntryAccountCreation_RevertEvictsDataTrieFromHolder(t *testing.T) {
+	t.Parallel()
+
+	address := []byte("address")
+	otherAddress := []byte("other address")
+	holder := state.NewDataTriesHolder()
+	holder.Put(address, &trieMock.TrieStub{})
+	otherTrie := &trieMock.TrieStub{}
+	holder.Put(otherAddress, otherTrie)
+
+	ts := &trieMock.TrieStub{
+		UpdateCalled: func(key, value []byte) error {
+			return nil
+		},
+	}
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, holder)
+	acc, err := entry.Revert()
+	assert.Nil(t, err)
+	assert.Nil(t, acc)
+	assert.Nil(t, holder.Get(address))
+	assert.True(t, holder.Get(otherAddress) == otherTrie)
 }
 
 func TestJournalEntryAccountCreation_RevertErr(t *testing.T) {
@@ -145,11 +227,16 @@ func TestJournalEntryAccountCreation_RevertErr(t *testing.T) {
 			return updateErr
 		},
 	}
-	entry, _ := state.NewJournalEntryAccountCreation(address, ts)
+	holder := state.NewDataTriesHolder()
+	cachedTrie := &trieMock.TrieStub{}
+	holder.Put(address, cachedTrie)
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, holder)
 
 	acc, err := entry.Revert()
 	assert.Equal(t, updateErr, err)
 	assert.Nil(t, acc)
+	// the leaf is still in the main trie, so its data trie must still be in the holder
+	assert.True(t, holder.Get(address) == cachedTrie)
 }
 
 func TestJournalEntryAccountCreation_RevertUpdatesTheTrie(t *testing.T) {
@@ -165,7 +252,7 @@ func TestJournalEntryAccountCreation_RevertUpdatesTheTrie(t *testing.T) {
 			return nil
 		},
 	}
-	entry, _ := state.NewJournalEntryAccountCreation(address, ts)
+	entry, _ := state.NewJournalEntryAccountCreation(address, ts, state.NewDataTriesHolder())
 
 	acc, err := entry.Revert()
 	assert.Nil(t, err)

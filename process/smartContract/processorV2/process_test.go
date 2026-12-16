@@ -12,6 +12,7 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/esdt"
 	"github.com/multiversx/mx-chain-core-go/data/smartContractResult"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	vmData "github.com/multiversx/mx-chain-core-go/data/vm"
@@ -19,9 +20,11 @@ import (
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/block/postprocess"
+	"github.com/multiversx/mx-chain-go/process/coordinator"
 	"github.com/multiversx/mx-chain-go/process/economics"
 	"github.com/multiversx/mx-chain-go/process/mock"
 	"github.com/multiversx/mx-chain-go/process/smartContract"
+	"github.com/multiversx/mx-chain-go/process/smartContract/hooks"
 	"github.com/multiversx/mx-chain-go/process/smartContract/scrCommon"
 	"github.com/multiversx/mx-chain-go/process/transactionLog"
 	"github.com/multiversx/mx-chain-go/sharding"
@@ -33,6 +36,7 @@ import (
 	"github.com/multiversx/mx-chain-go/testscommon/economicsmocks"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
 	"github.com/multiversx/mx-chain-go/testscommon/epochNotifier"
+	"github.com/multiversx/mx-chain-go/testscommon/guardianMocks"
 	"github.com/multiversx/mx-chain-go/testscommon/hashingMocks"
 	"github.com/multiversx/mx-chain-go/testscommon/marshallerMock"
 	stateMock "github.com/multiversx/mx-chain-go/testscommon/state"
@@ -42,7 +46,9 @@ import (
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/multiversx/mx-chain-vm-common-go/builtInFunctions"
 	"github.com/multiversx/mx-chain-vm-common-go/parsers"
+	"github.com/multiversx/mx-chain-vm-common-go/txDataBuilder"
 	"github.com/multiversx/mx-chain-vm-go/vmhost"
+	"github.com/multiversx/mx-chain-vm-go/vmhost/contexts"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,6 +219,32 @@ func TestNewSmartContractProcessorNilAccountsDB(t *testing.T) {
 
 	require.Nil(t, sc)
 	require.Equal(t, process.ErrNilAccountsAdapter, err)
+}
+
+func TestNewSmartContractProcessor_InvalidEnableEpochsHandlerShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arguments := createMockSmartContractProcessorArguments()
+	arguments.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStubWithNoFlagsDefined()
+	sc, err := NewSmartContractProcessorV2(arguments)
+
+	require.Nil(t, sc)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
+}
+
+func TestNewSmartContractProcessor_MissingFixRawHooksCopyGasLimitsFlagShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arguments := createMockSmartContractProcessorArguments()
+	arguments.EnableEpochsHandler = &enableEpochsHandlerMock.EnableEpochsHandlerStub{
+		IsFlagDefinedCalled: func(flag core.EnableEpochFlag) bool {
+			return flag != common.FixRawHooksCopyGasLimitsFlag
+		},
+	}
+	sc, err := NewSmartContractProcessorV2(arguments)
+
+	require.Nil(t, sc)
+	require.ErrorIs(t, err, core.ErrInvalidEnableEpochsHandler)
 }
 
 func TestNewSmartContractProcessorNilAdrConv(t *testing.T) {
@@ -4918,5 +4950,560 @@ func TestSmartContractProcessor_UseLastTransferAsAsyncCallBack_ReturnDataFlag(t 
 		require.Len(t, extractedAsyncArgs, 4)
 		require.True(t, len(callArgs) >= 2)
 		require.Equal(t, returnDataValue, callArgs[len(callArgs)-1])
+	})
+}
+
+func TestSmartContractProcessor_CreateVMInputWithAsyncCallBackAfterBuiltIn_ReturnDataFlag(t *testing.T) {
+	t.Parallel()
+
+	recipientAddr := []byte("recipient_sc_addr_12345678901234")
+	vmInput := &vmcommon.ContractCallInput{
+		VMInput: vmcommon.VMInput{
+			CallerAddr: []byte("caller_sc_addr_12345678901234567"),
+		},
+		RecipientAddr: recipientAddr,
+	}
+
+	tests := []struct {
+		name           string
+		flagEnabled    bool
+		vmOutput       *vmcommon.VMOutput
+		parsedTransfer *vmcommon.ParsedESDTTransfers
+		expectedArgs   [][]byte
+		expectedGas    uint64
+	}{
+		{
+			name:        "flag disabled drops CallArgs when no OutputTransfer is emitted",
+			flagEnabled: false,
+			vmOutput: &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: 50000,
+			},
+			parsedTransfer: &vmcommon.ParsedESDTTransfers{
+				RcvAddr:      recipientAddr,
+				CallFunction: "",
+				CallArgs:     [][]byte{[]byte("result1"), []byte("result2")},
+			},
+			expectedArgs: [][]byte{{0x00}},
+			expectedGas:  50000,
+		},
+		{
+			name:        "flag enabled preserves CallArgs when CallFunction is empty and no OutputTransfer is emitted",
+			flagEnabled: true,
+			vmOutput: &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: 50000,
+			},
+			parsedTransfer: &vmcommon.ParsedESDTTransfers{
+				RcvAddr:      recipientAddr,
+				CallFunction: "",
+				CallArgs:     [][]byte{[]byte("result1"), []byte("result2")},
+			},
+			expectedArgs: [][]byte{{0x00}, []byte("result1"), []byte("result2")},
+			expectedGas:  50000,
+		},
+		{
+			name:        "flag enabled preserves empty byte slice element in CallArgs",
+			flagEnabled: true,
+			vmOutput: &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: 40000,
+			},
+			parsedTransfer: &vmcommon.ParsedESDTTransfers{
+				RcvAddr:      recipientAddr,
+				CallFunction: "",
+				CallArgs:     [][]byte{{}},
+			},
+			expectedArgs: [][]byte{{0x00}, {}},
+			expectedGas:  40000,
+		},
+		{
+			name:        "flag enabled with no CallArgs returns single Ok return code",
+			flagEnabled: true,
+			vmOutput: &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: 45000,
+			},
+			parsedTransfer: &vmcommon.ParsedESDTTransfers{
+				RcvAddr:      recipientAddr,
+				CallFunction: "",
+				CallArgs:     nil,
+			},
+			expectedArgs: [][]byte{{0x00}},
+			expectedGas:  45000,
+		},
+		{
+			name:        "flag enabled with OutputTransfer present uses OutputTransfer Data and GasLimit",
+			flagEnabled: true,
+			vmOutput: &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: 0,
+				OutputAccounts: map[string]*vmcommon.OutputAccount{
+					string(recipientAddr): {
+						Address: recipientAddr,
+						OutputTransfers: []vmcommon.OutputTransfer{
+							{
+								GasLimit: 35000,
+								Data:     []byte("\x04@" + hex.EncodeToString([]byte("user error"))),
+							},
+						},
+					},
+				},
+			},
+			parsedTransfer: &vmcommon.ParsedESDTTransfers{
+				RcvAddr:      recipientAddr,
+				CallFunction: "\x04",
+				CallArgs:     [][]byte{[]byte("user error")},
+			},
+			expectedArgs: [][]byte{{0x04}, []byte("user error")},
+			expectedGas:  35000,
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			arguments := createMockSmartContractProcessorArguments()
+			arguments.ArgsParser = smartContract.NewArgumentParser()
+			if tt.flagEnabled {
+				arguments.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.FixAsyncCallbackReturnDataFlag)
+			}
+			sc, err := NewSmartContractProcessorV2(arguments)
+			require.NoError(t, err)
+
+			cbInput := sc.createVMInputWithAsyncCallBackAfterBuiltIn(vmInput, tt.vmOutput, tt.parsedTransfer)
+			require.Equal(t, "callBack", cbInput.Function)
+			require.Equal(t, tt.expectedArgs, cbInput.Arguments)
+			require.Equal(t, tt.expectedGas, cbInput.GasProvided)
+		})
+	}
+
+	t.Run("flag disabled with nil parsedTransfer does not panic", func(t *testing.T) {
+		t.Parallel()
+
+		arguments := createMockSmartContractProcessorArguments()
+		arguments.ArgsParser = smartContract.NewArgumentParser()
+		sc, err := NewSmartContractProcessorV2(arguments)
+		require.NoError(t, err)
+
+		cbInput := sc.createVMInputWithAsyncCallBackAfterBuiltIn(vmInput, &vmcommon.VMOutput{ReturnCode: vmcommon.Ok}, nil)
+		require.Equal(t, "callBack", cbInput.Function)
+		require.Nil(t, cbInput.ESDTTransfers)
+	})
+}
+
+func newTestAsyncCallbackShardProcessor(
+	t *testing.T,
+	selfShard uint32,
+	activeFlags []core.EnableEpochFlag,
+	capturedCall **vmcommon.ContractCallInput,
+	forwardedSCRs *[]data.TransactionHandler,
+	vmRun func(input *vmcommon.ContractCallInput) (*vmcommon.VMOutput, error),
+) *scProcessor {
+	t.Helper()
+
+	accountsMap := make(map[string]state.UserAccountHandler)
+	args := createMockSmartContractProcessorArguments()
+
+	shardCoord := mock.NewMultiShardsCoordinatorMock(2)
+	shardCoord.CurrentShard = selfShard
+	shardCoord.ComputeIdCalled = func(address []byte) uint32 {
+		if len(address) == 0 {
+			return 0
+		}
+		return uint32(address[len(address)-1] % 2)
+	}
+	args.ShardCoordinator = shardCoord
+
+	epochsStub := enableEpochsHandlerMock.NewEnableEpochsHandlerStub(activeFlags...)
+	args.EnableEpochsHandler = epochsStub
+	args.ArgsParser = smartContract.NewArgumentParser()
+
+	accountsDB := &stateMock.AccountsStub{
+		LoadAccountCalled: func(address []byte) (vmcommon.AccountHandler, error) {
+			acc, ok := accountsMap[string(address)]
+			if !ok {
+				acc = createAccount(address)
+				accountsMap[string(address)] = acc
+			}
+			return acc, nil
+		},
+		SaveAccountCalled: func(account vmcommon.AccountHandler) error {
+			if ua, ok := account.(state.UserAccountHandler); ok {
+				accountsMap[string(ua.AddressBytes())] = ua
+			}
+			return nil
+		},
+		RevertToSnapshotCalled: func(snapshot int) error { return nil },
+		JournalLenCalled:       func() int { return 1 },
+	}
+	args.AccountsDB = accountsDB
+
+	gasMap := args.GasSchedule.LatestGasSchedule()
+	gasMap[common.BaseOperationCost] = map[string]uint64{
+		"StorePerByte":      1,
+		"DataCopyPerByte":   1,
+		"ReleasePerByte":    1,
+		"PersistPerByte":    1,
+		"CompilePerByte":    1,
+		"AoTPreparePerByte": 1,
+		"GetCode":           1,
+	}
+	for _, k := range []string{
+		"ClaimDeveloperRewards", "ChangeOwnerAddress", "SaveUserName", "SaveKeyValue",
+		"ESDTTransfer", "ESDTBurn", "ESDTLocalMint", "ESDTLocalBurn", "ESDTNFTCreate",
+		"ESDTNFTAddQuantity", "ESDTNFTBurn", "ESDTNFTTransfer", "ESDTNFTChangeCreateOwner",
+		"ESDTNFTAddUri", "ESDTNFTUpdateAttributes", "ESDTNFTMultiTransfer",
+		"ESDTModifyRoyalties", "ESDTModifyCreator", "ESDTNFTRecreate", "ESDTNFTUpdate",
+		"ESDTNFTSetNewURIs", "SetGuardian", "GuardAccount", "TrieLoadPerNode", "TrieStorePerNode",
+	} {
+		if gasMap[common.BuiltInCost][k] == 0 {
+			gasMap[common.BuiltInCost][k] = 100
+		}
+	}
+
+	bfCreator, err := builtInFunctions.NewBuiltInFunctionsCreator(builtInFunctions.ArgsCreateBuiltInFunctionContainer{
+		GasMap:                           gasMap,
+		MapDNSAddresses:                  make(map[string]struct{}),
+		MapDNSV2Addresses:                make(map[string]struct{}),
+		Marshalizer:                      args.Marshalizer,
+		Accounts:                         accountsDB,
+		ShardCoordinator:                 shardCoord,
+		EnableEpochsHandler:              epochsStub,
+		GuardedAccountHandler:            &guardianMocks.GuardedAccountHandlerStub{},
+		MaxNumOfAddressesForTransferRole: 100,
+		ConfigAddress:                    make([]byte, 32),
+	})
+	require.NoError(t, err)
+	require.NoError(t, bfCreator.CreateBuiltInFunctionContainer())
+	require.NoError(t, bfCreator.SetPayableHandler(&mock.PayableHandlerStub{
+		IsPayableCalled: func(_, _ []byte) (bool, error) {
+			return false, nil
+		},
+	}))
+	bfContainer := bfCreator.BuiltInFunctionContainer()
+	args.BuiltInFunctions = bfContainer
+
+	args.BlockChainHook = &testscommon.BlockChainHookStub{
+		ProcessBuiltInFunctionCalled: func(input *vmcommon.ContractCallInput) (*vmcommon.VMOutput, error) {
+			fn, errGet := bfContainer.Get(input.Function)
+			if errGet != nil {
+				return nil, errGet
+			}
+			var sndAcc, dstAcc vmcommon.UserAccountHandler
+			if shardCoord.ComputeId(input.CallerAddr) == selfShard {
+				a, _ := accountsDB.LoadAccount(input.CallerAddr)
+				sndAcc, _ = a.(vmcommon.UserAccountHandler)
+			}
+			if shardCoord.ComputeId(input.RecipientAddr) == selfShard {
+				a, _ := accountsDB.LoadAccount(input.RecipientAddr)
+				dstAcc, _ = a.(vmcommon.UserAccountHandler)
+			}
+			return fn.ProcessBuiltinFunction(sndAcc, dstAcc, input)
+		},
+	}
+
+	esdtParser, err := parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, epochsStub)
+	require.NoError(t, err)
+	tth, err := coordinator.NewTxTypeHandler(coordinator.ArgNewTxTypeHandler{
+		PubkeyConverter:     args.PubkeyConv,
+		ShardCoordinator:    shardCoord,
+		BuiltInFunctions:    bfContainer,
+		ArgumentParser:      parsers.NewCallArgsParser(),
+		ESDTTransferParser:  esdtParser,
+		EnableEpochsHandler: epochsStub,
+	})
+	require.NoError(t, err)
+	args.TxTypeHandler = tth
+
+	vmExec := &mock.VMExecutionHandlerStub{
+		RunSmartContractCallCalled: func(input *vmcommon.ContractCallInput) (*vmcommon.VMOutput, error) {
+			if capturedCall != nil {
+				*capturedCall = input
+			}
+			if vmRun != nil {
+				return vmRun(input)
+			}
+			return &vmcommon.VMOutput{
+				ReturnCode:   vmcommon.Ok,
+				GasRemaining: input.GasProvided - 100,
+			}, nil
+		},
+	}
+	args.VmContainer = &mock.VMContainerMock{
+		GetCalled: func(_ []byte) (vmcommon.VMExecutionHandler, error) {
+			return vmExec, nil
+		},
+	}
+	args.ScrForwarder = &mock.IntermediateTransactionHandlerMock{
+		AddIntermediateTransactionsCalled: func(txs []data.TransactionHandler, _ []byte) error {
+			if forwardedSCRs != nil {
+				*forwardedSCRs = append(*forwardedSCRs, txs...)
+			}
+			return nil
+		},
+	}
+
+	sc, err := NewSmartContractProcessorV2(args)
+	require.NoError(t, err)
+	return sc
+}
+
+func TestSmartContractProcessor_CrossShardESDTAsyncCallback_ReturnDataEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	makeShardSCAddr := func(shard byte, label string) []byte {
+		addr := make([]byte, 32)
+		addr[8] = 0x05
+		addr[9] = 0x00
+		copy(addr[10:], []byte(label))
+		addr[31] = shard
+		return addr
+	}
+
+	callerSC := makeShardSCAddr(0, "caller_sc")
+	calleeSC := makeShardSCAddr(1, "callee_sc")
+	tokenID := []byte("TOK-123456")
+	nftID := []byte("NFT-123456")
+
+	baseFlags := []core.EnableEpochFlag{
+		common.SCDeployFlag,
+		common.BuiltInFunctionsFlag,
+		common.ESDTFlag,
+		common.CheckFunctionArgumentFlag,
+		common.FixAsyncCallbackCheckFlag,
+		common.ESDTMetadataContinuousCleanupFlag,
+		common.ManagedCryptoAPIsFlag,
+		common.MultiESDTTransferFixOnCallBackFlag,
+		common.KeepReturnDataOnAsyncTransferCallbackFlag,
+		common.FixCorrectSmallIntAndGasLimitsFlag,
+		common.ConsumedGasInEconomicsFlag,
+		common.ESDTNFTImprovementV1Flag,
+		builtInFunctions.CheckFunctionArgumentFlag,
+		builtInFunctions.FixAsyncCallbackCheckFlag,
+		builtInFunctions.FixCorrectSmallIntAndGasLimitsFlag,
+		builtInFunctions.ESDTNFTImprovementV1Flag,
+	}
+
+	for _, fixEnabled := range []bool{false, true} {
+		fixEnabled := fixEnabled
+		flags := append([]core.EnableEpochFlag{}, baseFlags...)
+		if fixEnabled {
+			flags = append(flags, common.FixAsyncCallbackReturnDataFlag)
+		}
+
+		expectedArgs := func(ret ...[]byte) [][]byte {
+			if !fixEnabled {
+				return [][]byte{{0x00}}
+			}
+			out := make([][]byte, 0, 1+len(ret))
+			out = append(out, []byte{0x00})
+			out = append(out, ret...)
+			return out
+		}
+
+		t.Run(fmt.Sprintf("ESDTTransfer_fixEnabled=%v", fixEnabled), func(t *testing.T) {
+			t.Parallel()
+
+			var shard1SCRs, shard0SCRs []data.TransactionHandler
+			var capturedCallback *vmcommon.ContractCallInput
+
+			esdtBackData := txDataBuilder.NewBuilder().Func(core.BuiltInFunctionESDTTransfer).Bytes(tokenID).Int(500).ToBytes()
+			scShard1 := newTestAsyncCallbackShardProcessor(t, 1, flags, nil, &shard1SCRs, func(_ *vmcommon.ContractCallInput) (*vmcommon.VMOutput, error) {
+				return &vmcommon.VMOutput{
+					ReturnCode:   vmcommon.Ok,
+					ReturnData:   [][]byte{[]byte("result1"), []byte("result2")},
+					GasRemaining: 20_000,
+					OutputAccounts: map[string]*vmcommon.OutputAccount{
+						string(callerSC): {
+							Address: callerSC,
+							OutputTransfers: []vmcommon.OutputTransfer{
+								{
+									Index:         1,
+									Value:         big.NewInt(0),
+									Data:          esdtBackData,
+									CallType:      vmData.DirectCall,
+									SenderAddress: calleeSC,
+								},
+							},
+						},
+					},
+				}, nil
+			})
+			scShard0 := newTestAsyncCallbackShardProcessor(t, 0, flags, &capturedCallback, &shard0SCRs, nil)
+
+			inSCR := &smartContractResult.SmartContractResult{
+				Nonce:          1,
+				Value:          big.NewInt(0),
+				RcvAddr:        calleeSC,
+				SndAddr:        callerSC,
+				Data:           txDataBuilder.NewBuilder().Func("calleeEndpoint").Bytes([]byte("cid")).Bytes([]byte("ccid")).Int(50_000).ToBytes(),
+				GasLimit:       100_000,
+				GasPrice:       1,
+				CallType:       vmData.AsynchronousCall,
+				OriginalSender: callerSC,
+				OriginalTxHash: []byte("origTx"),
+				PrevTxHash:     []byte("prevTx"),
+			}
+
+			retCode1, err := scShard1.ProcessSmartContractResult(inSCR)
+			require.NoError(t, err)
+			require.Equal(t, vmcommon.Ok, retCode1)
+			require.Len(t, shard1SCRs, 1)
+
+			cbSCR := shard1SCRs[0].(*smartContractResult.SmartContractResult)
+			retCode0, err := scShard0.ProcessSmartContractResult(cbSCR)
+			require.NoError(t, err)
+			require.Equal(t, vmcommon.Ok, retCode0)
+			require.NotNil(t, capturedCallback)
+			require.Equal(t, "callBack", capturedCallback.Function)
+			require.Equal(t, expectedArgs([]byte("result1"), []byte("result2")), capturedCallback.Arguments)
+			require.Equal(t, uint64(70_000), capturedCallback.GasProvided)
+			require.Len(t, capturedCallback.ESDTTransfers, 1)
+			require.Equal(t, big.NewInt(500), capturedCallback.ESDTTransfers[0].ESDTValue)
+			require.Empty(t, shard0SCRs)
+		})
+
+		t.Run(fmt.Sprintf("ESDTNFTTransfer_fixEnabled=%v", fixEnabled), func(t *testing.T) {
+			t.Parallel()
+
+			var shard0SCRs []data.TransactionHandler
+			var capturedCallback *vmcommon.ContractCallInput
+			scShard1 := newTestAsyncCallbackShardProcessor(t, 1, flags, nil, nil, nil)
+			scShard0 := newTestAsyncCallbackShardProcessor(t, 0, flags, &capturedCallback, &shard0SCRs, nil)
+
+			nftToken := &esdt.ESDigitalToken{
+				Type:          uint32(core.NonFungible),
+				Value:         big.NewInt(1),
+				TokenMetaData: &esdt.MetaData{Nonce: 1, Name: []byte("nft")},
+			}
+			marshaledNFT, err := scShard1.marshalizer.Marshal(nftToken)
+			require.NoError(t, err)
+
+			nftBackData := txDataBuilder.NewBuilder().
+				Func(core.BuiltInFunctionESDTNFTTransfer).
+				Bytes(nftID).
+				Int(1).
+				Int(1).
+				Bytes(marshaledNFT).
+				ToBytes()
+			asyncParams := contexts.CreateCallbackAsyncParams(hooks.NewVMCryptoHook(), &vmcommon.AsyncArguments{
+				CallID:       []byte("cid"),
+				CallerCallID: []byte("ccid"),
+			})
+			builder, err := scShard1.prependAsyncParamsToData(asyncParams, nftBackData, int(vmcommon.Ok), [][]byte{[]byte("resA"), []byte("resB")})
+			require.NoError(t, err)
+
+			cbSCR := &smartContractResult.SmartContractResult{
+				Nonce:          1,
+				Value:          big.NewInt(0),
+				RcvAddr:        callerSC,
+				SndAddr:        calleeSC,
+				Data:           builder.ToBytes(),
+				GasLimit:       80_000,
+				GasPrice:       1,
+				CallType:       vmData.AsynchronousCallBack,
+				OriginalSender: callerSC,
+				OriginalTxHash: []byte("origTx"),
+				PrevTxHash:     []byte("prevTx"),
+			}
+
+			retCode0, err := scShard0.ProcessSmartContractResult(cbSCR)
+			require.NoError(t, err)
+			require.Equal(t, vmcommon.Ok, retCode0)
+			require.NotNil(t, capturedCallback)
+			require.Equal(t, expectedArgs([]byte("resA"), []byte("resB")), capturedCallback.Arguments)
+			require.Equal(t, uint64(80_000), capturedCallback.GasProvided)
+			require.Empty(t, shard0SCRs)
+		})
+
+		t.Run(fmt.Sprintf("MultiESDTNFTTransfer_fixEnabled=%v", fixEnabled), func(t *testing.T) {
+			t.Parallel()
+
+			var shard0SCRs []data.TransactionHandler
+			var capturedCallback *vmcommon.ContractCallInput
+			scShard1 := newTestAsyncCallbackShardProcessor(t, 1, flags, nil, nil, nil)
+			scShard0 := newTestAsyncCallbackShardProcessor(t, 0, flags, &capturedCallback, &shard0SCRs, nil)
+
+			multiBackData := txDataBuilder.NewBuilder().
+				Func(core.BuiltInFunctionMultiESDTNFTTransfer).
+				Int(1).
+				Bytes(tokenID).
+				Bytes([]byte{0}).
+				Int(250).
+				ToBytes()
+			asyncParams := contexts.CreateCallbackAsyncParams(hooks.NewVMCryptoHook(), &vmcommon.AsyncArguments{
+				CallID:       []byte("cid"),
+				CallerCallID: []byte("ccid"),
+			})
+			builder, err := scShard1.prependAsyncParamsToData(asyncParams, multiBackData, int(vmcommon.Ok), [][]byte{[]byte("resM1")})
+			require.NoError(t, err)
+
+			cbSCR := &smartContractResult.SmartContractResult{
+				Nonce:          1,
+				Value:          big.NewInt(0),
+				RcvAddr:        callerSC,
+				SndAddr:        calleeSC,
+				Data:           builder.ToBytes(),
+				GasLimit:       80_000,
+				GasPrice:       1,
+				CallType:       vmData.AsynchronousCallBack,
+				OriginalSender: callerSC,
+				OriginalTxHash: []byte("origTx"),
+				PrevTxHash:     []byte("prevTx"),
+			}
+
+			retCode0, err := scShard0.ProcessSmartContractResult(cbSCR)
+			require.NoError(t, err)
+			require.Equal(t, vmcommon.Ok, retCode0)
+			require.NotNil(t, capturedCallback)
+			require.Equal(t, expectedArgs([]byte("resM1")), capturedCallback.Arguments)
+			require.Equal(t, uint64(80_000), capturedCallback.GasProvided)
+			require.Empty(t, shard0SCRs)
+		})
+	}
+}
+
+func BenchmarkCreateVMInputWithAsyncCallBackAfterBuiltIn(b *testing.B) {
+	recipientAddr := []byte("recipient_sc_addr_12345678901234")
+	vmInput := &vmcommon.ContractCallInput{
+		VMInput: vmcommon.VMInput{
+			CallerAddr: []byte("caller_sc_addr_12345678901234567"),
+		},
+		RecipientAddr: recipientAddr,
+	}
+	vmOutput := &vmcommon.VMOutput{
+		ReturnCode:   vmcommon.Ok,
+		GasRemaining: 50000,
+	}
+	parsedTransfer := &vmcommon.ParsedESDTTransfers{
+		RcvAddr:      recipientAddr,
+		CallFunction: "",
+		CallArgs:     [][]byte{[]byte("result1"), []byte("result2")},
+	}
+
+	b.Run("FlagDisabled", func(b *testing.B) {
+		arguments := createMockSmartContractProcessorArguments()
+		arguments.ArgsParser = smartContract.NewArgumentParser()
+		sc, _ := NewSmartContractProcessorV2(arguments)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = sc.createVMInputWithAsyncCallBackAfterBuiltIn(vmInput, vmOutput, parsedTransfer)
+		}
+	})
+
+	b.Run("FlagEnabled", func(b *testing.B) {
+		arguments := createMockSmartContractProcessorArguments()
+		arguments.ArgsParser = smartContract.NewArgumentParser()
+		arguments.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.FixAsyncCallbackReturnDataFlag)
+		sc, _ := NewSmartContractProcessorV2(arguments)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			_ = sc.createVMInputWithAsyncCallBackAfterBuiltIn(vmInput, vmOutput, parsedTransfer)
+		}
 	})
 }

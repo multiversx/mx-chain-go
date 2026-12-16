@@ -5,7 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/config"
@@ -485,4 +487,60 @@ func getArgumentsShard() resolverscontainer.FactoryArgs {
 			},
 		},
 	}
+}
+
+func TestShardResolversContainerFactory_EquivalentProofsResolverShouldNotShareTheTrieNodesThrottler(t *testing.T) {
+	t.Parallel()
+
+	trieReadStarted := make(chan struct{}, 1)
+	releaseTrieRead := make(chan struct{})
+	triesHolder := state.NewDataTriesHolder()
+	triesHolder.Put([]byte(dataRetriever.UserAccountsUnit.String()), &trieMock.TrieStub{
+		GetSerializedNodeCalled: func(_ []byte) ([]byte, error) {
+			trieReadStarted <- struct{}{}
+			<-releaseTrieRead
+			return []byte("node"), nil
+		},
+	})
+	triesHolder.Put([]byte(dataRetriever.PeerAccountsUnit.String()), &trieMock.TrieStub{})
+
+	args := getArgumentsShard()
+	args.TriesContainer = triesHolder
+	args.AntifloodConfigsHandler = &testscommon.AntifloodConfigsHandlerStub{
+		GetCurrentConfigCalled: func() config.AntifloodConfigByRound {
+			return config.AntifloodConfigByRound{
+				NumConcurrentResolverJobs:           10,
+				NumConcurrentResolvingTrieNodesJobs: 1,
+			}
+		},
+	}
+	rcf, _ := resolverscontainer.NewShardResolversContainerFactory(args)
+	container, err := rcf.Create()
+	require.Nil(t, err)
+
+	selfToMeta := args.ShardCoordinator.CommunicationIdentifier(core.MetachainShardId)
+	trieNodesResolver, err := container.Get(factory.AccountTrieNodesTopic + selfToMeta)
+	require.Nil(t, err)
+	proofsResolver, err := container.Get(common.EquivalentProofsTopic + selfToMeta)
+	require.Nil(t, err)
+
+	createRequest := func(value []byte) p2p.MessageP2P {
+		buff, _ := args.Marshalizer.Marshal(&dataRetriever.RequestData{Type: dataRetriever.HashType, Value: value})
+		return &p2pmocks.P2PMessageMock{DataField: buff, PeerField: "peer"}
+	}
+
+	// keep a trie node request in flight, holding the whole trie nodes budget
+	go func() {
+		_, _ = trieNodesResolver.ProcessReceivedMessage(createRequest([]byte("root hash")), "peer", &p2pmocks.MessengerStub{})
+	}()
+	<-trieReadStarted
+	defer close(releaseTrieRead)
+
+	_, err = trieNodesResolver.ProcessReceivedMessage(createRequest([]byte("other hash")), "peer", &p2pmocks.MessengerStub{})
+	require.ErrorIs(t, err, dataRetriever.ErrSystemBusy)
+
+	// proof requests must still be processed
+	_, err = proofsResolver.ProcessReceivedMessage(createRequest([]byte("invalid proof key")), "peer", &p2pmocks.MessengerStub{})
+	require.Error(t, err)
+	require.False(t, errors.Is(err, dataRetriever.ErrSystemBusy), "proof request rejected as busy: %v", err)
 }

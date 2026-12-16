@@ -1327,11 +1327,20 @@ func TestEnableEpochConfig(t *testing.T) {
     # OutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
     OutputRollbackOnDestContextEnableEpoch = 117
 
+    # VMHardeningV1EnableEpoch represents the epoch when the VM hardening v1 is enabled
+    VMHardeningV1EnableEpoch = 118
+
+    # FixSystemSCsResourceLimitsEnableEpoch represents the epoch when resource limits and dynamic gas scaling for system smart contracts are enabled
+    FixSystemSCsResourceLimitsEnableEpoch = 119
+
+    # FixAsyncCallbackReturnDataEnableEpoch represents the epoch when return data is delivered to cross-shard ESDT async transfer callbacks on success
+    FixAsyncCallbackReturnDataEnableEpoch = 120
+
     # SupernovaEnableEpoch represents the epoch when sub-second finality will be enabled
-    SupernovaEnableEpoch = 118
+    SupernovaEnableEpoch = 121
 
     # FixEpochChangeProposedCurrentEpochEnableEpoch represents the epoch when epoch change proposed blocks expose the prepared epoch
-    FixEpochChangeProposedCurrentEpochEnableEpoch = 119
+    FixEpochChangeProposedCurrentEpochEnableEpoch = 122
 
     # MaxNodesChangeEnableEpoch holds configuration for changing the maximum number of nodes and the enabling epoch
     MaxNodesChangeEnableEpoch = [
@@ -1469,8 +1478,11 @@ func TestEnableEpochConfig(t *testing.T) {
 			AttributeExtraGasUsageEnableEpoch:                        115,
 			FixCorrectSmallIntAndGasLimitsEnableEpoch:                116,
 			OutputRollbackOnDestContextEnableEpoch:                   117,
-			SupernovaEnableEpoch:                                     118,
-			FixEpochChangeProposedCurrentEpochEnableEpoch:            119,
+			VMHardeningV1EnableEpoch:                                 118,
+			FixSystemSCsResourceLimitsEnableEpoch:                    119,
+			FixAsyncCallbackReturnDataEnableEpoch:                    120,
+			SupernovaEnableEpoch:                                     121,
+			FixEpochChangeProposedCurrentEpochEnableEpoch:            122,
 			MaxNodesChangeEnableEpoch: []MaxNodesChangeConfig{
 				{
 					EpochEnable:            44,
@@ -1548,4 +1560,37 @@ func TestEnableRoundsConfig(t *testing.T) {
 
 	assert.Nil(t, err)
 	assert.Equal(t, expectedCfg, cfg)
+}
+
+func TestWebServerAntifloodConfig(t *testing.T) {
+	testString := `
+[WebServerAntiflood]
+    WebServerAntifloodEnabled = true
+    SimultaneousRequests = 100
+    SameSourceRequests = 50
+    SameSourceResetIntervalInSec = 10
+    TrieOperationsDeadlineMilliseconds = 1000
+    GetAddressesBulkMaxSize = 100
+    VMQueryMaxNumArgs = 200
+    MaxRequestBodySizeInBytes = 1048576
+    VmQueryDelayAfterStartInSec = 10
+`
+
+	expectedCfg := WebServerAntifloodConfig{
+		WebServerAntifloodEnabled:          true,
+		SimultaneousRequests:               100,
+		SameSourceRequests:                 50,
+		SameSourceResetIntervalInSec:       10,
+		TrieOperationsDeadlineMilliseconds: 1000,
+		GetAddressesBulkMaxSize:            100,
+		VMQueryMaxNumArgs:                  200,
+		MaxRequestBodySizeInBytes:          1048576,
+		VmQueryDelayAfterStartInSec:        10,
+	}
+	cfg := Config{}
+
+	err := toml.Unmarshal([]byte(testString), &cfg)
+
+	assert.Nil(t, err)
+	assert.Equal(t, expectedCfg, cfg.WebServerAntiflood)
 }

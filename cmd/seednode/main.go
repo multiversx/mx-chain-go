@@ -267,6 +267,9 @@ func createNode(
 	}
 
 	arg := p2pFactory.ArgsNetworkMessenger{
+		// The seednode participates in peer discovery and has no gossip topics.
+		AllowedSubscriptionTopics: []string{},
+
 		Marshaller:            marshalizer,
 		P2pConfig:             p2pConfig,
 		SyncTimer:             &p2pFactory.LocalSyncTimer{},

@@ -13,7 +13,7 @@ func (he *headersExecutor) StartExecution() {
 }
 
 // PauseExecution does nothing as it is disabled
-func (he *headersExecutor) PauseExecution() {
+func (he *headersExecutor) PauseExecution(_ uint64) {
 }
 
 // ResumeExecution does nothing as it is disabled

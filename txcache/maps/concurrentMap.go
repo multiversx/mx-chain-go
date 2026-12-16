@@ -101,6 +101,21 @@ func (m *ConcurrentMap) Remove(key string) (interface{}, bool) {
 	return item, item != nil
 }
 
+// RemoveIfValue removes the element under the given key, only if it is the given value, which must be comparable.
+func (m *ConcurrentMap) RemoveIfValue(key string, value interface{}) bool {
+	chunk := m.getChunk(key)
+	chunk.mutex.Lock()
+	defer chunk.mutex.Unlock()
+
+	item, ok := chunk.items[key]
+	if !ok || item != value {
+		return false
+	}
+
+	delete(chunk.items, key)
+	return true
+}
+
 func (m *ConcurrentMap) getChunk(key string) *concurrentMapChunk {
 	m.mutex.RLock()
 	defer m.mutex.RUnlock()

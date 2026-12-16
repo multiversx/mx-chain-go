@@ -1285,8 +1285,7 @@ func Test_isTransactionTracked(t *testing.T) {
 		createTx([]byte("txHash4"), "alice", 14),
 		createTx([]byte("txHash5"), "alice", 15).withRelayer([]byte("bob")).withGasLimit(100_000),
 		createTx([]byte("txHash6"), "eve", 11).withRelayer([]byte("alice")).withGasLimit(100_000),
-		// This one is not proposed. However, will be detected as "tracked" because it has the same nonce with as a tracked one.
-		// This is not critical. It is ok that a sender has a specific nonce "protected".
+		// not proposed, so not tracked, although it has the same nonce as a tracked one
 		createTx([]byte("txHash7"), "eve", 11).withRelayer([]byte("alice")).withGasLimit(100_000),
 	}
 
@@ -1363,46 +1362,14 @@ func Test_isTransactionTracked(t *testing.T) {
 	t.Run("should return true", func(t *testing.T) {
 		t.Parallel()
 
-		tx1 := createTx([]byte("txHash1"), "alice", 11)
-		tx2 := createTx([]byte("txHash6"), "eve", 11)
-
-		require.True(t, txCache.tracker.IsTransactionTracked(tx1))
-		require.True(t, txCache.tracker.IsTransactionTracked(tx2))
+		require.True(t, txCache.tracker.IsTransactionTracked(txs[0]))
+		require.True(t, txCache.tracker.IsTransactionTracked(txs[5]))
 	})
 
-	t.Run("should return false because out of range", func(t *testing.T) {
+	t.Run("should return false for a same-nonce variant of a tracked transaction", func(t *testing.T) {
 		t.Parallel()
 
-		tx1 := createTx([]byte("txHashX"), "alice", 16)
-		tx2 := createTx([]byte("txHashX"), "eve", 12)
-
-		require.False(t, txCache.tracker.IsTransactionTracked(tx1))
-		require.False(t, txCache.tracker.IsTransactionTracked(tx2))
-
-	})
-
-	t.Run("should return false because account is only relayer", func(t *testing.T) {
-		t.Parallel()
-
-		tx1 := createTx([]byte("txHashX"), "alice", 16)
-
-		require.False(t, txCache.tracker.IsTransactionTracked(tx1))
-	})
-
-	t.Run("should return false because account is not tracked at all", func(t *testing.T) {
-		t.Parallel()
-
-		tx1 := createTx([]byte("txHash2"), "carol", 12)
-
-		require.False(t, txCache.tracker.IsTransactionTracked(tx1))
-	})
-
-	t.Run("should return true for any transaction of sender with a tracked nonce", func(t *testing.T) {
-		t.Parallel()
-
-		tx1 := createTx([]byte("txHash7"), "eve", 12)
-
-		require.False(t, txCache.tracker.IsTransactionTracked(tx1))
+		require.False(t, txCache.tracker.IsTransactionTracked(txs[6]))
 	})
 }
 
@@ -1428,8 +1395,7 @@ func TestSelectionTracker_IsTransactionTracked(t *testing.T) {
 		createTx([]byte("txHash4"), "alice", 14),
 		createTx([]byte("txHash5"), "alice", 15).withRelayer([]byte("bob")).withGasLimit(100_000),
 		createTx([]byte("txHash6"), "eve", 11).withRelayer([]byte("alice")).withGasLimit(100_000),
-		// This one is not proposed. However, will be detected as "tracked" because it has the same nonce with as a tracked one.
-		// This is not critical. It is ok that a sender has a specific nonce "protected".
+		// not proposed, so not tracked, although it has the same nonce as a tracked one
 		createTx([]byte("txHash7"), "eve", 11).withRelayer([]byte("alice")).withGasLimit(100_000),
 	}
 
@@ -1467,7 +1433,84 @@ func TestSelectionTracker_IsTransactionTracked(t *testing.T) {
 	require.False(t, txCache.tracker.IsTransactionTracked(txs[3]))
 	require.False(t, txCache.tracker.IsTransactionTracked(txs[4]))
 	require.True(t, txCache.tracker.IsTransactionTracked(txs[5]))
-	require.True(t, txCache.tracker.IsTransactionTracked(txs[6]))
+	require.False(t, txCache.tracker.IsTransactionTracked(txs[6]))
+
+	t.Run("untracked after the block is removed", func(t *testing.T) {
+		tracker.mutTracker.Lock()
+		err = tracker.removeBlocksAboveOrEqualToNonceNoLock(0)
+		tracker.mutTracker.Unlock()
+		require.Nil(t, err)
+
+		for _, tx := range txs {
+			require.False(t, txCache.tracker.IsTransactionTracked(tx))
+		}
+	})
+}
+
+func TestSelectionTracker_IsTransactionTrackedUntilBlockLeaves(t *testing.T) {
+	t.Parallel()
+
+	proposeBlock := func(t *testing.T) (*TxCache, *selectionTracker, *WrappedTransaction) {
+		txCache := newCacheToTest(maxNumBytesPerSenderUpperBoundTest, 6)
+		tracker, err := NewSelectionTracker(txCache, 0, maxTrackedBlocks)
+		require.Nil(t, err)
+		txCache.tracker = tracker
+
+		accountsProvider := &mempool.AccountNonceAndBalanceProviderMock{
+			GetAccountNonceAndBalanceCalled: func(address []byte) (uint64, *big.Int, bool, error) {
+				return 11, big.NewInt(6 * 100000 * oneBillion), true, nil
+			},
+		}
+
+		tx := createTx([]byte("txHash1"), "alice", 11)
+		txCache.AddTx(tx)
+
+		err = txCache.OnProposedBlock(
+			[]byte("hash1"),
+			&block.Body{MiniBlocks: []*block.MiniBlock{{TxHashes: [][]byte{[]byte("txHash1")}}}},
+			&block.Header{Nonce: 1, PrevHash: []byte("hash0"), RootHash: []byte("rootHash0")},
+			accountsProvider,
+			[]byte("hash0"),
+		)
+		require.Nil(t, err)
+		require.True(t, tracker.IsTransactionTracked(tx))
+
+		return txCache, tracker, tx
+	}
+
+	t.Run("on executed block", func(t *testing.T) {
+		t.Parallel()
+
+		_, tracker, tx := proposeBlock(t)
+		err := tracker.OnExecutedBlock(&block.Header{Nonce: 1, PrevHash: []byte("hash0")}, []byte("rootHash1"))
+		require.Nil(t, err)
+		require.False(t, tracker.IsTransactionTracked(tx))
+	})
+
+	t.Run("on reset", func(t *testing.T) {
+		t.Parallel()
+
+		_, tracker, tx := proposeBlock(t)
+		tracker.ResetTrackedBlocks()
+		require.False(t, tracker.IsTransactionTracked(tx))
+	})
+
+	t.Run("on backfilled block replacing it", func(t *testing.T) {
+		t.Parallel()
+
+		txCache, tracker, tx := proposeBlock(t)
+		other := createTx([]byte("txHash2"), "bob", 3)
+		txCache.AddTx(other)
+
+		err := tracker.OnBackfilledBlock(
+			[]byte("hash1b"),
+			&block.Body{MiniBlocks: []*block.MiniBlock{{TxHashes: [][]byte{[]byte("txHash2")}}}},
+			&block.Header{Nonce: 1, PrevHash: []byte("hash0")},
+		)
+		require.Nil(t, err)
+		require.False(t, tracker.IsTransactionTracked(tx))
+		require.True(t, tracker.IsTransactionTracked(other))
+	})
 }
 
 func TestSelectionTracker_ResetTracker(t *testing.T) {

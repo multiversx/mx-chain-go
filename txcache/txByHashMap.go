@@ -45,8 +45,7 @@ func (txMap *txByHashMap) removeTx(txHash string) (*WrappedTransaction, bool) {
 	}
 
 	if removed {
-		txMap.counter.Decrement()
-		txMap.numBytes.Subtract(tx.Size)
+		txMap.onTxRemoved(tx)
 	}
 
 	return tx, true
@@ -97,6 +96,20 @@ func (txMap *txByHashMap) RemoveTxsBulk(txHashes [][]byte) uint32 {
 	}
 
 	return numRemoved
+}
+
+// removeTxsIfUnchanged removes the given transactions, skipping a hash that now holds another transaction
+func (txMap *txByHashMap) removeTxsIfUnchanged(txs []*WrappedTransaction) {
+	for _, tx := range txs {
+		if txMap.backingMap.RemoveIfValue(string(tx.TxHash), tx) {
+			txMap.onTxRemoved(tx)
+		}
+	}
+}
+
+func (txMap *txByHashMap) onTxRemoved(tx *WrappedTransaction) {
+	txMap.counter.Decrement()
+	txMap.numBytes.Subtract(tx.Size)
 }
 
 // forEach iterates over the senders

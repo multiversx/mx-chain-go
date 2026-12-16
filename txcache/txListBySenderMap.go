@@ -29,13 +29,19 @@ func newTxListBySenderMap(
 }
 
 // addTxReturnEvicted adds a transaction in the map, in the corresponding list (selected by its sender).
-// This function returns a boolean indicating whether the transaction was added, and a slice of evicted transaction hashes (upon applying sender-level constraints).
-func (txMap *txListBySenderMap) addTxReturnEvicted(tx *WrappedTransaction, tracker *selectionTracker) (bool, [][]byte) {
+// This function returns a boolean indicating whether the transaction was added, and the evicted transactions (upon applying sender-level constraints).
+func (txMap *txListBySenderMap) addTxReturnEvicted(tx *WrappedTransaction, tracker *selectionTracker) (bool, []*WrappedTransaction) {
 	sender := string(tx.Tx.GetSndAddr())
-	listForSender := txMap.getOrAddListForSender(sender)
+	for {
+		listForSender := txMap.getOrAddListForSender(sender)
+		added, evicted, isDetached := listForSender.AddTx(tx, tracker)
+		if !isDetached {
+			return added, evicted
+		}
 
-	added, evictedHashes := listForSender.AddTx(tx, tracker)
-	return added, evictedHashes
+		// a concurrent removal detached the list, which might still be in the map
+		txMap.removeDetachedList(listForSender)
+	}
 }
 
 // getOrAddListForSender gets or lazily creates a list (using double-checked locking pattern)
@@ -69,8 +75,9 @@ func (txMap *txListBySenderMap) getListForSender(sender string) (*txListForSende
 func (txMap *txListBySenderMap) addSender(sender string) *txListForSender {
 	listForSender := newTxListForSender(sender, &txMap.senderConstraints)
 
-	txMap.backingMap.Set(sender, listForSender)
+	// counted before it is visible, so that its removal never takes the counter below zero
 	txMap.counter.Increment()
+	txMap.backingMap.Set(sender, listForSender)
 
 	return listForSender
 }
@@ -92,48 +99,32 @@ func (txMap *txListBySenderMap) removeTransactionsWithLowerOrEqualNonceReturnHas
 	return evicted
 }
 
+// removeSenderIfEmpty detaches the list of the sender if empty, then removes it from the map
 func (txMap *txListBySenderMap) removeSenderIfEmpty(listForSender *txListForSender) {
-	if listForSender.IsEmpty() {
-		txMap.removeSender(listForSender.sender)
+	if listForSender.detachIfEmpty() {
+		txMap.removeDetachedList(listForSender)
 	}
 }
 
-// Important note: this doesn't remove the transactions from txCache.txByHash. That is the responsibility of the caller (of this function).
-func (txMap *txListBySenderMap) removeSender(sender string) bool {
-	logRemove.Trace("txListBySenderMap.removeSender", "sender", sender)
-
-	_, removed := txMap.backingMap.Remove(sender)
-	if removed {
+// removeDetachedList removes the list from the map, unless the sender has a newer list
+func (txMap *txListBySenderMap) removeDetachedList(listForSender *txListForSender) {
+	if txMap.backingMap.RemoveIfValue(listForSender.sender, listForSender) {
 		txMap.counter.Decrement()
+		logRemove.Trace("txListBySenderMap.removeDetachedList", "sender", listForSender.sender)
 	}
-
-	return removed
 }
 
-// RemoveSendersBulk removes senders, in bulk
-func (txMap *txListBySenderMap) RemoveSendersBulk(senders []string) uint32 {
-	numRemoved := uint32(0)
-
-	for _, senderKey := range senders {
-		if txMap.removeSender(senderKey) {
-			numRemoved++
-		}
-	}
-
-	return numRemoved
-}
-
-// removeTransactionsWithHigherOrEqualNonce removes transactions with nonces higher or equal to the given nonce.
-// Useful for the eviction flow.
-func (txMap *txListBySenderMap) removeTransactionsWithHigherOrEqualNonce(accountKey []byte, nonce uint64) {
-	sender := string(accountKey)
+// removeTransactions removes the given transactions of a sender and returns those found
+func (txMap *txListBySenderMap) removeTransactions(sender string, txs []*WrappedTransaction) []*WrappedTransaction {
 	listForSender, ok := txMap.getListForSender(sender)
 	if !ok {
-		return
+		return nil
 	}
 
-	listForSender.removeTransactionsWithHigherOrEqualNonce(nonce)
+	removed := listForSender.removeTransactions(txs)
 	txMap.removeSenderIfEmpty(listForSender)
+
+	return removed
 }
 
 func (txMap *txListBySenderMap) getSenders() []*txListForSender {

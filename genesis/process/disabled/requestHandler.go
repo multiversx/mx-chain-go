@@ -1,6 +1,10 @@
 package disabled
 
-import "time"
+import (
+	"time"
+
+	"github.com/multiversx/mx-chain-core-go/core"
+)
 
 // RequestHandler implements the RequestHandler interface but does nothing as it is disabled
 type RequestHandler struct{}
@@ -88,8 +92,8 @@ func (r *RequestHandler) GetNumPeersToQuery(_ string) (int, int, error) {
 	return 0, 0, nil
 }
 
-// RequestTrieNode does nothing
-func (r *RequestHandler) RequestTrieNode(_ []byte, _ string, _ uint32) {}
+// RequestTrieNodeFromPeer does nothing
+func (r *RequestHandler) RequestTrieNodeFromPeer(_ core.PeerID, _ []byte, _ string, _ uint32) {}
 
 // CreateTrieNodeIdentifier returns an empty slice
 func (r *RequestHandler) CreateTrieNodeIdentifier(_ []byte, _ uint32) []byte {
