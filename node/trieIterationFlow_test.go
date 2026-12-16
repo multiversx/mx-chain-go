@@ -286,7 +286,7 @@ func TestNode_IterateDataTrie(t *testing.T) {
 		require.NotNil(t, next)
 		require.Equal(t, uint32(7), *next.Epoch)
 	})
-	t.Run("current epoch is recorded when the block header is not available", func(t *testing.T) {
+	t.Run("epoch is omitted when the block header is not available", func(t *testing.T) {
 		t.Parallel()
 
 		env := newTrieIterationTestEnv(t, 25, config.TrieOperationsConfig{})
@@ -295,13 +295,33 @@ func TestNode_IterateDataTrie(t *testing.T) {
 		_, next, err := env.node.IterateDataTrie(context.Background(), env.address, api.AccountQueryOptions{}, 10, nil, collectPairs(pairs))
 		require.Nil(t, err)
 		require.NotNil(t, next)
-		require.Equal(t, uint32(9), *next.Epoch)
+		require.Nil(t, next.Epoch)
+	})
+	t.Run("historical root-only walk keeps the epoch unset through all pages", func(t *testing.T) {
+		t.Parallel()
 
-		env.blockInfo = holders.NewBlockInfo(nil, 0, []byte("main root"))
-		_, next, err = env.node.IterateDataTrie(context.Background(), env.address, api.AccountQueryOptions{}, 10, nil, collectPairs(pairs))
-		require.Nil(t, err)
-		require.NotNil(t, next)
-		require.Equal(t, uint32(9), *next.Epoch)
+		env := newTrieIterationTestEnv(t, 25, config.TrieOperationsConfig{})
+		options := api.AccountQueryOptions{BlockRootHash: []byte("main root")}
+		pairs := make(map[string]string)
+		var cp *checkpoint.Checkpoint
+		for page := 0; page < 3; page++ {
+			query := api.AccountQueryOptions{}
+			if page == 0 {
+				query = options
+			}
+			blockInfo, next, err := env.node.IterateDataTrie(context.Background(), env.address, query, 10, cp, collectPairs(pairs))
+			require.NoError(t, err)
+			require.Equal(t, hex.EncodeToString(options.BlockRootHash), blockInfo.RootHash)
+			if page < 2 {
+				require.NotNil(t, next)
+				require.Nil(t, next.Epoch)
+			} else {
+				require.Nil(t, next)
+			}
+			cp = next
+		}
+		require.Equal(t, env.expectedPairs, pairs)
+		require.Equal(t, []api.AccountQueryOptions{options, options, options}, env.loadOptions)
 	})
 	t.Run("historical first page records the hint epoch for the continuation", func(t *testing.T) {
 		t.Parallel()
@@ -713,7 +733,7 @@ func TestNode_GetAllESDTTokens(t *testing.T) {
 		require.Equal(t, &esdt.ESDigitalToken{Type: uint32(core.DynamicSFT), Value: big.NewInt(5), TokenMetaData: &esdt.MetaData{Nonce: 3, Creator: []byte(expectedCreator), Name: []byte("dynamic sft")}, Reserved: []byte{2}}, tokens["SFTD-dyndyn-03"])
 		require.Len(t, env.loadOptions, 2) // the user account at the caller options, the system account pinned to its state
 		require.Equal(t, api.AccountQueryOptions{}, env.loadOptions[0])
-		require.Equal(t, api.AccountQueryOptions{BlockRootHash: []byte("main root"), HintEpoch: core.OptionalUint32{Value: 9, HasValue: true}}, env.loadOptions[1]) // no block hash known: current epoch
+		require.Equal(t, api.AccountQueryOptions{BlockRootHash: []byte("main root")}, env.loadOptions[1])
 	})
 	t.Run("auto balanced leaves: the envelope is validated as a lookup of the key would", func(t *testing.T) {
 		t.Parallel()
@@ -1022,7 +1042,7 @@ func TestNode_GetAllIssuedESDTs(t *testing.T) {
 		require.GreaterOrEqual(t, numPages, 3) // a page can be empty when the remaining leaves are all filtered out
 		require.ElementsMatch(t, []string{"TCK-RANDOM", "SFT-RANDOM", "SFT-Dynamic", "NFT-RANDOM", "NFT-RANDOM-V2", "NFT-Dynamic"}, collected)
 		for _, loadOptions := range env.loadOptions[1:] {
-			require.Equal(t, api.AccountQueryOptions{BlockRootHash: []byte("main root"), HintEpoch: core.OptionalUint32{Value: 9, HasValue: true}}, loadOptions)
+			require.Equal(t, api.AccountQueryOptions{BlockRootHash: []byte("main root")}, loadOptions)
 		}
 	})
 	t.Run("errors", func(t *testing.T) {

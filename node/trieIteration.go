@@ -50,6 +50,7 @@ type loadedAccount struct {
 	userAccount state.UserAccountHandler
 	blockInfo   api.BlockInfo
 	options     api.AccountQueryOptions
+	epoch       core.OptionalUint32
 }
 
 // iterateDataTrie loads the account at the block recorded in the checkpoint (or at the block selected by the caller
@@ -103,12 +104,14 @@ func (n *Node) loadAccountForIteration(req trieIterationRequest) (loadedAccount,
 	} else {
 		options = loadedOptions
 	}
+	epoch := options.HintEpoch
 	if hasRecordedBlock(req.checkpoint) {
-		// loaded by the recorded root hash: report the block recorded on the first page
 		blockInfo = api.BlockInfo{Nonce: req.checkpoint.BlockNonce, Hash: req.checkpoint.BlockHash, RootHash: req.checkpoint.BlockRootHash}
+	} else if !check.IfNil(userAccount) {
+		epoch = n.epochForCheckpoint(blockInfo, options)
 	}
 
-	return loadedAccount{userAccount: userAccount, blockInfo: blockInfo, options: options}, nil
+	return loadedAccount{userAccount: userAccount, blockInfo: blockInfo, options: options, epoch: epoch}, nil
 }
 
 // optionsForSameState returns the options that load another account from the very state the loaded account was
@@ -121,7 +124,7 @@ func (n *Node) optionsForSameState(loaded loadedAccount) api.AccountQueryOptions
 
 	return api.AccountQueryOptions{
 		BlockRootHash: rootHash,
-		HintEpoch:     core.OptionalUint32{Value: n.epochForCheckpoint(loaded.blockInfo, loaded.options), HasValue: true},
+		HintEpoch:     loaded.epoch,
 	}
 }
 
@@ -176,35 +179,33 @@ func (n *Node) walkDataTrie(ctx context.Context, loaded loadedAccount, req trieI
 		return nil, nil
 	}
 
-	return newCheckpoint(loaded.blockInfo, n.epochForCheckpoint(loaded.blockInfo, loaded.options), nextState), nil
+	return newCheckpoint(loaded.blockInfo, loaded.epoch, nextState), nil
 }
 
-// epochForCheckpoint returns the epoch the state of a page is read from: the one resolved from the block coordinates
-// when the account was loaded, else the epoch of the block the state belongs to (the last executed block kept in
-// memory, or the stored header), else the current epoch. It is recorded so a continuation page is read from the
-// same epoch storage, whatever other queries changed in between
-func (n *Node) epochForCheckpoint(blockInfo api.BlockInfo, resolvedOptions api.AccountQueryOptions) uint32 {
+// epochForCheckpoint uses the resolved hint or the epoch of the block header. If neither is available,
+// it leaves the epoch unset so continuation pages keep using the unhinted storage lookup.
+func (n *Node) epochForCheckpoint(blockInfo api.BlockInfo, resolvedOptions api.AccountQueryOptions) core.OptionalUint32 {
 	if resolvedOptions.HintEpoch.HasValue {
-		return resolvedOptions.HintEpoch.Value
+		return resolvedOptions.HintEpoch
 	}
 
 	blockHash, err := hex.DecodeString(blockInfo.Hash)
 	if err != nil || len(blockHash) == 0 {
-		return n.coreComponents.EpochNotifier().CurrentEpoch()
+		return core.OptionalUint32{}
 	}
 
 	lastExecutedHeader, lastExecutedHash := n.getLastExecutedBlock()
 	if bytes.Equal(blockHash, lastExecutedHash) && !check.IfNil(lastExecutedHeader) {
-		return lastExecutedHeader.GetEpoch()
+		return core.OptionalUint32{Value: lastExecutedHeader.GetEpoch(), HasValue: true}
 	}
 
 	header, err := n.getBlockHeaderByHash(blockHash)
 	if err == nil {
-		return header.GetEpoch()
+		return core.OptionalUint32{Value: header.GetEpoch(), HasValue: true}
 	}
-	log.Debug("epochForCheckpoint: block header not found, using the current epoch", "hash", blockInfo.Hash, "error", err)
+	log.Debug("epochForCheckpoint: block header not found, leaving epoch unset", "hash", blockInfo.Hash, "error", err)
 
-	return n.coreComponents.EpochNotifier().CurrentEpoch()
+	return core.OptionalUint32{}
 }
 
 func hasRecordedBlock(cp *checkpoint.Checkpoint) bool {
@@ -265,12 +266,17 @@ func checkOptionsAgainstCheckpoint(options api.AccountQueryOptions, cp *checkpoi
 	return nil
 }
 
-func newCheckpoint(blockInfo api.BlockInfo, epoch uint32, iteratorState [][]byte) *checkpoint.Checkpoint {
+func newCheckpoint(blockInfo api.BlockInfo, epoch core.OptionalUint32, iteratorState [][]byte) *checkpoint.Checkpoint {
+	var epochValue *uint32
+	if epoch.HasValue {
+		epochValue = &epoch.Value
+	}
+
 	return &checkpoint.Checkpoint{
 		BlockNonce:    blockInfo.Nonce,
 		BlockHash:     blockInfo.Hash,
 		BlockRootHash: blockInfo.RootHash,
-		Epoch:         &epoch,
+		Epoch:         epochValue,
 		IteratorState: iteratorState,
 	}
 }

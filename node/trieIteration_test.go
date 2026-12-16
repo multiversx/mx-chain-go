@@ -96,7 +96,7 @@ func TestNewCheckpoint(t *testing.T) {
 	blockInfo := api.BlockInfo{Nonce: 5, Hash: "aa", RootHash: "bb"}
 	state := [][]byte{[]byte("s")}
 	epoch := uint32(2)
-	require.Equal(t, &checkpoint.Checkpoint{BlockNonce: 5, BlockHash: "aa", BlockRootHash: "bb", Epoch: &epoch, IteratorState: state}, newCheckpoint(blockInfo, 2, state))
+	require.Equal(t, &checkpoint.Checkpoint{BlockNonce: 5, BlockHash: "aa", BlockRootHash: "bb", Epoch: &epoch, IteratorState: state}, newCheckpoint(blockInfo, core.OptionalUint32{Value: epoch, HasValue: true}, state))
 }
 
 func TestNumLeavesForPage(t *testing.T) {
