@@ -993,13 +993,17 @@ func (tpn *TestProcessorNode) initTestNodeWithArgs(args ArgTestProcessorNode) {
 func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[string]uint64, vmConfig *config.VirtualMachineConfig) {
 	var vmFactory process.VirtualMachinesContainerFactory
 
+	// Queries recreate their own trie at committed roots while transactions update the live trie.
+	storageManager := tpn.TrieStorageManagers[dataRetriever.UserAccountsUnit.String()]
+	queryAccounts, _ := CreateAccountsDBWithEnableEpochsHandler(UserAccount, storageManager, tpn.EnableEpochsHandler)
+
 	gasSchedule := mock.NewGasScheduleNotifierMock(gasMap)
 	argsBuiltIn := builtInFunctions.ArgsCreateBuiltInFunctionContainer{
 		GasSchedule:               gasSchedule,
 		MapDNSAddresses:           make(map[string]struct{}),
 		MapDNSV2Addresses:         make(map[string]struct{}),
 		Marshalizer:               TestMarshalizer,
-		Accounts:                  tpn.AccntState,
+		Accounts:                  queryAccounts,
 		ShardCoordinator:          tpn.ShardCoordinator,
 		EpochNotifier:             tpn.EpochNotifier,
 		EnableEpochsHandler:       tpn.EnableEpochsHandler,
@@ -1012,7 +1016,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 	smartContractsCache := cacheMocks.NewCacherMock()
 
 	argsHook := hooks.ArgBlockChainHook{
-		Accounts:                 tpn.AccntState,
+		Accounts:                 queryAccounts,
 		PubkeyConv:               TestAddressPubkeyConverter,
 		StorageService:           tpn.Storage,
 		ShardCoordinator:         tpn.ShardCoordinator,
@@ -1108,7 +1112,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 				},
 			},
 			ValidatorAccountsDB: tpn.PeerState,
-			UserAccountsDB:      tpn.AccntState,
+			UserAccountsDB:      queryAccounts,
 			ChanceComputer:      tpn.NodesCoordinator,
 			ShardCoordinator:    tpn.ShardCoordinator,
 			EnableEpochsHandler: tpn.EnableEpochsHandler,
