@@ -1360,6 +1360,7 @@ func (pcf *processComponentsFactory) newMetaBlockProcessor(
 
 	arguments := block.ArgMetaProcessor{
 		ArgBaseProcessor:             argumentsBaseProcessor,
+		IsInImportMode:               pcf.importDBConfig.IsImportDBMode,
 		SCToProtocol:                 smartContractToProtocol,
 		PendingMiniBlocksHandler:     pendingMiniBlocksHandler,
 		EpochStartDataCreator:        epochStartDataCreator,
