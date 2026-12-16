@@ -555,11 +555,13 @@ func newBaseTestProcessorNode(args ArgTestProcessorNode) *TestProcessorNode {
 	fullArchiveMessenger := CreateMessengerWithNoDiscoveryAndPeersRatingHandler(peersRatingHandler, p2pKey)
 
 	genericEpochNotifier := forking.NewGenericEpochNotifier()
-	epochsConfig := args.EpochsConfig
-	if epochsConfig == nil {
-		epochsConfig = GetDefaultEnableEpochsConfig()
+	var epochsConfig config.EnableEpochs
+	if args.EpochsConfig == nil {
+		epochsConfig = *GetDefaultEnableEpochsConfig()
+	} else {
+		epochsConfig = withAccountAuthenticationDefaults(*args.EpochsConfig)
 	}
-	enableEpochsHandler, _ := enablers.NewEnableEpochsHandler(*epochsConfig, genericEpochNotifier)
+	enableEpochsHandler, _ := enablers.NewEnableEpochsHandler(epochsConfig, genericEpochNotifier)
 
 	nodeOperationMode := common.NormalOperation
 	if len(args.NodeOperationMode) != 0 {
@@ -597,7 +599,7 @@ func newBaseTestProcessorNode(args ArgTestProcessorNode) *TestProcessorNode {
 		PeersRatingHandler:            peersRatingHandler,
 		MainPeerShardMapper:           mock.NewNetworkShardingCollectorMock(),
 		FullArchivePeerShardMapper:    mock.NewNetworkShardingCollectorMock(),
-		EnableEpochs:                  *epochsConfig,
+		EnableEpochs:                  epochsConfig,
 		UseValidVmBlsSigVerifier:      args.WithBLSSigVerifier,
 		StorageBootstrapper:           &mock.StorageBootstrapperMock{},
 		BootstrapStorer:               &mock.BoostrapStorerMock{},
@@ -3817,9 +3819,18 @@ func (tpn *TestProcessorNode) createHeartbeatWithHardforkTrigger() {
 	log.LogIfError(err)
 }
 
+func withAccountAuthenticationDefaults(cfg config.EnableEpochs) config.EnableEpochs {
+	if cfg.AccountSignatureSchemesByEpoch == nil && cfg.AccountKeyRegistrationEnableEpoch == 0 && cfg.AccountConfiguredKeyEnforceEpoch == 0 {
+		cfg.AccountKeyRegistrationEnableEpoch = config.AccountAuthenticationDisabledEpoch
+		cfg.AccountConfiguredKeyEnforceEpoch = config.AccountAuthenticationDisabledEpoch
+		cfg.AccountSignatureSchemesByEpoch = []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}}
+	}
+	return cfg
+}
+
 // CreateEnableEpochsConfig creates enable epochs definitions to be used in tests
 func CreateEnableEpochsConfig() config.EnableEpochs {
-	return config.EnableEpochs{
+	return withAccountAuthenticationDefaults(config.EnableEpochs{
 		SCDeployEnableEpoch:                               1,
 		BuiltInFunctionsEnableEpoch:                       0,
 		RelayedTransactionsEnableEpoch:                    UnreachableEpoch,
@@ -3886,7 +3897,7 @@ func CreateEnableEpochsConfig() config.EnableEpochs {
 		SCProcessorV2EnableEpoch:                          UnreachableEpoch,
 		FixRelayedBaseCostEnableEpoch:                     UnreachableEpoch,
 		FixRelayedMoveBalanceToNonPayableSCEnableEpoch:    UnreachableEpoch,
-	}
+	})
 }
 
 // GetDefaultCoreComponents -
@@ -4220,7 +4231,7 @@ func getDefaultNodesCoordinator(maxShards uint32, pksBytes map[uint32][]byte) no
 
 // GetDefaultEnableEpochsConfig returns a default EnableEpochs config
 func GetDefaultEnableEpochsConfig() *config.EnableEpochs {
-	return &config.EnableEpochs{
+	cfg := withAccountAuthenticationDefaults(config.EnableEpochs{
 		OptimizeGasUsedInCrossMiniBlocksEnableEpoch:     UnreachableEpoch,
 		ScheduledMiniBlocksEnableEpoch:                  UnreachableEpoch,
 		MiniBlockPartialExecutionEnableEpoch:            UnreachableEpoch,
@@ -4231,7 +4242,8 @@ func GetDefaultEnableEpochsConfig() *config.EnableEpochs {
 		StakingV4Step3EnableEpoch:                       UnreachableEpoch,
 		AndromedaEnableEpoch:                            UnreachableEpoch,
 		SupernovaEnableEpoch:                            UnreachableEpoch,
-	}
+	})
+	return &cfg
 }
 
 // GetDefaultRoundsConfig -

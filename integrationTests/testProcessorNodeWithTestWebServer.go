@@ -206,6 +206,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 		ShardCoordinator:    tpn.ShardCoordinator,
 		EnableEpochsHandler: tpn.EnableEpochsHandler,
 		BlockChain:          tpn.BlockChain,
+		BlockChainHook:      tpn.BlockchainHook,
 	}
 	if tpn.ShardCoordinator.SelfId() == core.MetachainShardId {
 		argsTransactionEvaluator.PeerAccounts, err = transactionEvaluator.NewSimulationAccountsDB(tpn.PeerState)

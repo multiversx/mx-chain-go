@@ -1051,6 +1051,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		ShardCoordinator:    shardCoordinator,
 		EnableEpochsHandler: argsNewSCProcessor.EnableEpochsHandler,
 		BlockChain:          chainHandler,
+		BlockChainHook:      blockChainHook,
 	}
 	if shardCoordinator.SelfId() == core.MetachainShardId {
 		// This fixture shares user and validator accounts.
