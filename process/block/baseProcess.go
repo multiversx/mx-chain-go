@@ -2340,15 +2340,15 @@ func (bp *baseProcessor) saveTxsToStorage(dataPool dataRetriever.ShardedDataCach
 
 func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDataCacherNotifier, storer storage.Storer, miniBlock *block.MiniBlock) error {
 	hashes := miniBlock.TxHashes
+	numMissing := 0
 	for _, hash := range hashes {
-		val, ok := dataPool.SearchFirstData(hash)
-		if !ok {
-			return dataRetriever.ErrValidatorInfoNotFound
+		validatorInfo, err := bp.getValidatorInfoToSave(dataPool, hash)
+		if errors.Is(err, dataRetriever.ErrValidatorInfoNotFound) {
+			numMissing++
+			continue
 		}
-
-		validatorInfo, ok := val.(*state.ShardValidatorInfo)
-		if !ok {
-			return fmt.Errorf("%w for hash %s", process.ErrInvalidTxInPool, hex.EncodeToString(hash))
+		if err != nil {
+			return err
 		}
 
 		buff, err := bp.marshalizer.Marshal(validatorInfo)
@@ -2362,7 +2362,38 @@ func (bp *baseProcessor) savePeerInfoToStorage(dataPool dataRetriever.ShardedDat
 		}
 	}
 
+	if numMissing > 0 {
+		log.Warn("baseProcessor.savePeerInfoToStorage cannot get validator info from pools",
+			"num missing", numMissing,
+			"num validator info", len(hashes),
+		)
+	}
+
 	return nil
+}
+
+func (bp *baseProcessor) getValidatorInfoToSave(validatorsInfoPool dataRetriever.ShardedDataCacherNotifier, hash []byte) (*state.ShardValidatorInfo, error) {
+	val, ok := validatorsInfoPool.SearchFirstData(hash)
+	if ok {
+		validatorInfo, isValidatorInfo := val.(*state.ShardValidatorInfo)
+		if !isValidatorInfo {
+			return nil, fmt.Errorf("%w for hash %s", process.ErrInvalidTxInPool, hex.EncodeToString(hash))
+		}
+
+		return validatorInfo, nil
+	}
+
+	currentEpochValidatorInfo := bp.dataPool.CurrentEpochValidatorInfo()
+	if check.IfNil(currentEpochValidatorInfo) {
+		return nil, dataRetriever.ErrValidatorInfoNotFound
+	}
+
+	validatorInfo, err := currentEpochValidatorInfo.GetValidatorInfo(hash)
+	if err != nil {
+		return nil, dataRetriever.ErrValidatorInfoNotFound
+	}
+
+	return validatorInfo, nil
 }
 
 func (bp *baseProcessor) saveShardHeader(header data.HeaderHandler, headerHash []byte, marshalizedHeader []byte) {
@@ -3515,12 +3546,11 @@ func (bp *baseProcessor) saveExecutedData(header data.HeaderHandler) error {
 
 	executionResults := header.GetExecutionResultsHandlers()
 	for _, execResult := range executionResults {
-		err := bp.saveExecutionResult(execResult)
-		if err != nil {
-			return err
+		if check.IfNil(execResult) {
+			return process.ErrNilExecutionResultHandler
 		}
 
-		err = bp.saveReceiptsForExecutionResult(execResult)
+		err := bp.saveReceiptsForExecutionResult(execResult)
 		if err != nil {
 			return err
 		}
@@ -3531,6 +3561,12 @@ func (bp *baseProcessor) saveExecutedData(header data.HeaderHandler) error {
 		}
 
 		err = bp.saveIntermediateTxs(execResult.GetHeaderHash())
+		if err != nil {
+			return err
+		}
+
+		// Publish the execution result only after the data used to build its API block is stored.
+		err = bp.saveExecutionResult(execResult)
 		if err != nil {
 			return err
 		}
@@ -3552,7 +3588,12 @@ func (bp *baseProcessor) saveExecutionResult(
 		return err
 	}
 
-	return bp.store.Put(dataRetriever.ExecutionResultsUnit, headerHash, execResBytes)
+	storer, err := bp.store.GetStorer(dataRetriever.ExecutionResultsUnit)
+	if err != nil {
+		return err
+	}
+
+	return storer.PutInEpoch(headerHash, execResBytes, execResult.GetHeaderEpoch())
 }
 
 func (bp *baseProcessor) cleanPostProcessCache(header data.HeaderHandler) error {

@@ -6,11 +6,12 @@ import (
 
 // TriesHolderStub -
 type TriesHolderStub struct {
-	PutCalled    func([]byte, common.Trie)
-	RemoveCalled func([]byte, common.Trie)
-	GetCalled    func([]byte) common.Trie
-	GetAllCalled func() []common.Trie
-	ResetCalled  func()
+	PutCalled     func([]byte, common.Trie)
+	ReplaceCalled func([]byte, common.Trie)
+	RemoveCalled  func([]byte)
+	GetCalled     func([]byte) common.Trie
+	GetAllCalled  func() []common.Trie
+	ResetCalled   func()
 }
 
 // Put -
@@ -22,8 +23,15 @@ func (ths *TriesHolderStub) Put(key []byte, trie common.Trie) {
 
 // Replace -
 func (ths *TriesHolderStub) Replace(key []byte, trie common.Trie) {
+	if ths.ReplaceCalled != nil {
+		ths.ReplaceCalled(key, trie)
+	}
+}
+
+// Remove -
+func (ths *TriesHolderStub) Remove(key []byte) {
 	if ths.RemoveCalled != nil {
-		ths.RemoveCalled(key, trie)
+		ths.RemoveCalled(key)
 	}
 }
 

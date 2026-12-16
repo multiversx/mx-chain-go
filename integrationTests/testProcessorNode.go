@@ -258,6 +258,9 @@ var TimeSpanForBadHeaders = time.Second * 30
 // roundDuration defines the duration of the round
 const roundDuration = 5 * time.Second
 
+// whiteListRequestTTL defines the lifespan of a whitelist entry added by a data request
+var whiteListRequestTTL = interceptors.WhiteListRequestTTL(roundDuration)
+
 // ChainID is the chain ID identifier used in integration tests, processing nodes
 var ChainID = []byte("integration tests chain ID")
 
@@ -1120,7 +1123,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		apiBlockchain, _ = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
 		argsHook.BlockChain = apiBlockchain
 
-		esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+		esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
 		argsNewVMFactory := shard.ArgVMContainerFactory{
 			Config:              *vmConfig,
@@ -1217,11 +1220,11 @@ func (tpn *TestProcessorNode) initDataPools() {
 	tpn.DataPool = dataRetrieverMock.CreatePoolsHolderWithProofsPool(1, tpn.ShardCoordinator.SelfId(), tpn.ProofsPool)
 	cacherCfg := storageunit.CacheConfig{Capacity: 10000, Type: storageunit.LRUCache, Shards: 1}
 	suCache, _ := storageunit.NewCache(cacherCfg)
-	tpn.WhiteListHandler, _ = interceptors.NewWhiteListDataVerifier(suCache)
+	tpn.WhiteListHandler, _ = interceptors.NewWhiteListDataVerifier(suCache, whiteListRequestTTL)
 
 	cacherVerifiedCfg := storageunit.CacheConfig{Capacity: 5000, Type: storageunit.LRUCache, Shards: 1}
 	cacheVerified, _ := storageunit.NewCache(cacherVerifiedCfg)
-	tpn.WhiteListerVerifiedTxs, _ = interceptors.NewWhiteListDataVerifier(cacheVerified)
+	tpn.WhiteListerVerifiedTxs, _ = interceptors.NewWhiteListDataVerifier(cacheVerified, 0)
 }
 
 func (tpn *TestProcessorNode) initStorage() {
@@ -1810,8 +1813,8 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 		log.LogIfError(err)
 	}
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
-	counter, err := counters.NewUsageCounter(esdtTransferParser)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
+	counter, err := counters.NewUsageCounter(esdtTransferParser, tpn.EnableEpochsHandler)
 	log.LogIfError(err)
 
 	argsHook := hooks.ArgBlockChainHook{
@@ -2219,7 +2222,7 @@ func (tpn *TestProcessorNode) initMetaInnerProcessors(gasMap map[string]map[stri
 
 	tpn.FeeAccumulator = postprocess.NewFeeAccumulator()
 	tpn.ArgsParser = smartContract.NewArgumentParser()
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     TestAddressPubkeyConverter,
 		ShardCoordinator:    tpn.ShardCoordinator,
@@ -2922,10 +2925,11 @@ func (tpn *TestProcessorNode) initBlockProcessor() {
 	}
 
 	argsHeadersExecutor := asyncExecution.ArgsHeadersExecutor{
-		BlocksCache:      tpn.BlocksCache,
-		ExecutionTracker: executionResultsTracker,
-		BlockProcessor:   tpn.BlockProcessor,
-		BlockChain:       tpn.BlockChain,
+		BlocksCache:           tpn.BlocksCache,
+		ExecutionTracker:      executionResultsTracker,
+		BlockProcessor:        tpn.BlockProcessor,
+		BlockChain:            tpn.BlockChain,
+		ProcessConfigsHandler: tpn.ProcessConfigsHandler,
 	}
 	headerExecutor, err := asyncExecution.NewHeadersExecutor(argsHeadersExecutor)
 	log.LogIfError(err)

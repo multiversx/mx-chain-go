@@ -35,6 +35,11 @@ func createMockArgs() ArgsHeadersExecutor {
 				return &block.BaseExecutionResult{}
 			},
 		},
+		ProcessConfigsHandler: &testscommon.ProcessConfigsHandlerStub{
+			GetMaxBlockProcessingTimeCalled: func(_ uint64) time.Duration {
+				return time.Minute
+			},
+		},
 	}
 }
 
@@ -71,6 +76,14 @@ func TestNewHeadersExecutor(t *testing.T) {
 
 		_, err := NewHeadersExecutor(args)
 		require.Equal(t, process.ErrNilBlockChain, err)
+	})
+
+	t.Run("nil process configs handler", func(t *testing.T) {
+		args := createMockArgs()
+		args.ProcessConfigsHandler = nil
+
+		_, err := NewHeadersExecutor(args)
+		require.Equal(t, process.ErrNilProcessConfigsHandler, err)
 	})
 
 	t.Run("should work", func(t *testing.T) {
@@ -167,7 +180,7 @@ func TestHeadersExecutor_StartAndClose(t *testing.T) {
 	}
 
 	args.BlockProcessor = &processMocks.BlockProcessorStub{
-		ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+		ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 			atomic.AddUint32(&calledProcessBlock, 1)
 			return &block.BaseExecutionResult{
 				HeaderNonce: handler.GetNonce(),
@@ -269,7 +282,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 
 		wasProcessBlockProposalCalled := atomicCore.Flag{}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				wasProcessBlockProposalCalled.SetValue(true)
 				time.Sleep(time.Millisecond * 500) // force pause to be called first
 
@@ -283,7 +296,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 		executor, err := NewHeadersExecutor(args)
 		require.NoError(t, err)
 
-		executor.PauseExecution() // coverage, should early exit
+		executor.PauseExecution(0) // coverage, should early exit
 
 		executor.StartExecution()
 
@@ -292,10 +305,10 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 
 		require.True(t, wasProcessBlockProposalCalled.IsSet()) // require this here so we know the processing is in progress
 
-		executor.PauseExecution() // blocks until any ongoing processing completes
+		executor.PauseExecution(0) // blocks until any ongoing processing completes
 		cntWasPopCalledAtPause := atomic.LoadUint32(&cntWasPopCalled)
 
-		executor.PauseExecution() // coverage, already paused
+		executor.PauseExecution(0) // coverage, already paused
 
 		cntWasPopCalledBeforeResume := atomic.LoadUint32(&cntWasPopCalled)
 		require.Equal(t, cntWasPopCalledAtPause, cntWasPopCalledBeforeResume)
@@ -317,7 +330,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 		require.NotPanics(t, func() {
 			args := createMockArgs()
 			args.BlockProcessor = &processMocks.BlockProcessorStub{
-				ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+				ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 					return &block.BaseExecutionResult{
 						HeaderHash: headerHash,
 					}, nil
@@ -343,7 +356,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 
 					switch idx % 2 {
 					case 0:
-						executor.PauseExecution()
+						executor.PauseExecution(0)
 					case 1:
 						executor.ResumeExecution()
 					default:
@@ -391,7 +404,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderNonce: handler.GetNonce(),
 					HeaderHash:  headerHash,
@@ -469,7 +482,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				if count == 1 {
 					return &block.BaseExecutionResult{
 						HeaderNonce: handler.GetNonce(),
@@ -547,7 +560,7 @@ func TestHeadersExecutor_ProcessBlock(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				time.Sleep(time.Millisecond)
 				if handler.GetRound() == 1 {
 					return nil, errExpected
@@ -618,7 +631,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 
 		expectedErr := errors.New("expected error")
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return nil, expectedErr
 			},
 		}
@@ -644,7 +657,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 
 		expectedErr := errors.New("expected error")
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -678,7 +691,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		commitCalled := false
 		revertCalled := false
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -722,7 +735,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		revertCalled := false
 		commitCalled := false
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return nil, nil
 			},
 			CommitBlockProposalStateCalled: func(headerHandler data.HeaderHandler, _ []byte) error {
@@ -775,7 +788,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -823,7 +836,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderNonce: testNonce,
 					HeaderHash:  testDifferentHash,
@@ -881,7 +894,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 			},
 		}
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -919,7 +932,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		revertCalled := false
 		expectedErr := errors.New("commit failed")
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -956,7 +969,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		discardCalled := false
 		expectedErr := errors.New("add result failed")
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -1005,7 +1018,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		revertCalled := false
 		discardCalled := false
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -1062,7 +1075,7 @@ func TestHeadersExecutor_Process(t *testing.T) {
 		args := createMockArgs()
 
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderHash: headerHash,
 				}, nil
@@ -1159,7 +1172,7 @@ func TestHeadersExecutor_SignalProcessCompletion(t *testing.T) {
 		args.SignalProcessCompletionChan = signalChan
 
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderNonce: handler.GetNonce(),
 					HeaderHash:  headerHash,
@@ -1214,7 +1227,7 @@ func TestHeadersExecutor_SignalProcessCompletion(t *testing.T) {
 		args.SignalProcessCompletionChan = signalChan
 
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderNonce: handler.GetNonce(),
 					HeaderHash:  headerHash,
@@ -1269,7 +1282,7 @@ func TestHeadersExecutor_SignalProcessCompletion(t *testing.T) {
 		args.SignalProcessCompletionChan = nil
 
 		args.BlockProcessor = &processMocks.BlockProcessorStub{
-			ProcessBlockProposalCalled: func(handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			ProcessBlockProposalCalled: func(_ context.Context, handler data.HeaderHandler, headerHash []byte, body data.BodyHandler) (data.BaseExecutionResultHandler, error) {
 				return &block.BaseExecutionResult{
 					HeaderNonce: handler.GetNonce(),
 					HeaderHash:  headerHash,
@@ -1305,5 +1318,279 @@ func TestHeadersExecutor_SignalProcessCompletion(t *testing.T) {
 
 		err = executor.Close()
 		require.NoError(t, err)
+	})
+}
+
+func createCancelTestArgs(processBlock func(ctx context.Context, call int32) error) (ArgsHeadersExecutor, *atomic.Uint64) {
+	args := createMockArgs()
+	prevHash := []byte("prevHash")
+	blocksCache := cache.NewHeaderBodyCache(config.HeaderBodyCacheConfig{})
+	_ = blocksCache.AddOrReplace(cache.HeaderBodyPair{
+		Header:     &block.Header{Nonce: 1, Round: 7, PrevHash: prevHash},
+		Body:       &block.Body{},
+		HeaderHash: []byte("hash1"),
+	})
+	args.BlocksCache = blocksCache
+
+	executedNonce := &atomic.Uint64{}
+	mutExecuted := sync.Mutex{}
+	executedHash := prevHash
+	args.BlockChain = &testscommon.ChainHandlerStub{
+		GetLastExecutedBlockHeaderCalled: func() data.HeaderHandler {
+			return &block.HeaderV3{Nonce: executedNonce.Load()}
+		},
+		GetLastExecutionResultCalled: func() data.BaseExecutionResultHandler {
+			mutExecuted.Lock()
+			defer mutExecuted.Unlock()
+			return &block.BaseExecutionResult{HeaderNonce: executedNonce.Load(), HeaderHash: executedHash}
+		},
+		GetLastExecutedBlockInfoCalled: func() (uint64, []byte, []byte) {
+			mutExecuted.Lock()
+			defer mutExecuted.Unlock()
+			return executedNonce.Load(), executedHash, nil
+		},
+		SetLastExecutionInfoCalled: func(header data.HeaderHandler, result data.BaseExecutionResultHandler) {
+			mutExecuted.Lock()
+			defer mutExecuted.Unlock()
+			executedHash = result.GetHeaderHash()
+			executedNonce.Store(header.GetNonce())
+		},
+	}
+
+	numCalls := &atomic.Int32{}
+	args.BlockProcessor = &processMocks.BlockProcessorStub{
+		ProcessBlockProposalCalled: func(ctx context.Context, handler data.HeaderHandler, headerHash []byte, _ data.BodyHandler) (data.BaseExecutionResultHandler, error) {
+			err := processBlock(ctx, numCalls.Add(1))
+			if err != nil {
+				return nil, err
+			}
+			return &block.BaseExecutionResult{HeaderNonce: handler.GetNonce(), HeaderHash: headerHash}, nil
+		},
+	}
+
+	return args, executedNonce
+}
+
+func TestHeadersExecutor_PauseCancelsInFlightExecution(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pause at or below the in-flight nonce cancels it and the block is re-executed after resume", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		numCalls := &atomic.Int32{}
+		args, executedNonce := createCancelTestArgs(func(ctx context.Context, call int32) error {
+			numCalls.Store(call)
+			if call > 1 {
+				return nil
+			}
+			close(started)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(10 * time.Second):
+				return nil
+			}
+		})
+
+		executor, err := NewHeadersExecutor(args)
+		require.NoError(t, err)
+		executor.StartExecution()
+		defer func() {
+			_ = executor.Close()
+		}()
+
+		<-started
+		pauseStart := time.Now()
+		executor.PauseExecution(1)
+		require.Less(t, time.Since(pauseStart), 2*time.Second)
+		require.Equal(t, uint64(0), executedNonce.Load())
+
+		// a canceled execution is not retried while paused
+		time.Sleep(timeToSleepOnError + 100*time.Millisecond)
+		require.Equal(t, int32(1), numCalls.Load())
+
+		executor.ResumeExecution()
+		require.Eventually(t, func() bool {
+			return executedNonce.Load() == 1
+		}, 5*time.Second, 10*time.Millisecond)
+		require.Equal(t, int32(2), numCalls.Load())
+	})
+
+	t.Run("pause above the in-flight nonce waits for it to complete", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		wasCanceled := atomicCore.Flag{}
+		args, executedNonce := createCancelTestArgs(func(ctx context.Context, call int32) error {
+			if call == 1 {
+				close(started)
+			}
+			time.Sleep(300 * time.Millisecond)
+			wasCanceled.SetValue(ctx.Err() != nil)
+			return nil
+		})
+
+		executor, err := NewHeadersExecutor(args)
+		require.NoError(t, err)
+		executor.StartExecution()
+		defer func() {
+			_ = executor.Close()
+		}()
+
+		<-started
+		executor.PauseExecution(2)
+		require.False(t, wasCanceled.IsSet())
+		require.Equal(t, uint64(1), executedNonce.Load())
+		executor.ResumeExecution()
+	})
+
+	t.Run("pause above the in-flight nonce cancels it once the block budget passed", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		numCalls := &atomic.Int32{}
+		args, executedNonce := createCancelTestArgs(func(ctx context.Context, call int32) error {
+			numCalls.Store(call)
+			if call > 1 {
+				return nil
+			}
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		budget := 200 * time.Millisecond
+		args.ProcessConfigsHandler = &testscommon.ProcessConfigsHandlerStub{
+			GetMaxBlockProcessingTimeCalled: func(round uint64) time.Duration {
+				require.Equal(t, uint64(7), round, "the budget of the in-flight block")
+				return budget
+			},
+		}
+
+		executor, err := NewHeadersExecutor(args)
+		require.NoError(t, err)
+		executor.StartExecution()
+		defer func() {
+			_ = executor.Close()
+		}()
+
+		<-started
+		pauseStart := time.Now()
+		executor.PauseExecution(2)
+		pauseDuration := time.Since(pauseStart)
+		require.GreaterOrEqual(t, pauseDuration, budget)
+		require.Less(t, pauseDuration, 2*time.Second)
+
+		time.Sleep(timeToSleepOnError + 100*time.Millisecond)
+		require.Equal(t, int32(1), numCalls.Load(), "the canceled block must not be retried while paused")
+
+		executor.ResumeExecution()
+		require.Eventually(t, func() bool {
+			return executedNonce.Load() == 1
+		}, 5*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("pause cancels a retry of a failed execution", func(t *testing.T) {
+		t.Parallel()
+
+		retryStarted := make(chan struct{})
+		numCalls := &atomic.Int32{}
+		args, executedNonce := createCancelTestArgs(func(ctx context.Context, call int32) error {
+			numCalls.Store(call)
+			switch call {
+			case 1:
+				return errExpected
+			case 2:
+				close(retryStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			default:
+				return nil
+			}
+		})
+
+		executor, err := NewHeadersExecutor(args)
+		require.NoError(t, err)
+		executor.StartExecution()
+		defer func() {
+			_ = executor.Close()
+		}()
+
+		<-retryStarted
+		pauseStart := time.Now()
+		executor.PauseExecution(1)
+		require.Less(t, time.Since(pauseStart), 2*time.Second)
+
+		time.Sleep(2*timeToSleepOnError + 100*time.Millisecond)
+		require.Equal(t, int32(2), numCalls.Load(), "the canceled retry must not be retried while paused")
+
+		executor.ResumeExecution()
+		require.Eventually(t, func() bool {
+			return executedNonce.Load() == 1
+		}, 5*time.Second, 10*time.Millisecond)
+	})
+
+	t.Run("close cancels the in-flight execution", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		canceled := make(chan struct{})
+		numCalls := &atomic.Int32{}
+		args, executedNonce := createCancelTestArgs(func(ctx context.Context, call int32) error {
+			numCalls.Store(call)
+			if call > 1 {
+				return nil
+			}
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return ctx.Err()
+		})
+
+		executor, err := NewHeadersExecutor(args)
+		require.NoError(t, err)
+		executor.StartExecution()
+
+		<-started
+		require.NoError(t, executor.Close())
+		select {
+		case <-canceled:
+		case <-time.After(2 * time.Second):
+			require.Fail(t, "close did not cancel the in-flight execution")
+		}
+
+		time.Sleep(timeToSleepOnError + 100*time.Millisecond)
+		require.Equal(t, int32(1), numCalls.Load(), "nothing is executed after close")
+		require.Equal(t, uint64(0), executedNonce.Load())
+	})
+
+	t.Run("the budget may pass right after the in-flight block completed", func(t *testing.T) {
+		t.Parallel()
+
+		executor, err := NewHeadersExecutor(createMockArgs())
+		require.NoError(t, err)
+
+		_, endAttempt := executor.startAttempt(context.Background(), &block.Header{Nonce: 5})
+		endAttempt()
+		require.NotPanics(t, executor.cancelInFlightAttempt)
+	})
+
+	t.Run("an attempt started while a pause is pending starts canceled", func(t *testing.T) {
+		t.Parallel()
+
+		executor, err := NewHeadersExecutor(createMockArgs())
+		require.NoError(t, err)
+
+		executor.isPaused = true
+		ctx, endAttempt := executor.startAttempt(context.Background(), &block.Header{Nonce: 5})
+		require.Error(t, ctx.Err())
+		endAttempt()
+
+		executor.isPaused = false
+		ctx, endAttempt = executor.startAttempt(context.Background(), &block.Header{Nonce: 5})
+		require.NoError(t, ctx.Err())
+		endAttempt()
+		require.Error(t, ctx.Err())
+		require.Nil(t, executor.cancelInFlight)
 	})
 }

@@ -59,6 +59,7 @@ func NewTxTypeHandler(
 	}
 	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
 		common.ESDTMetadataContinuousCleanupFlag,
+		common.RelayedTransactionsV1V2DisableFlag,
 	})
 	if err != nil {
 		return nil, err

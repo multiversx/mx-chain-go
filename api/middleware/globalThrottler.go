@@ -35,6 +35,12 @@ func NewGlobalThrottler(maxConnections uint32) (*globalThrottler, error) {
 // MiddlewareHandlerFunc returns the handler func used by the gin server when processing requests
 func (gt *globalThrottler) MiddlewareHandlerFunc() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Log sessions have a separate limit in logs.NewLogHandler.
+		if c.Request.Method == http.MethodGet && c.FullPath() == "/log" {
+			c.Next()
+			return
+		}
+
 		path := c.Request.URL.Path
 
 		select {

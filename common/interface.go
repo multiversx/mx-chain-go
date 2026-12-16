@@ -42,6 +42,7 @@ type BufferedErrChan interface {
 // Trie is an interface for Merkle Trees implementations
 type Trie interface {
 	Get(key []byte) ([]byte, uint32, error)
+	GetWithVersion(key []byte) (value []byte, depth uint32, version uint32, err error)
 	Update(key, value []byte) error
 	Delete(key []byte) error
 	RootHash() ([]byte, error)
@@ -152,6 +153,7 @@ type SnapshotDbHandler interface {
 type TriesHolder interface {
 	Put([]byte, Trie)
 	Replace(key []byte, tr Trie)
+	Remove(key []byte)
 	Get([]byte) Trie
 	GetAll() []Trie
 	Reset()

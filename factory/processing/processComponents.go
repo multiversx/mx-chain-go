@@ -716,6 +716,7 @@ func (pcf *processComponentsFactory) Create() (*processComponents, error) {
 		ExecutionTracker:            executionResultsTracker,
 		BlockProcessor:              blockProcessorComponents.blockProcessor,
 		BlockChain:                  pcf.data.Blockchain(),
+		ProcessConfigsHandler:       pcf.coreData.ProcessConfigsHandler(),
 		SignalProcessCompletionChan: signalProcessCompletionChan,
 	}
 	headersExecutor, err := asyncExecution.NewHeadersExecutor(argsHeadersExecutor)
@@ -921,6 +922,7 @@ func (pcf *processComponentsFactory) newEpochStartTrigger(requestHandler epochSt
 		}
 
 		argEpochStart := &shardchain.ArgsShardEpochStartTrigger{
+			IsImportDBMode:             pcf.importDBConfig.IsImportDBMode,
 			Marshalizer:                pcf.coreData.InternalMarshalizer(),
 			Hasher:                     pcf.coreData.Hasher(),
 			HeaderValidator:            headerValidator,

@@ -148,50 +148,6 @@ func TestOrderedTransactionsList_RemoveAt(t *testing.T) {
 	require.Nil(t, otl.removeAt(-1))
 }
 
-func TestOrderedTransactionsList_RemoveAfterNonce(t *testing.T) {
-	t.Run("remove some from end", func(t *testing.T) {
-		otl := newOrderedTransactionsList()
-		tx1 := createTx([]byte("tx1"), "sender", 1)
-		tx2 := createTx([]byte("tx2"), "sender", 2)
-		tx3 := createTx([]byte("tx3"), "sender", 3)
-		tx4 := createTx([]byte("tx4"), "sender", 4)
-		otl.insertTx(tx1)
-		otl.insertTx(tx2)
-		otl.insertTx(tx3)
-		otl.insertTx(tx4)
-
-		removed := otl.removeAfterNonce(3)
-		require.Equal(t, []*WrappedTransaction{tx3, tx4}, removed)
-		require.Equal(t, []*WrappedTransaction{tx1, tx2}, otl.getAll())
-	})
-
-	t.Run("remove all", func(t *testing.T) {
-		otl := newOrderedTransactionsList()
-		tx1 := createTx([]byte("tx1"), "sender", 1)
-		otl.insertTx(tx1)
-
-		removed := otl.removeAfterNonce(0)
-		require.Equal(t, []*WrappedTransaction{tx1}, removed)
-		require.Equal(t, 0, otl.len())
-	})
-
-	t.Run("remove none (too high)", func(t *testing.T) {
-		otl := newOrderedTransactionsList()
-		tx1 := createTx([]byte("tx1"), "sender", 1)
-		otl.insertTx(tx1)
-
-		removed := otl.removeAfterNonce(2)
-		require.Nil(t, removed)
-		require.Equal(t, 1, otl.len())
-	})
-
-	t.Run("remove empty list", func(t *testing.T) {
-		otl := newOrderedTransactionsList()
-		removed := otl.removeAfterNonce(0)
-		require.Nil(t, removed)
-	})
-}
-
 func TestOrderedTransactionsList_RemoveBeforeNonce(t *testing.T) {
 	t.Run("remove some from start", func(t *testing.T) {
 		otl := newOrderedTransactionsList()

@@ -8,6 +8,9 @@ import (
 	"github.com/multiversx/mx-chain-go/common"
 )
 
+// ErrInvalidDataTrieLeaf signals a stored leaf inconsistent with the requested logical key.
+var ErrInvalidDataTrieLeaf = errors.New("invalid data trie leaf binding or version")
+
 // ErrAccountNotFoundAtBlock is an error-compatible struct holding the block info at which an account was not found
 type ErrAccountNotFoundAtBlock struct {
 	BlockInfo common.BlockInfo
@@ -90,6 +93,9 @@ var ErrSnapshotValueOutOfBounds = errors.New("snapshot value out of bounds")
 
 // ErrInvalidPubkeyConverterType signals that the provided pubkey converter type is invalid
 var ErrInvalidPubkeyConverterType = errors.New("invalid pubkey converter type")
+
+// ErrNilTriesHolder signals that a nil tries holder has been provided
+var ErrNilTriesHolder = errors.New("nil tries holder")
 
 // ErrNilMapOfHashes signals that the provided map of hashes is nil
 var ErrNilMapOfHashes = errors.New("nil map of hashes")

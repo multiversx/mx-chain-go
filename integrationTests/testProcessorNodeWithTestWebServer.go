@@ -7,11 +7,13 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/versioning"
-	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-vm-common-go/parsers"
 	datafield "github.com/multiversx/mx-chain-vm-common-go/parsers/dataField"
 	wasmConfig "github.com/multiversx/mx-chain-vm-go/config"
+
+	"github.com/multiversx/mx-chain-go/common"
 
 	"github.com/multiversx/mx-chain-go/api/groups"
 	"github.com/multiversx/mx-chain-go/api/shared"
@@ -155,7 +157,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 	argsBuiltIn.AutomaticCrawlerAddresses = GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
 	builtInFuncs, err := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
 	log.LogIfError(err)
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     TestAddressPubkeyConverter,
 		ShardCoordinator:    tpn.ShardCoordinator,
@@ -171,6 +173,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 		AddressLength:                       TestAddressPubkeyConverter.Len(),
 		Marshalizer:                         TestMarshalizer,
 		RelayedTransactionsV1V2DisableEpoch: tpn.EnableEpochsHandler.GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 tpn.EnableEpochsHandler,
 	}
 	dataFieldParser, err := datafield.NewOperationDataFieldParser(argsDataFieldParser)
 	log.LogIfError(err)
@@ -186,6 +189,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 		DataFieldParser:           dataFieldParser,
 		BlockChainHook:            tpn.BlockchainHook,
 		SCRProcessor:              tpn.ScProcessor,
+		TxLogsProcessor:           &mock.TxLogsProcessorStub{},
 	}
 
 	txSimulator, err := transactionEvaluator.NewTransactionSimulator(argSimulator)
@@ -202,6 +206,10 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 		ShardCoordinator:    tpn.ShardCoordinator,
 		EnableEpochsHandler: tpn.EnableEpochsHandler,
 		BlockChain:          tpn.BlockChain,
+	}
+	if tpn.ShardCoordinator.SelfId() == core.MetachainShardId {
+		argsTransactionEvaluator.PeerAccounts, err = transactionEvaluator.NewSimulationAccountsDB(tpn.PeerState)
+		log.LogIfError(err)
 	}
 	apiTransactionEvaluator, err := transactionEvaluator.NewAPITransactionEvaluator(argsTransactionEvaluator)
 	log.LogIfError(err)
@@ -353,7 +361,7 @@ func createGroups(facade Facade) map[string]shared.GroupHandler {
 		groupsMap["proof"] = proofGroup
 	}
 
-	transactionGroup, err := groups.NewTransactionGroup(facade)
+	transactionGroup, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
 	if err == nil {
 		groupsMap["transaction"] = transactionGroup
 	}

@@ -12,10 +12,11 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	apiData "github.com/multiversx/mx-chain-core-go/data/api"
 	"github.com/multiversx/mx-chain-core-go/data/vm"
+	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+
 	"github.com/multiversx/mx-chain-go/api/errors"
 	"github.com/multiversx/mx-chain-go/api/shared"
 	"github.com/multiversx/mx-chain-go/process"
-	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
 
 const (
@@ -23,6 +24,10 @@ const (
 	stringPath = "/string"
 	intPath    = "/int"
 	queryPath  = "/query"
+
+	// maxNumericValueLength is the maximum length of a numeric value literal received through the API. EGLD amounts
+	// have at most 27 digits (the genesis supply has 26), so longer literals are rejected before any big.Int conversion
+	maxNumericValueLength = 40
 )
 
 // vmValuesFacadeHandler defines the methods to be implemented by a facade for vm-values requests
@@ -133,6 +138,9 @@ func (vvg *vmValuesGroup) doExecuteQuery(context *gin.Context) (*vm.VMOutputApi,
 	request := VMValueRequest{}
 	err := context.ShouldBindJSON(&request)
 	if err != nil {
+		if shared.IsMaxBytesError(err) {
+			return nil, "", apiData.BlockInfo{}, fmt.Errorf("%w: %w", errors.ErrInvalidJSONRequest, err)
+		}
 		return nil, "", apiData.BlockInfo{}, errors.ErrInvalidJSONRequest
 	}
 
@@ -174,6 +182,10 @@ func extractBlockCoordinates(context *gin.Context) (core.OptionalUint64, []byte,
 }
 
 func (vvg *vmValuesGroup) createSCQuery(request *VMValueRequest) (*process.SCQuery, error) {
+	if len(request.CallValue) > maxNumericValueLength {
+		return nil, errors.ErrCallValueTooLong
+	}
+
 	decodedAddress, err := vvg.getFacade().DecodeAddressPubkey(request.ScAddress)
 	if err != nil {
 		return nil, fmt.Errorf("'%s' is not a valid address: %s", request.ScAddress, err.Error())
@@ -219,9 +231,14 @@ func (vvg *vmValuesGroup) createSCQuery(request *VMValueRequest) (*process.SCQue
 }
 
 func (vvg *vmValuesGroup) returnBadRequest(context *gin.Context, errScope string, err error) {
+	statusCode := http.StatusBadRequest
+	if shared.IsMaxBytesError(err) {
+		statusCode = http.StatusRequestEntityTooLarge
+	}
+
 	message := fmt.Sprintf("%s: %s", errScope, err)
 	context.JSON(
-		http.StatusBadRequest,
+		statusCode,
 		shared.GenericAPIResponse{
 			Data:  nil,
 			Error: message,

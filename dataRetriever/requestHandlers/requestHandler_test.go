@@ -1555,72 +1555,7 @@ func TestResolverRequestHandler_RequestStartOfEpochMetaBlock(t *testing.T) {
 	})
 }
 
-func TestResolverRequestHandler_RequestTrieNodeRequestFails(t *testing.T) {
-	chTxRequested := make(chan struct{})
-	localErr := errors.New("local error")
-	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
-		RequestDataFromReferenceAndChunkCalled: func(hash []byte, chunkIndex uint32) error {
-			chTxRequested <- struct{}{}
-			return localErr
-		},
-	}
-
-	rrh, _ := NewResolverRequestHandler(
-		&dataRetrieverMocks.RequestersFinderStub{
-			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
-				return requesterMock, nil
-			},
-		},
-		&mock.RequestedItemsHandlerStub{},
-		&mock.WhiteListHandlerStub{},
-		1,
-		0,
-		time.Second,
-		time.Millisecond,
-	)
-
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
-	select {
-	case <-chTxRequested:
-	case <-time.After(timeoutSendRequests):
-		assert.Fail(t, "timeout while waiting to call RequestTrieNode")
-	}
-
-	time.Sleep(time.Second)
-}
-
-func TestResolverRequestHandler_RequestTrieNodeShouldWork(t *testing.T) {
-	chTxRequested := make(chan struct{})
-	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
-		RequestDataFromReferenceAndChunkCalled: func(hash []byte, chunkIndex uint32) error {
-			chTxRequested <- struct{}{}
-			return nil
-		},
-	}
-
-	rrh, _ := NewResolverRequestHandler(
-		&dataRetrieverMocks.RequestersFinderStub{
-			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
-				return requesterMock, nil
-			},
-		},
-		&mock.RequestedItemsHandlerStub{},
-		&mock.WhiteListHandlerStub{},
-		1,
-		0,
-		time.Second,
-		time.Millisecond,
-	)
-
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
-	select {
-	case <-chTxRequested:
-	case <-time.After(timeoutSendRequests):
-		assert.Fail(t, "timeout while waiting to call RequestTrieNode")
-	}
-}
-
-func TestResolverRequestHandler_RequestTrieNodeNilResolver(t *testing.T) {
+func TestResolverRequestHandler_RequestTrieNodeFromPeerNilResolver(t *testing.T) {
 	t.Parallel()
 
 	localError := errors.New("test error")
@@ -1640,11 +1575,11 @@ func TestResolverRequestHandler_RequestTrieNodeNilResolver(t *testing.T) {
 		time.Millisecond,
 	)
 
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
+	rrh.RequestTrieNodeFromPeer("peer", []byte("hash"), "topic", 1)
 	assert.True(t, called)
 }
 
-func TestResolverRequestHandler_RequestTrieNodeNotAValidResolver(t *testing.T) {
+func TestResolverRequestHandler_RequestTrieNodeFromPeerNotAValidResolver(t *testing.T) {
 	t.Parallel()
 
 	called := false
@@ -1663,7 +1598,7 @@ func TestResolverRequestHandler_RequestTrieNodeNotAValidResolver(t *testing.T) {
 		time.Millisecond,
 	)
 
-	rrh.RequestTrieNode([]byte("hash"), "topic", 1)
+	rrh.RequestTrieNodeFromPeer("peer", []byte("hash"), "topic", 1)
 	assert.True(t, called)
 }
 
@@ -3258,4 +3193,52 @@ func TestResolverRequestHandler_RequestEquivalentProofByNonceCoalescing(t *testi
 		time.Sleep(20 * time.Millisecond)
 		require.Equal(t, int32(1), numSends.Load())
 	})
+}
+
+func TestResolverRequestHandler_RequestTrieNodeFromPeerShouldWork(t *testing.T) {
+	t.Parallel()
+
+	expectedPeer := core.PeerID("peer")
+	chRequested := make(chan struct{})
+	requesterMock := &dataRetrieverMocks.TrieNodeRequesterStub{
+		RequestDataFromReferenceAndChunkFromPeerCalled: func(hash []byte, chunkIndex uint32, peer core.PeerID) error {
+			assert.Equal(t, []byte("hash"), hash)
+			assert.Equal(t, uint32(1), chunkIndex)
+			assert.Equal(t, expectedPeer, peer)
+			chRequested <- struct{}{}
+			return nil
+		},
+	}
+	whiteListed := make([][]byte, 0)
+	whiteListHandler := &mock.WhiteListHandlerStub{
+		AddCalled: func(keys [][]byte) {
+			whiteListed = append(whiteListed, keys...)
+		},
+	}
+
+	rrh, _ := NewResolverRequestHandler(
+		&dataRetrieverMocks.RequestersFinderStub{
+			MetaChainRequesterCalled: func(baseTopic string) (dataRetriever.Requester, error) {
+				return requesterMock, nil
+			},
+		},
+		&mock.RequestedItemsHandlerStub{},
+		whiteListHandler,
+		1,
+		0,
+		time.Second,
+		time.Millisecond,
+	)
+
+	// targeted requests are not subject to the duplicate request suppression
+	for i := 0; i < 2; i++ {
+		rrh.RequestTrieNodeFromPeer(expectedPeer, []byte("hash"), "topic", 1)
+		select {
+		case <-chRequested:
+		case <-time.After(timeoutSendRequests):
+			assert.Fail(t, "timeout while waiting to call RequestTrieNodeFromPeer")
+		}
+	}
+	assert.Contains(t, whiteListed, []byte("hash"))
+	assert.Contains(t, whiteListed, rrh.CreateTrieNodeIdentifier([]byte("hash"), 1))
 }

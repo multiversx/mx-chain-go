@@ -19,6 +19,15 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data/scheduled"
 	dataTransaction "github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-core-go/marshal"
+	logger "github.com/multiversx/mx-chain-logger-go"
+	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+	vmcommonBuiltInFunctions "github.com/multiversx/mx-chain-vm-common-go/builtInFunctions"
+	"github.com/multiversx/mx-chain-vm-common-go/parsers"
+	datafield "github.com/multiversx/mx-chain-vm-common-go/parsers/dataField"
+	wasmConfig "github.com/multiversx/mx-chain-vm-go/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/common/enablers"
 	"github.com/multiversx/mx-chain-go/common/forking"
@@ -66,14 +75,6 @@ import (
 	"github.com/multiversx/mx-chain-go/testscommon/txDataBuilder"
 	"github.com/multiversx/mx-chain-go/txcache"
 	"github.com/multiversx/mx-chain-go/vm/systemSmartContracts/defaults"
-	logger "github.com/multiversx/mx-chain-logger-go"
-	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
-	vmcommonBuiltInFunctions "github.com/multiversx/mx-chain-vm-common-go/builtInFunctions"
-	"github.com/multiversx/mx-chain-vm-common-go/parsers"
-	datafield "github.com/multiversx/mx-chain-vm-common-go/parsers/dataField"
-	wasmConfig "github.com/multiversx/mx-chain-vm-go/config"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // EpochGuardianDelay is the test constant for the delay in epochs for the guardian feature
@@ -436,7 +437,7 @@ func CreateTxProcessorWithOneSCExecutorMockVM(
 			return vm, nil
 		}}
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pubkeyConv,
 		ShardCoordinator:    mock.NewMultiShardsCoordinatorMock(2),
@@ -582,8 +583,8 @@ func CreateVMAndBlockchainHookAndDataPool(
 	argsBuiltIn.AutomaticCrawlerAddresses = integrationTests.GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
 	builtInFuncFactory, _ := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
-	counter, _ := counters.NewUsageCounter(esdtTransferParser)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
+	counter, _ := counters.NewUsageCounter(esdtTransferParser, enableEpochsHandler)
 
 	datapool := dataRetrieverMock.NewPoolsHolderMock()
 	args := hooks.ArgBlockChainHook{
@@ -856,7 +857,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 
 	enableRoundsHandler, _ := enablers.NewEnableRoundsHandler(roundsConfig, roundNotifierInstance)
 
-	esdtTransferParser, _ := parsers.NewESDTTransferParser(integrationtests.TestMarshalizer)
+	esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(integrationtests.TestMarshalizer, enableEpochsHandler)
 	argsTxTypeHandler := coordinator.ArgNewTxTypeHandler{
 		PubkeyConverter:     pubkeyConv,
 		ShardCoordinator:    shardCoordinator,
@@ -998,6 +999,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		AddressLength:                       pubkeyConv.Len(),
 		Marshalizer:                         integrationtests.TestMarshalizer,
 		RelayedTransactionsV1V2DisableEpoch: enableEpochsHandler.GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 enableEpochsHandler,
 	})
 	if err != nil {
 		return nil, err
@@ -1011,6 +1013,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		Hasher:                 integrationtests.TestHasher,
 		DataFieldParser:        dataFieldParser,
 		BlockChainHook:         blockChainHook,
+		TxLogsProcessor:        logProc,
 	}
 
 	argsNewSCProcessor.VMOutputCacher = txSimulatorProcessorArgs.VMOutputCacher
@@ -1040,6 +1043,10 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 		ShardCoordinator:    shardCoordinator,
 		EnableEpochsHandler: argsNewSCProcessor.EnableEpochsHandler,
 		BlockChain:          chainHandler,
+	}
+	if shardCoordinator.SelfId() == core.MetachainShardId {
+		// This fixture shares user and validator accounts.
+		argsTransactionEvaluator.PeerAccounts = simulationAccountsDB
 	}
 	apiTransactionEvaluator, err := transactionEvaluator.NewAPITransactionEvaluator(argsTransactionEvaluator)
 	if err != nil {

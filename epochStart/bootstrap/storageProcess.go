@@ -396,8 +396,7 @@ func (sesb *storageEpochStartBootstrap) requestAndProcessFromStorage() (Paramete
 		}
 	}
 
-	consensusTopic := common.ConsensusTopic + sesb.shardCoordinator.CommunicationIdentifier(sesb.shardCoordinator.SelfId())
-	err = sesb.mainMessenger.CreateTopic(consensusTopic, true)
+	err = sesb.createConsensusTopic()
 	if err != nil {
 		return Parameters{}, err
 	}

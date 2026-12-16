@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/batch"
 	"github.com/multiversx/mx-chain-core-go/data/block"
 	rewardTxData "github.com/multiversx/mx-chain-core-go/data/rewardTx"
 	"github.com/multiversx/mx-chain-core-go/data/smartContractResult"
@@ -30,10 +33,13 @@ import (
 	"github.com/multiversx/mx-chain-go/process/txstatus"
 	"github.com/multiversx/mx-chain-go/sharding"
 	"github.com/multiversx/mx-chain-go/state"
+	"github.com/multiversx/mx-chain-go/storage"
 	"github.com/multiversx/mx-chain-go/txcache"
 )
 
 var log = logger.GetOrCreate("node/transactionAPI")
+
+const poolSnapshotTTL = 2 * time.Second
 
 type apiTransactionProcessor struct {
 	roundHandler                consensus.RoundHandler
@@ -56,6 +62,11 @@ type apiTransactionProcessor struct {
 	chainHandler                data.ChainHandler
 	txProcessor                 process.TransactionProcessor
 	roundExclusionHandler       common.RoundExclusionHandler
+	maxNumTxsInPoolResponse     uint32
+	maxBytesInPoolResponse      uint64
+	poolSnapshotTTL             time.Duration
+	mutPoolSnapshot             sync.Mutex
+	poolSnapshot                *common.TransactionsPoolAPIResponse
 }
 
 // NewAPITransactionProcessor will create a new instance of apiTransactionProcessor
@@ -114,6 +125,9 @@ func NewAPITransactionProcessor(args *ArgAPITransactionProcessor) (*apiTransacti
 		chainHandler:                args.ChainHandler,
 		txProcessor:                 args.TxProcessor,
 		roundExclusionHandler:       args.RoundExclusionHandler,
+		maxNumTxsInPoolResponse:     args.MaxNumTxsInPoolResponse,
+		maxBytesInPoolResponse:      args.MaxBytesInPoolResponse,
+		poolSnapshotTTL:             poolSnapshotTTL,
 	}, nil
 }
 
@@ -204,7 +218,7 @@ func (atp *apiTransactionProcessor) doGetTransaction(hash []byte, withResults bo
 		return txFromPool, nil
 	}
 
-	// no pool entry — just return storage/history result
+	// no pool entry - just return storage/history result
 	return atp.fetchFromStorageOrHistory(hash, withResults)
 }
 
@@ -262,23 +276,103 @@ func (atp *apiTransactionProcessor) populateComputedFieldIsRefund(tx *transactio
 
 // GetTransactionsPool will return a structure containing the transactions pool fields that is to be returned on API calls
 func (atp *apiTransactionProcessor) GetTransactionsPool(fields string) (*common.TransactionsPoolAPIResponse, error) {
-	transactions := &common.TransactionsPoolAPIResponse{}
+	snapshot := atp.getPoolSnapshot()
 	requestedFieldsHandler := newFieldsHandler(fields)
 
-	var err error
-	transactions.RegularTransactions, err = atp.getRegularTransactionsFromPool(requestedFieldsHandler)
-	if err != nil {
-		return nil, err
+	return &common.TransactionsPoolAPIResponse{
+		RegularTransactions:     selectTxsFields(snapshot.RegularTransactions, requestedFieldsHandler),
+		SmartContractResults:    selectTxsFields(snapshot.SmartContractResults, requestedFieldsHandler),
+		Rewards:                 selectTxsFields(snapshot.Rewards, requestedFieldsHandler),
+		NumRegularTransactions:  snapshot.NumRegularTransactions,
+		NumSmartContractResults: snapshot.NumSmartContractResults,
+		NumRewards:              snapshot.NumRewards,
+	}, nil
+}
+
+// getPoolSnapshot returns the pool with all fields, walked at most once per poolSnapshotTTL whatever fields are requested
+func (atp *apiTransactionProcessor) getPoolSnapshot() *common.TransactionsPoolAPIResponse {
+	atp.mutPoolSnapshot.Lock()
+	defer atp.mutPoolSnapshot.Unlock()
+
+	if atp.poolSnapshot != nil {
+		return atp.poolSnapshot
 	}
 
-	transactions.Rewards, err = atp.getRewardTransactionsFromPool(requestedFieldsHandler)
-	if err != nil {
-		return nil, err
+	snapshot := &common.TransactionsPoolAPIResponse{}
+	snapshot.RegularTransactions, snapshot.NumRegularTransactions = atp.getTxsFromPool(
+		atp.dataPool.Transactions(), transaction.TxTypeNormal)
+	snapshot.Rewards, snapshot.NumRewards = atp.getTxsFromPool(
+		atp.dataPool.RewardTransactions(), transaction.TxTypeReward)
+	snapshot.SmartContractResults, snapshot.NumSmartContractResults = atp.getTxsFromPool(
+		atp.dataPool.UnsignedTransactions(), transaction.TxTypeUnsigned)
+
+	atp.poolSnapshot = snapshot
+	time.AfterFunc(atp.poolSnapshotTTL, atp.releasePoolSnapshot)
+
+	return snapshot
+}
+
+func (atp *apiTransactionProcessor) releasePoolSnapshot() {
+	atp.mutPoolSnapshot.Lock()
+	atp.poolSnapshot = nil
+	atp.mutPoolSnapshot.Unlock()
+}
+
+func selectTxsFields(txs []common.Transaction, requestedFieldsHandler fieldsHandler) []common.Transaction {
+	selected := make([]common.Transaction, 0, len(txs))
+	for _, tx := range txs {
+		selected = append(selected, common.Transaction{TxFields: selectFields(tx.TxFields, requestedFieldsHandler)})
 	}
 
-	transactions.SmartContractResults = atp.getUnsignedTransactionsFromPool(requestedFieldsHandler)
+	return selected
+}
 
-	return transactions, nil
+func selectFields(fields map[string]interface{}, requestedFieldsHandler fieldsHandler) map[string]interface{} {
+	selected := make(map[string]interface{})
+	for field, value := range fields {
+		if requestedFieldsHandler.IsFieldSet(field) {
+			selected[field] = value
+		}
+	}
+
+	return selected
+}
+
+// getTxsFromPool returns, with all fields, at most maxNumTxsInPoolResponse transactions whose sizes add up to at most
+// maxBytesInPoolResponse (a limit of 0 disables it) and the total number of transactions in the given pool
+func (atp *apiTransactionProcessor) getTxsFromPool(
+	pool dataRetriever.ShardedDataCacherNotifier,
+	txType transaction.TxType,
+) ([]common.Transaction, uint64) {
+	txKeys := pool.Keys()
+	numTxsToReturn := len(txKeys)
+	if atp.maxNumTxsInPoolResponse > 0 && numTxsToReturn > int(atp.maxNumTxsInPoolResponse) {
+		numTxsToReturn = int(atp.maxNumTxsInPoolResponse)
+	}
+
+	txs := make([]common.Transaction, 0, numTxsToReturn)
+	numBytes := uint64(0)
+	for _, key := range txKeys {
+		if len(txs) == numTxsToReturn {
+			break
+		}
+
+		txObj, found := pool.SearchFirstData(key)
+		if !found {
+			continue
+		}
+		sizedTx, isSized := txObj.(sizedObject)
+		if isSized {
+			numBytes += uint64(sizedTx.Size())
+		}
+		if atp.maxBytesInPoolResponse > 0 && numBytes > atp.maxBytesInPoolResponse {
+			break
+		}
+
+		txs = append(txs, common.Transaction{TxFields: atp.getAllFieldsFromObj(txObj, txType, key)})
+	}
+
+	return txs, uint64(len(txKeys))
 }
 
 // GetTransactionsPoolForSender will return a structure containing the transactions for sender that is to be returned on API calls
@@ -380,7 +474,7 @@ func (atp *apiTransactionProcessor) GetVirtualNonce(address string) (*common.Vir
 	}, nil
 }
 
-func (atp *apiTransactionProcessor) extractRequestedTxInfoFromObj(txObj interface{}, txType transaction.TxType, txHash []byte, requestedFieldsHandler fieldsHandler) common.Transaction {
+func (atp *apiTransactionProcessor) getAllFieldsFromObj(txObj interface{}, txType transaction.TxType, txHash []byte) map[string]interface{} {
 	txResult := atp.getApiResultFromObj(txObj, txType)
 
 	wrappedTx := &txcache.WrappedTransaction{
@@ -388,60 +482,7 @@ func (atp *apiTransactionProcessor) extractRequestedTxInfoFromObj(txObj interfac
 		TxHash: txHash,
 	}
 
-	requestedTxInfo := atp.extractRequestedTxInfo(wrappedTx, requestedFieldsHandler, txType)
-
-	return requestedTxInfo
-}
-
-func (atp *apiTransactionProcessor) getRegularTransactionsFromPool(requestedFieldsHandler fieldsHandler) ([]common.Transaction, error) {
-	regularTxKeys := atp.dataPool.Transactions().Keys()
-	regularTxs := make([]common.Transaction, len(regularTxKeys))
-	for idx, key := range regularTxKeys {
-		txObj, found := atp.getRegularTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeNormal, key, requestedFieldsHandler)
-
-		regularTxs[idx] = tx
-	}
-
-	return regularTxs, nil
-}
-
-func (atp *apiTransactionProcessor) getRewardTransactionsFromPool(requestedFieldsHandler fieldsHandler) ([]common.Transaction, error) {
-	rewardTxKeys := atp.dataPool.RewardTransactions().Keys()
-	rewardTxs := make([]common.Transaction, len(rewardTxKeys))
-	for idx, key := range rewardTxKeys {
-		txObj, found := atp.getRewardTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeReward, key, requestedFieldsHandler)
-
-		rewardTxs[idx] = tx
-	}
-
-	return rewardTxs, nil
-}
-
-func (atp *apiTransactionProcessor) getUnsignedTransactionsFromPool(requestedFieldsHandler fieldsHandler) []common.Transaction {
-	unsignedTxKeys := atp.dataPool.UnsignedTransactions().Keys()
-	unsignedTxs := make([]common.Transaction, len(unsignedTxKeys))
-	for idx, key := range unsignedTxKeys {
-		txObj, found := atp.getUnsignedTxObjFromDataPool(key)
-		if !found {
-			continue
-		}
-
-		tx := atp.extractRequestedTxInfoFromObj(txObj, transaction.TxTypeUnsigned, key, requestedFieldsHandler)
-
-		unsignedTxs[idx] = tx
-	}
-
-	return unsignedTxs
+	return atp.getFieldGettersForTx(wrappedTx, txType)
 }
 
 func (atp *apiTransactionProcessor) extractRequestedTxInfo(
@@ -450,17 +491,10 @@ func (atp *apiTransactionProcessor) extractRequestedTxInfo(
 	txType transaction.TxType,
 ) common.Transaction {
 	fieldGetters := atp.getFieldGettersForTx(wrappedTx, txType)
-	tx := common.Transaction{
-		TxFields: make(map[string]interface{}),
-	}
 
-	for field, value := range fieldGetters {
-		if requestedFieldsHandler.IsFieldSet(field) {
-			tx.TxFields[field] = value
-		}
+	return common.Transaction{
+		TxFields: selectFields(fieldGetters, requestedFieldsHandler),
 	}
-
-	return tx
 }
 
 func (atp *apiTransactionProcessor) getFieldGettersForTx(
@@ -759,7 +793,7 @@ func (atp *apiTransactionProcessor) computeTimestampsForRound(round uint64) (int
 	return timestampSec, timestampMs
 }
 
-func (atp *apiTransactionProcessor) checkExecutionResultAndTx(miniblockMetadata *dblookupext.MiniblockMetadata) (bool, error) {
+func (atp *apiTransactionProcessor) checkExecutionResultAndTx(txHash []byte, miniblockMetadata *dblookupext.MiniblockMetadata) (bool, error) {
 	isSupernovaEnabled := atp.enableRoundsHandler.IsFlagEnabledInRound(common.SupernovaRoundFlag, miniblockMetadata.Round)
 	if !isSupernovaEnabled {
 		return true, nil
@@ -780,32 +814,83 @@ func (atp *apiTransactionProcessor) checkExecutionResultAndTx(miniblockMetadata 
 		// we cannot have unexecutable txs on metachain
 		return true, nil
 	}
-	mbHeaders, err := atp.getMbHeadersFromExecutionResultBytes(executionResultsBytes)
+	executionResult, err := atp.getExecutionResultFromBytes(executionResultsBytes)
 	if err != nil {
 		return false, err
 	}
 
 	// check if the transaction miniblock metadata has a mb header on execution result
 	// if yes - the transaction was executed
-	// if no  - the transaction was proposed but not executed
-	currentTxIsExecuted := false
-	for _, mbHeader := range mbHeaders {
+	// if no  - the transaction was proposed but not executed, unless it was settled through receipts
+	for _, mbHeader := range executionResult.GetMiniBlockHeaders() {
 		if bytes.Equal(mbHeader.Hash, miniblockMetadata.MiniblockHash) {
-			currentTxIsExecuted = true
-			break
+			return true, nil
 		}
 	}
-	return currentTxIsExecuted, nil
+
+	return atp.isTxSettledThroughReceipts(txHash, executionResult)
 }
 
-func (atp *apiTransactionProcessor) getMbHeadersFromExecutionResultBytes(executionResultBytes []byte) ([]block.MiniBlockHeader, error) {
-	executResult := &block.ExecutionResult{}
-	err := atp.marshalizer.Unmarshal(executResult, executionResultBytes)
+// isTxSettledThroughReceipts checks whether the transaction is part of a receipt of the block, that is of an
+// intra-shard miniblock created and settled during the execution of the block (for example, an in-shard refund).
+// Such miniblocks are not part of the execution result's miniblock headers, but their transactions were settled
+// during the execution of the parent transaction, so they must not be reported as not executed.
+func (atp *apiTransactionProcessor) isTxSettledThroughReceipts(txHash []byte, executionResult *block.ExecutionResult) (bool, error) {
+	receiptsHash := executionResult.GetReceiptsHash()
+	if len(receiptsHash) == 0 {
+		return false, nil
+	}
+
+	receiptsStorer, err := atp.storageService.GetStorer(dataRetriever.ReceiptsUnit)
+	if err != nil {
+		log.Debug("isTxSettledThroughReceipts(): cannot get the receipts storer", "error", err.Error())
+		return false, nil
+	}
+
+	receiptsBytes, err := receiptsStorer.GetFromEpoch(receiptsHash, executionResult.GetHeaderEpoch())
+	if err != nil {
+		if storage.IsNotFoundInStorageErr(err) {
+			return false, nil
+		}
+
+		return false, err
+	}
+
+	if len(receiptsBytes) == 0 {
+		return false, nil
+	}
+
+	receiptsBatch := &batch.Batch{}
+	err = atp.marshalizer.Unmarshal(receiptsBatch, receiptsBytes)
+	if err != nil {
+		return false, err
+	}
+
+	for _, miniBlockBytes := range receiptsBatch.Data {
+		miniBlock := &block.MiniBlock{}
+		err = atp.marshalizer.Unmarshal(miniBlock, miniBlockBytes)
+		if err != nil {
+			return false, err
+		}
+
+		for _, txHashInMiniBlock := range miniBlock.TxHashes {
+			if bytes.Equal(txHashInMiniBlock, txHash) {
+				return true, nil
+			}
+		}
+	}
+
+	return false, nil
+}
+
+func (atp *apiTransactionProcessor) getExecutionResultFromBytes(executionResultBytes []byte) (*block.ExecutionResult, error) {
+	executionResult := &block.ExecutionResult{}
+	err := atp.marshalizer.Unmarshal(executionResult, executionResultBytes)
 	if err != nil {
 		return nil, err
 	}
 
-	return executResult.GetMiniBlockHeaders(), nil
+	return executionResult, nil
 }
 
 func (atp *apiTransactionProcessor) lookupHistoricalTransaction(hash []byte, withResults bool) (*transaction.ApiTransactionResult, error) {
@@ -818,7 +903,7 @@ func (atp *apiTransactionProcessor) lookupHistoricalTransaction(hash []byte, wit
 		return nil, ErrTransactionNotFound
 	}
 
-	isExecuted, err := atp.checkExecutionResultAndTx(miniblockMetadata)
+	isExecuted, err := atp.checkExecutionResultAndTx(hash, miniblockMetadata)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", ErrTransactionNotFound.Error(), err)
 	}

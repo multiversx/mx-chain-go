@@ -3,6 +3,7 @@ package txcache
 import (
 	"bytes"
 	"math/big"
+	"sync/atomic"
 	"time"
 
 	"github.com/multiversx/mx-chain-core-go/data"
@@ -27,6 +28,13 @@ type WrappedTransaction struct {
 	PricePerUnit     uint64
 	TransferredValue *big.Int
 	FeePayer         []byte
+
+	// number of tracked (proposed, not yet executed) blocks containing this exact transaction
+	trackedCount atomic.Int32
+}
+
+func (wrappedTx *WrappedTransaction) isTracked() bool {
+	return wrappedTx.trackedCount.Load() > 0
 }
 
 // precomputeFields computes (and caches) the (average) price per gas unit.

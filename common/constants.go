@@ -833,6 +833,12 @@ const (
 	// MetricAttributeExtraGasUsageEnableEpoch represents the epoch when attributes are using extra gas usage fees
 	MetricAttributeExtraGasUsageEnableEpoch = "erd_attribute_extra_gasusage_enable_epoch"
 
+	// MetricFixCorrectSmallIntAndGasLimitsEnableEpoch represents the epoch when the fix for signed small int encoding and gas loopholes is enabled
+	MetricFixCorrectSmallIntAndGasLimitsEnableEpoch = "erd_fix_correct_small_int_and_gas_limits_enable_epoch"
+
+	// MetricOutputRollbackOnDestContextEnableEpoch represents the epoch when output state rollback on failed destination context calls is enabled
+	MetricOutputRollbackOnDestContextEnableEpoch = "erd_output_rollback_on_dest_context_enable_epoch"
+
 	// MetricTailInflationEnableEpoch represents the epoch when tail inflation is enabled
 	MetricTailInflationEnableEpoch = "erd_tail_inflation_enable_epoch"
 
@@ -1348,6 +1354,7 @@ const (
 	AndromedaFlag                                       core.EnableEpochFlag = "AndromedaFlag"
 	SupernovaFlag                                       core.EnableEpochFlag = "SupernovaFlag"
 	FixEpochChangeProposedCurrentEpochFlag              core.EnableEpochFlag = "FixEpochChangeProposedCurrentEpochFlag"
+	FixDataTrieLeafValidationFlag                       core.EnableEpochFlag = "FixDataTrieLeafValidationFlag"
 	CheckBuiltInCallOnTransferValueAndFailExecutionFlag core.EnableEpochFlag = "CheckBuiltInCallOnTransferValueAndFailExecutionFlag"
 	MaskInternalDependenciesErrorsFlag                  core.EnableEpochFlag = "MaskInternalDependenciesErrorsFlag"
 	FixBackTransferOPCODEFlag                           core.EnableEpochFlag = "FixBackTransferOPCODEFlag"
@@ -1359,6 +1366,20 @@ const (
 	FullShardDataValidationFlag                         core.EnableEpochFlag = "FullShardDataValidationFlag"
 	ConsumedGasInEconomicsFlag                          core.EnableEpochFlag = "ConsumedGasInEconomicsFlag"
 	AttributeExtraGasUsageFlag                          core.EnableEpochFlag = "AttributeExtraGasUsageFlag"
+	RequireDelegationOwnerFundsFlag                     core.EnableEpochFlag = "RequireDelegationOwnerFundsFlag"
+	FixCorrectSmallIntAndGasLimitsFlag                  core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
+	OutputRollbackOnDestContextFlag                     core.EnableEpochFlag = "OutputRollbackOnDestContextFlag"
+	// VMHardeningV1Flag activates the VM hardening v1
+	VMHardeningV1Flag core.EnableEpochFlag = "VMHardeningV1Flag"
+	// FixRawHooksCopyGasLimitsFlag is the vm-common name of VMHardeningV1Flag
+	// TODO: remove it once vm-common uses VMHardeningV1Flag
+	FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+	// FixSystemSCsResourceLimitsFlag activates resource caps, dynamic gas scaling, and cooldown fixes in system smart contracts
+	FixSystemSCsResourceLimitsFlag            core.EnableEpochFlag = "FixSystemSCsResourceLimitsFlag"
+	KeepReturnDataOnAsyncTransferCallbackFlag core.EnableEpochFlag = "KeepReturnDataOnAsyncTransferCallbackFlag"
+	// FixAsyncCallbackReturnDataFlag activates delivery of return data to cross-shard ESDT async transfer callbacks on success
+	FixAsyncCallbackReturnDataFlag     core.EnableEpochFlag = "FixAsyncCallbackReturnDataFlag"
+	RelayedTransactionsV3FixChecksFlag core.EnableEpochFlag = "RelayedTransactionsV3FixChecksFlag"
 	// all new flags must be added to createAllFlagsMap method, as part of enableEpochsHandler allFlagsDefined
 )
 

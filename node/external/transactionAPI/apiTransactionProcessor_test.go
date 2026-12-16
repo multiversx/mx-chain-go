@@ -8,11 +8,14 @@ import (
 	"math"
 	"math/big"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/pubkeyConverter"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/batch"
 	"github.com/multiversx/mx-chain-core-go/data/block"
 	"github.com/multiversx/mx-chain-core-go/data/rewardTx"
 	"github.com/multiversx/mx-chain-core-go/data/smartContractResult"
@@ -682,6 +685,134 @@ func TestNode_GetTransactionCheckExecutionResults(t *testing.T) {
 		require.Equal(t, transaction.TxStatusNotExecutable, apiTx.Status)
 	})
 
+	t.Run("get transaction by hash, transaction settled through receipts", func(t *testing.T) {
+		txHashBytes := []byte("txHash")
+		txHash := hex.EncodeToString(txHashBytes)
+		receiptsHash := []byte("receiptsHash")
+
+		tests := []struct {
+			name               string
+			txHashesInReceipts [][]byte
+			receiptsStorerErr  error
+			receiptsErr        error
+			expectedStatus     transaction.TxStatus
+		}{
+			{
+				name:               "transaction is part of the receipts",
+				txHashesInReceipts: [][]byte{txHashBytes},
+				expectedStatus:     transaction.TxStatusSuccess,
+			},
+			{
+				name:               "transaction is not part of the receipts",
+				txHashesInReceipts: [][]byte{[]byte("otherTxHash")},
+				expectedStatus:     transaction.TxStatusNotExecutable,
+			},
+			{
+				name:           "receipts are not available",
+				receiptsErr:    storage.ErrKeyNotFound,
+				expectedStatus: transaction.TxStatusNotExecutable,
+			},
+			{
+				name:              "receipts storer is not available",
+				receiptsStorerErr: storage.ErrKeyNotFound,
+				expectedStatus:    transaction.TxStatusNotExecutable,
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				marshalizer := &mock.MarshalizerFake{}
+				tx := &transaction.Transaction{Nonce: 7, SndAddr: []byte("alice"), RcvAddr: []byte("bob")}
+				executionResult := &block.ExecutionResult{
+					BaseExecutionResult: &block.BaseExecutionResult{},
+					ReceiptsHash:        receiptsHash,
+				}
+				receiptsBytes := createTestReceiptsHolderBytes(t, marshalizer, tt.txHashesInReceipts)
+
+				chainStorer := &storageStubs.ChainStorerStub{
+					GetStorerCalled: func(unitType dataRetriever.UnitType) (storage.Storer, error) {
+						switch unitType {
+						case dataRetriever.TransactionUnit:
+							return &storageStubs.StorerStub{
+								GetFromEpochCalled: func(key []byte, epoch uint32) ([]byte, error) {
+									return marshalizer.Marshal(tx)
+								},
+							}, nil
+						case dataRetriever.ExecutionResultsUnit:
+							return &storageStubs.StorerStub{
+								GetFromEpochCalled: func(key []byte, epoch uint32) ([]byte, error) {
+									return marshalizer.Marshal(executionResult)
+								},
+							}, nil
+						case dataRetriever.ReceiptsUnit:
+							if tt.receiptsStorerErr != nil {
+								return nil, tt.receiptsStorerErr
+							}
+
+							return &storageStubs.StorerStub{
+								GetFromEpochCalled: func(key []byte, epoch uint32) ([]byte, error) {
+									if tt.receiptsErr != nil {
+										return nil, tt.receiptsErr
+									}
+
+									return receiptsBytes, nil
+								},
+							}, nil
+						default:
+							return nil, storage.ErrKeyNotFound
+						}
+					},
+				}
+
+				historyRepo := &dblookupextMock.HistoryRepositoryStub{
+					GetMiniblockMetadataByTxHashCalled: func(hash []byte) (*dblookupext.MiniblockMetadata, error) {
+						return &dblookupext.MiniblockMetadata{
+							MiniblockHash: []byte("proposedMBHash"),
+							Round:         100,
+						}, nil
+					},
+					GetEventsHashesByTxHashCalled: func(hash []byte, epoch uint32) (*dblookupext.ResultsHashesByTxHash, error) {
+						return nil, dblookupext.ErrNotFoundInStorage
+					},
+				}
+
+				args := &ArgAPITransactionProcessor{
+					RoundHandler:             &mock.RoundHandlerMock{},
+					Marshalizer:              marshalizer,
+					AddressPubKeyConverter:   &testscommon.PubkeyConverterMock{},
+					ShardCoordinator:         &mock.ShardCoordinatorMock{},
+					HistoryRepository:        historyRepo,
+					StorageService:           chainStorer,
+					DataPool:                 dataRetrieverMock.NewPoolsHolderMock(),
+					Uint64ByteSliceConverter: mock.NewNonceHashConverterMock(),
+					FeeComputer:              &testscommon.FeeComputerStub{},
+					TxTypeHandler:            &testscommon.TxTypeHandlerMock{},
+					LogsFacade:               &testscommon.LogsFacadeStub{},
+					DataFieldParser: &testscommon.DataFieldParserStub{
+						ParseCalled: func(dataField []byte, sender, receiver []byte, _ uint32, _ uint32) *datafield.ResponseParseData {
+							return &datafield.ResponseParseData{}
+						},
+					},
+					TxMarshaller:        &marshallerMock.MarshalizerMock{},
+					EnableEpochsHandler: enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+					EnableRoundsHandler: &testscommon.EnableRoundsHandlerStub{
+						IsFlagEnabledInRoundCalled: func(flag common.EnableRoundFlag, round uint64) bool {
+							return true
+						},
+					},
+					TxVersionChecker:      &testscommon.TxVersionCheckerStub{},
+					ChainHandler:          &testscommon.ChainHandlerMock{},
+					TxProcessor:           &testscommon.TxProcessorMock{},
+					RoundExclusionHandler: createEmptyRoundExclusionHandler(),
+				}
+				apiTransactionProc, _ := NewAPITransactionProcessor(args)
+
+				apiTx, err := apiTransactionProc.GetTransaction(txHash, true)
+				require.Nil(t, err)
+				require.Equal(t, tt.expectedStatus, apiTx.Status)
+			})
+		}
+	})
+
 	t.Run("get transaction by hash, transaction is execution", func(t *testing.T) {
 		marshalizer := &mock.MarshalizerFake{}
 		txHash := hex.EncodeToString([]byte("txHash"))
@@ -1139,6 +1270,240 @@ func TestApiTransactionProcessor_GetTransactionsPool(t *testing.T) {
 		},
 	}
 	require.Equal(t, rewardTxs, res.Rewards)
+	require.Equal(t, uint64(2), res.NumRegularTransactions)
+	require.Equal(t, uint64(1), res.NumSmartContractResults)
+	require.Equal(t, uint64(1), res.NumRewards)
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolShouldLimitTheNumberOfReturnedTxs(t *testing.T) {
+	t.Parallel()
+
+	txHashes := [][]byte{[]byte("txHash0"), []byte("txHash1"), []byte("txHash2")}
+	args := createMockArgAPITransactionProcessor()
+	args.MaxNumTxsInPoolResponse = 2
+	args.DataPool = &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return txHashes
+				},
+				SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+					if string(key) == "txHash1" {
+						return nil, false
+					}
+					return createTx(key, "alice", 1).Tx, true
+				},
+			}
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return txHashes
+				},
+				SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+					return &smartContractResult.SmartContractResult{}, true
+				},
+			}
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return &testscommon.ShardedDataStub{
+				KeysCalled: func() [][]byte {
+					return [][]byte{}
+				},
+			}
+		},
+	}
+	atp, err := NewAPITransactionProcessor(args)
+	require.NoError(t, err)
+
+	res, err := atp.GetTransactionsPool("")
+	require.NoError(t, err)
+
+	// txHash1 is missing from the pool, so the 2 returned regular txs are txHash0 and txHash2
+	require.Equal(t, []common.Transaction{
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[0])}},
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[2])}},
+	}, res.RegularTransactions)
+	require.Equal(t, uint64(3), res.NumRegularTransactions)
+
+	require.Len(t, res.SmartContractResults, 2)
+	require.Equal(t, uint64(3), res.NumSmartContractResults)
+
+	require.Empty(t, res.Rewards)
+	require.Equal(t, uint64(0), res.NumRewards)
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolShouldLimitTheSizeOfReturnedTxs(t *testing.T) {
+	t.Parallel()
+
+	txHashes := [][]byte{[]byte("txHash0"), []byte("txHash1"), []byte("txHash2")}
+	txs := make(map[string]*transaction.Transaction)
+	for i, hash := range txHashes {
+		tx := createTx(hash, "alice", uint64(i)).Tx.(*transaction.Transaction)
+		tx.Data = bytes.Repeat([]byte{'a'}, 100*(i+1))
+		txs[string(hash)] = tx
+	}
+	scr := &smartContractResult.SmartContractResult{Data: bytes.Repeat([]byte{'b'}, 150)}
+	reward := &rewardTx.RewardTx{Value: big.NewInt(10), RcvAddr: []byte("bob")}
+	poolOf := func(obj func(key []byte) interface{}) dataRetriever.ShardedDataCacherNotifier {
+		return &testscommon.ShardedDataStub{
+			KeysCalled: func() [][]byte {
+				return txHashes
+			},
+			SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+				return obj(key), true
+			},
+		}
+	}
+
+	args := createMockArgAPITransactionProcessor()
+	args.MaxBytesInPoolResponse = uint64(txs["txHash0"].Size() + txs["txHash1"].Size())
+	args.DataPool = &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(key []byte) interface{} { return txs[string(key)] })
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(_ []byte) interface{} { return scr })
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return poolOf(func(_ []byte) interface{} { return reward })
+		},
+	}
+	atp, err := NewAPITransactionProcessor(args)
+	require.NoError(t, err)
+
+	res, err := atp.GetTransactionsPool("")
+	require.NoError(t, err)
+	require.Equal(t, []common.Transaction{
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[0])}},
+		{TxFields: map[string]interface{}{"hash": hex.EncodeToString(txHashes[1])}},
+	}, res.RegularTransactions)
+	require.Equal(t, uint64(3), res.NumRegularTransactions)
+	require.Len(t, res.SmartContractResults, int(args.MaxBytesInPoolResponse)/scr.Size())
+	require.Less(t, len(res.SmartContractResults), len(txHashes))
+	require.Equal(t, uint64(3), res.NumSmartContractResults)
+	require.Len(t, res.Rewards, 3)
+	require.Equal(t, uint64(3), res.NumRewards)
+}
+
+type poolForSnapshotTests struct {
+	numWalks atomic.Int32
+	keys     map[transaction.TxType][][]byte
+	objs     map[string]interface{}
+}
+
+func newPoolForSnapshotTests() *poolForSnapshotTests {
+	guardedTx := &transaction.Transaction{Nonce: 1, SndAddr: []byte("alice"), RcvAddr: []byte("bob"), Value: big.NewInt(1),
+		Data: []byte("data"), Signature: []byte("sig"), GuardianAddr: []byte("guardian"), GuardianSignature: []byte("gsig")}
+	relayedTx := &transaction.Transaction{Nonce: 2, SndAddr: []byte("alice"), RcvAddr: []byte("carol"), Value: big.NewInt(2),
+		Signature: []byte("sig"), RelayerAddr: []byte("relayer"), RelayerSignature: []byte("rsig")}
+
+	return &poolForSnapshotTests{
+		keys: map[transaction.TxType][][]byte{
+			transaction.TxTypeNormal:   {[]byte("tx0"), []byte("tx1")},
+			transaction.TxTypeUnsigned: {[]byte("scr0")},
+			transaction.TxTypeReward:   {[]byte("reward0")},
+		},
+		objs: map[string]interface{}{
+			"tx0":     guardedTx,
+			"tx1":     relayedTx,
+			"scr0":    &smartContractResult.SmartContractResult{Nonce: 3, SndAddr: []byte("dave"), RcvAddr: []byte("erin"), Value: big.NewInt(3)},
+			"reward0": &rewardTx.RewardTx{Value: big.NewInt(4), RcvAddr: []byte("frank")},
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) category(txType transaction.TxType) dataRetriever.ShardedDataCacherNotifier {
+	return &testscommon.ShardedDataStub{
+		KeysCalled: func() [][]byte {
+			pool.numWalks.Add(1)
+			return pool.keys[txType]
+		},
+		SearchFirstDataCalled: func(key []byte) (value interface{}, ok bool) {
+			obj, found := pool.objs[string(key)]
+			return obj, found
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) holder() dataRetriever.PoolsHolder {
+	return &dataRetrieverMock.PoolsHolderStub{
+		TransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeNormal)
+		},
+		UnsignedTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeUnsigned)
+		},
+		RewardTransactionsCalled: func() dataRetriever.ShardedDataCacherNotifier {
+			return pool.category(transaction.TxTypeReward)
+		},
+	}
+}
+
+func (pool *poolForSnapshotTests) args() *ArgAPITransactionProcessor {
+	args := createMockArgAPITransactionProcessor()
+	args.DataPool = pool.holder()
+	args.ShardCoordinator = &processMocks.ShardCoordinatorStub{}
+
+	return args
+}
+
+func (pool *poolForSnapshotTests) extract(atp *apiTransactionProcessor, txType transaction.TxType, fields string) []common.Transaction {
+	txs := make([]common.Transaction, 0, len(pool.keys[txType]))
+	for _, key := range pool.keys[txType] {
+		wrappedTx := &txcache.WrappedTransaction{Tx: atp.getApiResultFromObj(pool.objs[string(key)], txType).Tx, TxHash: key}
+		txs = append(txs, atp.extractRequestedTxInfo(wrappedTx, newFieldsHandler(fields), txType))
+	}
+
+	return txs
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolWalksThePoolOncePerSnapshot(t *testing.T) {
+	t.Parallel()
+
+	pool := newPoolForSnapshotTests()
+	atp, err := NewAPITransactionProcessor(pool.args())
+	require.NoError(t, err)
+	atp.poolSnapshotTTL = time.Hour
+
+	for _, fields := range []string{"", "sender", "*", "hash,guardian,relayer,data", "SENDER,Nonce"} {
+		res, errGet := atp.GetTransactionsPool(fields)
+		require.NoError(t, errGet)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeNormal, fields), res.RegularTransactions, fields)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeUnsigned, fields), res.SmartContractResults, fields)
+		require.Equal(t, pool.extract(atp, transaction.TxTypeReward, fields), res.Rewards, fields)
+		require.Equal(t, uint64(2), res.NumRegularTransactions)
+		require.Equal(t, uint64(1), res.NumSmartContractResults)
+		require.Equal(t, uint64(1), res.NumRewards)
+	}
+	require.Equal(t, int32(3), pool.numWalks.Load())
+
+	res, _ := atp.GetTransactionsPool("*")
+	delete(res.RegularTransactions[0].TxFields, "sender")
+	res, _ = atp.GetTransactionsPool("*")
+	require.Contains(t, res.RegularTransactions[0].TxFields, "sender", "a response must not share its fields with the snapshot")
+}
+
+func TestApiTransactionProcessor_GetTransactionsPoolSnapshotExpires(t *testing.T) {
+	t.Parallel()
+
+	pool := newPoolForSnapshotTests()
+	atp, err := NewAPITransactionProcessor(pool.args())
+	require.NoError(t, err)
+	atp.poolSnapshotTTL = 50 * time.Millisecond
+
+	_, _ = atp.GetTransactionsPool("")
+	require.Eventually(t, func() bool {
+		atp.mutPoolSnapshot.Lock()
+		defer atp.mutPoolSnapshot.Unlock()
+		return atp.poolSnapshot == nil
+	}, 5*time.Second, 10*time.Millisecond, "an expired snapshot must not stay in memory")
+
+	pool.objs["tx0"] = &transaction.Transaction{Nonce: 7, SndAddr: []byte("alice")}
+	res, err := atp.GetTransactionsPool("nonce")
+	require.NoError(t, err)
+	require.Equal(t, uint64(7), res.RegularTransactions[0].TxFields["nonce"])
+	require.Equal(t, int32(6), pool.numWalks.Load())
 }
 
 func createTx(hash []byte, sender string, nonce uint64) *txcache.WrappedTransaction {
@@ -2540,4 +2905,89 @@ func TestApiTransactionProcessor_GetSCRsByTxHashRoundExclusion(t *testing.T) {
 		require.Nil(t, err)
 		require.Len(t, scrs, 1)
 	})
+}
+
+func TestApiTransactionProcessor_isTxSettledThroughReceipts(t *testing.T) {
+	marshaller := &marshal.GogoProtoMarshalizer{}
+	marshalObject := func(value interface{}) []byte {
+		data, err := marshaller.Marshal(value)
+		require.NoError(t, err)
+		return data
+	}
+	txHash := []byte("txHash")
+	matchingMiniBlock := marshalObject(&block.MiniBlock{TxHashes: [][]byte{txHash}})
+	otherMiniBlock := marshalObject(&block.MiniBlock{TxHashes: [][]byte{[]byte("otherTxHash")}})
+	malformed := []byte{0xff}
+	executionResult := &block.ExecutionResult{
+		BaseExecutionResult: &block.BaseExecutionResult{HeaderEpoch: 42},
+		ReceiptsHash:        []byte("receiptsHash"),
+	}
+
+	tests := []struct {
+		name          string
+		receiptsBytes []byte
+		expectedMatch bool
+		expectedError bool
+	}{
+		{name: "empty receipts"},
+		{name: "malformed batch", receiptsBytes: malformed, expectedError: true},
+		{
+			name:          "malformed miniblock before a match",
+			receiptsBytes: marshalObject(&batch.Batch{Data: [][]byte{malformed, matchingMiniBlock}}),
+			expectedError: true,
+		},
+		{
+			name:          "first miniblock matches without decoding the rest",
+			receiptsBytes: marshalObject(&batch.Batch{Data: [][]byte{matchingMiniBlock, malformed}}),
+			expectedMatch: true,
+		},
+		{
+			name:          "later miniblock matches without decoding the rest",
+			receiptsBytes: marshalObject(&batch.Batch{Data: [][]byte{otherMiniBlock, matchingMiniBlock, malformed}}),
+			expectedMatch: true,
+		},
+		{
+			name:          "no matching miniblock",
+			receiptsBytes: marshalObject(&batch.Batch{Data: [][]byte{otherMiniBlock, otherMiniBlock}}),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			processor := &apiTransactionProcessor{
+				marshalizer: marshaller,
+				storageService: &storageStubs.ChainStorerStub{
+					GetStorerCalled: func(unitType dataRetriever.UnitType) (storage.Storer, error) {
+						require.Equal(t, dataRetriever.ReceiptsUnit, unitType)
+						return &storageStubs.StorerStub{
+							GetFromEpochCalled: func(key []byte, epoch uint32) ([]byte, error) {
+								require.Equal(t, executionResult.ReceiptsHash, key)
+								require.Equal(t, uint32(42), epoch)
+								return tt.receiptsBytes, nil
+							},
+						}, nil
+					},
+				},
+			}
+			found, err := processor.isTxSettledThroughReceipts(txHash, executionResult)
+			require.Equal(t, tt.expectedMatch, found)
+			if tt.expectedError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func createTestReceiptsHolderBytes(t *testing.T, marshaller marshal.Marshalizer, txHashes [][]byte) []byte {
+	receiptsMiniBlockBytes, err := marshaller.Marshal(&block.MiniBlock{
+		Type:     block.SmartContractResultBlock,
+		TxHashes: txHashes,
+	})
+	require.Nil(t, err)
+
+	receiptsBytes, err := marshaller.Marshal(&batch.Batch{Data: [][]byte{receiptsMiniBlockBytes}})
+	require.Nil(t, err)
+
+	return receiptsBytes
 }

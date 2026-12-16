@@ -1,6 +1,7 @@
 package requesters
 
 import (
+	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/batch"
 	"github.com/multiversx/mx-chain-go/dataRetriever"
 )
@@ -41,21 +42,16 @@ func (requester *trieNodeRequester) RequestDataFromHashArrayForRecovery(hashes [
 	}, hashes)
 }
 
-func (requester *trieNodeRequester) RequestDataFromReferenceAndChunkForRecovery(hash []byte, chunkIndex uint32) error {
-	return requester.SendOnRequestTopicIncludingMainPeers(&dataRetriever.RequestData{
-		Type: dataRetriever.HashType, Value: hash, ChunkIndex: chunkIndex,
-	}, [][]byte{hash})
-}
-
-// RequestDataFromReferenceAndChunk requests a trie node's chunk by specifying the reference and the chunk index
-func (requester *trieNodeRequester) RequestDataFromReferenceAndChunk(hash []byte, chunkIndex uint32) error {
-	return requester.SendOnRequestTopic(
+// RequestDataFromReferenceAndChunkFromPeer requests a trie node's chunk only from the given peer
+func (requester *trieNodeRequester) RequestDataFromReferenceAndChunkFromPeer(hash []byte, chunkIndex uint32, peer core.PeerID) error {
+	return requester.SendOnRequestTopicToPeer(
 		&dataRetriever.RequestData{
 			Type:       dataRetriever.HashType,
 			Value:      hash,
 			ChunkIndex: chunkIndex,
 		},
 		[][]byte{hash},
+		peer,
 	)
 }
 

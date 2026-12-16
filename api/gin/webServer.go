@@ -27,12 +27,14 @@ var log = logger.GetOrCreate("api/gin")
 
 const prometheusMetricsRoute = "/debug/metrics/prometheus"
 const readHeaderTimeout = 10 * time.Second
+const readRequestTimeout = 10 * time.Second
 
 // ArgsNewWebServer holds the arguments needed to create a new instance of webServer
 type ArgsNewWebServer struct {
 	Facade          shared.FacadeHandler
 	ApiConfig       config.ApiRoutesConfig
 	AntiFloodConfig config.WebServerAntifloodConfig
+	TrieOperations  config.TrieOperationsConfig
 }
 
 type webServer struct {
@@ -40,6 +42,7 @@ type webServer struct {
 	facade          shared.FacadeHandler
 	apiConfig       config.ApiRoutesConfig
 	antiFloodConfig config.WebServerAntifloodConfig
+	trieOperations  config.TrieOperationsConfig
 	httpServer      shared.HttpServerCloser
 	groups          map[string]shared.GroupHandler
 	cancelFunc      func()
@@ -55,6 +58,7 @@ func NewGinWebServerHandler(args ArgsNewWebServer) (*webServer, error) {
 	return &webServer{
 		facade:          args.Facade,
 		antiFloodConfig: args.AntiFloodConfig,
+		trieOperations:  args.TrieOperations,
 		apiConfig:       args.ApiConfig,
 	}, nil
 }
@@ -132,6 +136,8 @@ func (ws *webServer) StartHttpServer() error {
 		Addr:              ws.facade.RestApiInterface(),
 		Handler:           engine,
 		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readRequestTimeout,
+		IdleTimeout:       readHeaderTimeout,
 	}
 	log.Debug("creating gin web sever", "interface", ws.facade.RestApiInterface())
 	ws.httpServer, err = NewHttpServer(server)
@@ -198,7 +204,13 @@ func (ws *webServer) createGroups() error {
 	}
 	groupsMap["proof"] = proofGroup
 
-	transactionGroup, err := groups.NewTransactionGroup(ws.facade)
+	transactionGroup, err := groups.NewTransactionGroup(
+		ws.facade,
+		groups.SendMultipleLimits{
+			MaxTransactions: ws.antiFloodConfig.MaxTransactionsPerSendMultiple,
+			MaxBodyBytes:    ws.antiFloodConfig.MaxSendMultipleBodyBytes,
+		},
+	)
 	if err != nil {
 		return err
 	}
@@ -244,11 +256,7 @@ func (ws *webServer) registerRoutes(ginRouter *gin.Engine) {
 
 func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, error) {
 	middlewares := make([]shared.MiddlewareProcessor, 0)
-
-	if ws.apiConfig.Logging.LoggingEnabled {
-		responseLoggerMiddleware := middleware.NewResponseLoggerMiddleware(time.Duration(ws.apiConfig.Logging.ThresholdInMicroSeconds) * time.Microsecond)
-		middlewares = append(middlewares, responseLoggerMiddleware)
-	}
+	middlewares = append(middlewares, middleware.NewTrieOperationsTransport(ws.trieOperations))
 
 	if ws.antiFloodConfig.WebServerAntifloodEnabled {
 		sourceLimiter, err := middleware.NewSourceThrottler(ws.antiFloodConfig.SameSourceRequests)
@@ -262,13 +270,32 @@ func (ws *webServer) createMiddlewareLimiters() ([]shared.MiddlewareProcessor, e
 		go ws.sourceLimiterReset(ctx, sourceLimiter)
 
 		middlewares = append(middlewares, sourceLimiter)
+	}
 
+	middlewares = append(middlewares, middleware.NewResponseTransfer(ws.antiFloodConfig.TransferLimits))
+	if ws.antiFloodConfig.WebServerAntifloodEnabled && ws.antiFloodConfig.MaxRequestBodySizeInBytes > 0 {
+		middlewares = append(middlewares, middleware.NewRequestBodySizeLimiter(ws.antiFloodConfig.MaxRequestBodySizeInBytes))
+	}
+	if ws.antiFloodConfig.MaxSendMultipleBodyBytes > 0 {
+		middlewares = append(middlewares, middleware.NewRequestBodySizeLimiterForRoute(
+			ws.antiFloodConfig.MaxSendMultipleBodyBytes, "/transaction/send-multiple"))
+	}
+	middlewares = append(middlewares, middleware.NewRequestBodyBuffer(ws.antiFloodConfig.TransferLimits))
+
+	if ws.antiFloodConfig.WebServerAntifloodEnabled {
 		globalLimiter, err := middleware.NewGlobalThrottler(ws.antiFloodConfig.SimultaneousRequests)
 		if err != nil {
 			return nil, err
 		}
 
 		middlewares = append(middlewares, globalLimiter)
+	}
+
+	middlewares = append(middlewares, middleware.NewTrieOperationsThrottler(ws.trieOperations))
+
+	if ws.apiConfig.Logging.LoggingEnabled {
+		responseLoggerMiddleware := middleware.NewResponseLoggerMiddleware(time.Duration(ws.apiConfig.Logging.ThresholdInMicroSeconds) * time.Microsecond)
+		middlewares = append(middlewares, responseLoggerMiddleware)
 	}
 
 	return middlewares, nil

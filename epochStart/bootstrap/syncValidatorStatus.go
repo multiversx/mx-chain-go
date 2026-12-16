@@ -254,7 +254,7 @@ func (s *syncValidatorStatus) getPeerBlockBodyForMeta(
 
 		currentEpochValidatorInfoPool := s.dataPool.CurrentEpochValidatorInfo()
 		for validatorInfoHash, validatorInfo := range validatorsInfo {
-			currentEpochValidatorInfoPool.AddValidatorInfo([]byte(validatorInfoHash), validatorInfo)
+			currentEpochValidatorInfoPool.AddValidatorInfo([]byte(validatorInfoHash), validatorInfo, metaBlock.GetEpoch())
 		}
 	}
 

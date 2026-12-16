@@ -386,3 +386,23 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 		}
 	})
 }
+
+func TestTrackedBlock_TransactionStaysTrackedWhileAnyBlockHoldsIt(t *testing.T) {
+	t.Parallel()
+
+	tx := createTx([]byte("txHash1"), "alice", 1)
+	other := createTx([]byte("txHash2"), "alice", 1)
+	first := &trackedBlock{txs: []*WrappedTransaction{tx}}
+	second := &trackedBlock{txs: []*WrappedTransaction{tx}}
+
+	first.markTransactionsAsTracked()
+	second.markTransactionsAsTracked()
+	require.True(t, tx.isTracked())
+	require.False(t, other.isTracked())
+
+	first.unmarkTransactionsAsTracked()
+	require.True(t, tx.isTracked())
+
+	second.unmarkTransactionsAsTracked()
+	require.False(t, tx.isTracked())
+}

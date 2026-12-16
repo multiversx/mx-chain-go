@@ -133,8 +133,13 @@ func TestInvalidSignersCache(t *testing.T) {
 
 		require.True(t, cache.CheckKnownInvalidSigners(headerHash1, invalidSigners2)) // should have different hash but the known signers
 
+		require.True(t, cache.IsKnownInvalidSigner(headerHash1, "pk1"))
+		require.False(t, cache.IsKnownInvalidSigner(headerHash1, "pk2"))
+		require.False(t, cache.IsKnownInvalidSigner([]byte("other header hash"), "pk1"))
+
 		cache.Reset()
 		require.False(t, cache.CheckKnownInvalidSigners(headerHash1, invalidSigners1))
+		require.False(t, cache.IsKnownInvalidSigner(headerHash1, "pk1"))
 	})
 	t.Run("concurrent ops should work", func(t *testing.T) {
 		t.Parallel()
@@ -156,13 +161,15 @@ func TestInvalidSignersCache(t *testing.T) {
 
 		for i := 0; i < numCalls; i++ {
 			go func(idx int) {
-				switch idx % 3 {
+				switch idx % 4 {
 				case 0:
 					cache.AddInvalidSigners([]byte("hash"), []byte("invalidSigners"), []string{"pk0", "pk1"})
 				case 1:
 					cache.CheckKnownInvalidSigners([]byte("hash"), []byte("invalidSigners"))
 				case 2:
 					cache.Reset()
+				case 3:
+					cache.IsKnownInvalidSigner([]byte("hash"), "pk0")
 				default:
 					require.Fail(t, "should not happen")
 				}

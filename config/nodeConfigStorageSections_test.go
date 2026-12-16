@@ -20,6 +20,9 @@ func TestNodeConfigStorageSections(t *testing.T) {
 	require.Equal(t, uint64(3), cfg.StoragePruning.NumActivePersisters)
 	require.Equal(t, uint32(3), cfg.StoragePruning.AssumedPeersNumActivePersisters)
 	require.Equal(t, uint32(10), cfg.StoragePruning.FullArchiveNumActivePersisters)
+	require.Equal(t, uint32(4), cfg.StoragePruning.FullHistoryMaxConcurrentColdOpens)
+	require.Equal(t, uint32(16), cfg.StoragePruning.FullHistoryColdOpensPerSecond)
+	require.Equal(t, uint32(32), cfg.StoragePruning.FullHistoryColdOpensBurst)
 	require.Equal(t, uint32(256), cfg.StorageEngine.SharedCacheSizeMB)
 	require.Equal(t, uint32(4096), cfg.StorageEngine.SharedFileCacheSize)
 }

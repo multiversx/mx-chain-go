@@ -26,6 +26,7 @@ import (
 	"github.com/multiversx/mx-chain-go/factory"
 	p2pFactory "github.com/multiversx/mx-chain-go/p2p/factory"
 	"github.com/multiversx/mx-chain-go/process"
+	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/process/sync"
 	"github.com/multiversx/mx-chain-go/process/sync/storageBootstrap"
 	"github.com/multiversx/mx-chain-go/process/track"
@@ -745,7 +746,7 @@ func (ccf *consensusComponentsFactory) createConsensusTopic(cc *consensusCompone
 		return errors.ErrNilMessenger
 	}
 
-	cc.consensusTopic = common.ConsensusTopic + shardCoordinator.CommunicationIdentifier(shardCoordinator.SelfId())
+	cc.consensusTopic = processFactory.GossipTopics().Consensus.To(shardCoordinator, shardCoordinator.SelfId())
 	if !ccf.networkComponents.NetworkMessenger().HasTopic(cc.consensusTopic) {
 		err := ccf.networkComponents.NetworkMessenger().CreateTopic(cc.consensusTopic, true)
 		if err != nil {

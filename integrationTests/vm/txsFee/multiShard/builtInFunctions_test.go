@@ -41,6 +41,7 @@ func TestBuiltInFunctionExecuteOnSourceAndDestinationShouldWork(t *testing.T) {
 		config.EnableEpochs{
 			PenalizedTooMuchGasEnableEpoch:                  integrationTests.UnreachableEpoch,
 			DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+			VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 		},
 		1)
 	require.Nil(t, err)
@@ -51,6 +52,7 @@ func TestBuiltInFunctionExecuteOnSourceAndDestinationShouldWork(t *testing.T) {
 		config.EnableEpochs{
 			PenalizedTooMuchGasEnableEpoch:                  integrationTests.UnreachableEpoch,
 			DynamicGasCostForDataTrieStorageLoadEnableEpoch: integrationTests.UnreachableEpoch,
+			VMHardeningV1EnableEpoch:                        integrationTests.UnreachableEpoch,
 		},
 		1)
 	require.Nil(t, err)

@@ -4,6 +4,7 @@ package consensus
 type InvalidSignersCacheMock struct {
 	AddInvalidSignersCalled        func(headerHash []byte, invalidSigners []byte, invalidPublicKeys []string)
 	CheckKnownInvalidSignersCalled func(headerHash []byte, invalidSigners []byte) bool
+	IsKnownInvalidSignerCalled     func(headerHash []byte, pubKey string) bool
 	ResetCalled                    func()
 }
 
@@ -18,6 +19,14 @@ func (mock *InvalidSignersCacheMock) AddInvalidSigners(headerHash []byte, invali
 func (mock *InvalidSignersCacheMock) CheckKnownInvalidSigners(headerHash []byte, invalidSigners []byte) bool {
 	if mock.CheckKnownInvalidSignersCalled != nil {
 		return mock.CheckKnownInvalidSignersCalled(headerHash, invalidSigners)
+	}
+	return false
+}
+
+// IsKnownInvalidSigner -
+func (mock *InvalidSignersCacheMock) IsKnownInvalidSigner(headerHash []byte, pubKey string) bool {
+	if mock.IsKnownInvalidSignerCalled != nil {
+		return mock.IsKnownInvalidSignerCalled(headerHash, pubKey)
 	}
 	return false
 }

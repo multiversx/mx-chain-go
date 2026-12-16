@@ -333,7 +333,7 @@ func TestNodeFacade_GetAccount(t *testing.T) {
 		}
 		nf, _ := NewNodeFacade(arg)
 
-		_, _, err := nf.GetAccount("test", api.AccountQueryOptions{})
+		_, _, err := nf.GetAccount(context.Background(), "test", api.AccountQueryOptions{})
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("should work", func(t *testing.T) {
@@ -350,7 +350,7 @@ func TestNodeFacade_GetAccount(t *testing.T) {
 		arg.Node = node
 		nf, _ := NewNodeFacade(arg)
 
-		_, _, _ = nf.GetAccount("test", api.AccountQueryOptions{})
+		_, _, _ = nf.GetAccount(context.Background(), "test", api.AccountQueryOptions{})
 		require.True(t, getAccountCalled)
 	})
 }
@@ -828,7 +828,7 @@ func TestNodeFacade_GetKeyValuePairs(t *testing.T) {
 
 	nf, _ := NewNodeFacade(arg)
 
-	res, _, err := nf.GetKeyValuePairs("addr", api.AccountQueryOptions{})
+	res, _, err := nf.GetKeyValuePairs(context.Background(), "addr", api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, expectedPairs, res)
 }
@@ -890,7 +890,7 @@ func TestNodeFacade_GetAllESDTTokens(t *testing.T) {
 
 	nf, _ := NewNodeFacade(arg)
 
-	res, _, err := nf.GetAllESDTTokens("addr", api.AccountQueryOptions{})
+	res, _, err := nf.GetAllESDTTokens(context.Background(), "addr", api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, expectedTokens, res)
 }
@@ -946,7 +946,7 @@ func TestNodeFacade_GetAllIssuedESDTs(t *testing.T) {
 
 	nf, _ := NewNodeFacade(arg)
 
-	res, err := nf.GetAllIssuedESDTs("")
+	res, err := nf.GetAllIssuedESDTs(context.Background(), "")
 	require.NoError(t, err)
 	require.Equal(t, expectedValue, res)
 }
@@ -965,7 +965,7 @@ func TestNodeFacade_GetESDTsWithRole(t *testing.T) {
 
 	nf, _ := NewNodeFacade(args)
 
-	res, _, err := nf.GetESDTsWithRole("address", "role", api.AccountQueryOptions{})
+	res, _, err := nf.GetESDTsWithRole(context.Background(), "address", "role", api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, expectedResponse, res)
 }
@@ -984,7 +984,7 @@ func TestNodeFacade_GetNFTTokenIDsRegisteredByAddress(t *testing.T) {
 
 	nf, _ := NewNodeFacade(args)
 
-	res, _, err := nf.GetNFTTokenIDsRegisteredByAddress("address", api.AccountQueryOptions{})
+	res, _, err := nf.GetNFTTokenIDsRegisteredByAddress(context.Background(), "address", api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, expectedResponse, res)
 }
@@ -1002,7 +1002,7 @@ func TestNodeFacade_GetAllIssuedESDTsWithError(t *testing.T) {
 
 	nf, _ := NewNodeFacade(arg)
 
-	_, err := nf.GetAllIssuedESDTs("")
+	_, err := nf.GetAllIssuedESDTs(context.Background(), "")
 	require.Equal(t, err, localErr)
 }
 
@@ -1437,6 +1437,55 @@ func TestNodeFacade_ExecuteSCQuery(t *testing.T) {
 		outputAccount := apiVmOutput.OutputAccounts[hex.EncodeToString([]byte("key0"))]
 		require.Equal(t, expectedBalance, outputAccount.Balance)
 		require.Equal(t, hex.EncodeToString(expectedAddress), outputAccount.Address)
+	})
+	t.Run("too many arguments should error", func(t *testing.T) {
+		t.Parallel()
+
+		arg := createMockArguments()
+		arg.WsAntifloodConfig.VMQueryMaxNumArgs = 5
+		nf, _ := NewNodeFacade(arg)
+
+		args := make([][]byte, 6)
+		for i := range args {
+			args[i] = []byte(fmt.Sprintf("arg%d", i))
+		}
+		query := &process.SCQuery{
+			Arguments: args,
+		}
+
+		_, _, err := nf.ExecuteSCQuery(query)
+		require.ErrorIs(t, err, ErrTooManyArguments)
+	})
+	t.Run("arguments within limit and unlimited should work", func(t *testing.T) {
+		t.Parallel()
+
+		calls := 0
+		arg := createMockArguments()
+		arg.WsAntifloodConfig.VMQueryMaxNumArgs = 5
+		arg.ApiResolver = &mock.ApiResolverStub{
+			ExecuteSCQueryHandler: func(query *process.SCQuery) (*vmcommon.VMOutput, common.BlockInfo, error) {
+				calls++
+				return &vmcommon.VMOutput{}, nil, nil
+			},
+		}
+		nf, _ := NewNodeFacade(arg)
+
+		// Exact boundary (5 <= 5) succeeds
+		_, _, err := nf.ExecuteSCQuery(&process.SCQuery{Arguments: make([][]byte, 5)})
+		require.NoError(t, err)
+
+		// Nil query with non-zero limit passes through without panic
+		_, _, err = nf.ExecuteSCQuery(nil)
+		require.NoError(t, err)
+
+		// VMQueryMaxNumArgs == 0 (unlimited) allows arbitrary argument counts
+		argUnlimited := createMockArguments()
+		argUnlimited.WsAntifloodConfig.VMQueryMaxNumArgs = 0
+		argUnlimited.ApiResolver = arg.ApiResolver
+		nfUnlimited, _ := NewNodeFacade(argUnlimited)
+		_, _, err = nfUnlimited.ExecuteSCQuery(&process.SCQuery{Arguments: make([][]byte, 50)})
+		require.NoError(t, err)
+		require.Equal(t, 3, calls)
 	})
 }
 
@@ -2292,7 +2341,7 @@ func TestNodeFacade_GetESDTsRoles(t *testing.T) {
 
 	nf, _ := NewNodeFacade(args)
 
-	res, _, err := nf.GetESDTsRoles("address", api.AccountQueryOptions{})
+	res, _, err := nf.GetESDTsRoles(context.Background(), "address", api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, expectedResponse, res)
 }

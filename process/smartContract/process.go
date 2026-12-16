@@ -185,6 +185,7 @@ func NewSmartContractProcessor(args scrCommon.ArgsNewSmartContractProcessor) (*s
 		common.BackwardCompSaveKeyValueFlag,
 		common.ReturnDataToLastTransferFlagAfterEpoch,
 		common.FixAsyncCallBackArgsListFlag,
+		common.FixRawHooksCopyGasLimitsFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -232,7 +233,7 @@ func NewSmartContractProcessor(args scrCommon.ArgsNewSmartContractProcessor) (*s
 		executableCheckers:  scrCommon.CreateExecutableCheckersMap(args.BuiltInFunctions),
 	}
 
-	sc.esdtTransferParser, err = parsers.NewESDTTransferParser(args.Marshalizer)
+	sc.esdtTransferParser, err = parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, args.EnableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}

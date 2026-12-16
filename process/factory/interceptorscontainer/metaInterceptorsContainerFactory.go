@@ -234,7 +234,7 @@ func (micf *metaInterceptorsContainerFactory) AddShardTrieNodeInterceptors(conta
 	trieInterceptors := make([]process.Interceptor, 0)
 
 	for i := uint32(0); i < shardC.NumberOfShards(); i++ {
-		identifierTrieNodes := factory.AccountTrieNodesTopic + shardC.CommunicationIdentifier(i)
+		identifierTrieNodes := factory.GossipTopics().ShardAccountTrie.To(shardC, i)
 		interceptor, err := micf.createOneTrieNodesInterceptor(identifierTrieNodes)
 		if err != nil {
 			return err
@@ -257,7 +257,7 @@ func (micf *metaInterceptorsContainerFactory) generateShardHeaderInterceptors() 
 
 	// wire up to topics: shardBlocks_0_META, shardBlocks_1_META ...
 	for idx := uint32(0); idx < noOfShards; idx++ {
-		identifierHeader := factory.ShardBlocksTopic + shardC.CommunicationIdentifier(idx)
+		identifierHeader := factory.GossipTopics().ShardHeaders.To(shardC, idx)
 		interceptor, err := micf.createOneShardHeaderInterceptor(identifierHeader)
 		if err != nil {
 			return err
@@ -318,7 +318,7 @@ func (micf *metaInterceptorsContainerFactory) generateTrieNodesInterceptors() er
 	keys := make([]string, 0)
 	trieInterceptors := make([]process.Interceptor, 0)
 
-	identifierTrieNodes := factory.ValidatorTrieNodesTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.MetachainShardId)
+	identifierTrieNodes := factory.GossipTopics().MetaValidatorTrie
 	interceptor, err := micf.createOneTrieNodesInterceptor(identifierTrieNodes)
 	if err != nil {
 		return err
@@ -327,7 +327,7 @@ func (micf *metaInterceptorsContainerFactory) generateTrieNodesInterceptors() er
 	keys = append(keys, identifierTrieNodes)
 	trieInterceptors = append(trieInterceptors, interceptor)
 
-	identifierTrieNodes = factory.AccountTrieNodesTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.MetachainShardId)
+	identifierTrieNodes = factory.GossipTopics().MetaAccountTrie
 	interceptor, err = micf.createOneTrieNodesInterceptor(identifierTrieNodes)
 	if err != nil {
 		return err
@@ -350,7 +350,7 @@ func (micf *metaInterceptorsContainerFactory) generateRewardTxInterceptors() err
 	interceptorSlice := make([]process.Interceptor, noOfShards)
 
 	for idx := uint32(0); idx < noOfShards; idx++ {
-		identifierScr := factory.RewardsTransactionTopic + shardC.CommunicationIdentifier(idx)
+		identifierScr := factory.GossipTopics().Rewards.To(shardC, idx)
 		interceptor, err := micf.createOneRewardTxInterceptor(identifierScr, true)
 		if err != nil {
 			return err
@@ -372,7 +372,7 @@ func (micf *metaInterceptorsContainerFactory) generateEquivalentProofsIntercepto
 
 	for idx := uint32(0); idx < noOfShards; idx++ {
 		// equivalent proofs shard topic, to listen for shard proofs, for example: equivalentProofs_0_META
-		identifierEquivalentProofs := common.EquivalentProofsTopic + shardC.CommunicationIdentifier(idx)
+		identifierEquivalentProofs := factory.GossipTopics().ShardProofsToMeta.To(shardC, idx)
 		interceptor, err := micf.createOneShardEquivalentProofsInterceptor(identifierEquivalentProofs)
 		if err != nil {
 			return err
@@ -383,7 +383,7 @@ func (micf *metaInterceptorsContainerFactory) generateEquivalentProofsIntercepto
 	}
 
 	// equivalent proofs meta all topic, equivalentProofs_ALL
-	identifierEquivalentProofs := common.EquivalentProofsTopic + shardC.CommunicationIdentifier(core.AllShardId)
+	identifierEquivalentProofs := factory.GossipTopics().MetaProofsToAll.To(shardC, core.AllShardId)
 
 	interceptor, err := micf.createOneShardEquivalentProofsInterceptor(identifierEquivalentProofs)
 	if err != nil {

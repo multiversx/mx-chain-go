@@ -2,6 +2,7 @@ package block_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -4629,7 +4630,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 
 		sp, _ := blproc.NewShardProcessor(arguments)
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(nil, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), nil, headerHash, body)
 
 		require.Equal(t, process.ErrNilBlockHeader, err)
 	})
@@ -4638,7 +4639,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 
 		sp, _ := blproc.NewShardProcessor(arguments)
 		header := &block.HeaderV3{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, nil)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, nil)
 
 		require.Equal(t, process.ErrNilBlockBody, err)
 	})
@@ -4649,7 +4650,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 
 		header := &block.Header{} // wrong type
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Equal(t, process.ErrInvalidHeader, err)
 	})
@@ -4660,7 +4661,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 
 		header := &block.MetaBlockV3{} // wrong type
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Equal(t, process.ErrWrongTypeAssertion, err)
 	})
@@ -4671,7 +4672,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 
 		header := &block.HeaderV3{}
 		body := &wrongBody{} // wrong type
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Equal(t, process.ErrWrongTypeAssertion, err)
 	})
@@ -4690,7 +4691,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Equal(t, expectedErr, err)
 	})
@@ -4709,7 +4710,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Equal(t, expectedErr, err)
 	})
@@ -4749,7 +4750,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			EpochStartMetaHash: []byte("epochStartHash"),
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, process.ErrEpochStartInfoNotAvailable)
@@ -4769,7 +4770,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("WaitForHeadersIfNeeded fails should error", func(t *testing.T) {
@@ -4787,7 +4788,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("ProcessBlockTransaction fails should error", func(t *testing.T) {
@@ -4812,9 +4813,34 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 		require.False(t, wasRemoveAtNonceAndHigherCalled)
+	})
+	t.Run("transaction execution is not bounded by the block budget, only by cancellation", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		args := CreateMockArguments(createComponentHolderMocks())
+		args.TxCoordinator = &testscommon.TransactionCoordinatorMock{
+			ProcessBlockTransactionCalled: func(header data.HeaderHandler, body *block.Body, haveTime func() time.Duration) error {
+				if haveTime() < time.Hour {
+					return expectedErr
+				}
+				cancel()
+				if haveTime() >= 0 {
+					return expectedErr
+				}
+				return context.Canceled
+			},
+		}
+		sp, _ := blproc.NewShardProcessor(args)
+
+		header := &block.HeaderV3{
+			Nonce: 1,
+		}
+		_, err := sp.ProcessBlockProposal(ctx, header, headerHash, &block.Body{})
+		require.Equal(t, context.Canceled, err)
 	})
 	t.Run("VerifyCreatedBlockTransactions fails should error", func(t *testing.T) {
 		t.Parallel()
@@ -4831,7 +4857,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("collectExecutionResults fails should error", func(t *testing.T) {
@@ -4849,7 +4875,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("HandleProcessErrorCutoff fails should error", func(t *testing.T) {
@@ -4867,7 +4893,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Equal(t, expectedErr, err)
 	})
 	t.Run("commit state is not called by ProcessBlockProposal", func(t *testing.T) {
@@ -4897,7 +4923,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 		require.Nil(t, err)
 		require.False(t, commitCalled)
 
@@ -4914,7 +4940,7 @@ func TestShardProcessor_ProcessBlockProposal(t *testing.T) {
 			Nonce: 1,
 		}
 		body := &block.Body{}
-		_, err := sp.ProcessBlockProposal(header, headerHash, body)
+		_, err := sp.ProcessBlockProposal(context.Background(), header, headerHash, body)
 
 		require.Nil(t, err)
 	})
@@ -5063,12 +5089,38 @@ func TestGetHaveTimeForProposal(t *testing.T) {
 	startTime := time.Now()
 	maxDuration := 100 * time.Millisecond
 
-	haveTimeLocal := blproc.GetHaveTimeForProposal(startTime, maxDuration)
+	ctx, cancel := context.WithCancel(context.Background())
+	haveTimeLocal := blproc.GetHaveTimeForProposal(ctx, startTime, maxDuration)
 	remaining := haveTimeLocal()
 
 	require.Greater(t, remaining, time.Duration(0))
 	require.LessOrEqual(t, remaining, maxDuration)
 
+	cancel()
+	require.Less(t, haveTimeLocal(), time.Duration(0))
+}
+
+func TestWarnIfExecutionExceededBudget(t *testing.T) {
+	t.Parallel()
+
+	require.NotPanics(t, func() {
+		// the header is read only when the budget is exceeded
+		blproc.WarnIfExecutionExceededBudget(nil, time.Second, time.Second)
+	})
+	require.NotPanics(t, func() {
+		blproc.WarnIfExecutionExceededBudget(&block.HeaderV3{Nonce: 1}, 2*time.Second, time.Second)
+	})
+}
+
+func TestGetHaveTimeForExecution(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	haveTimeLocal := blproc.GetHaveTimeForExecution(ctx)
+	require.Greater(t, haveTimeLocal(), time.Hour)
+
+	cancel()
+	require.Less(t, haveTimeLocal(), time.Duration(0))
 }
 
 func TestShardProcessor_OnProposedBlock(t *testing.T) {

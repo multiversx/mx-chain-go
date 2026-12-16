@@ -13,6 +13,7 @@ import (
 	errorsMx "github.com/multiversx/mx-chain-go/errors"
 	heartbeatComp "github.com/multiversx/mx-chain-go/factory/heartbeat"
 	testsMocks "github.com/multiversx/mx-chain-go/integrationTests/mock"
+	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/storage"
 	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/bootstrapMocks"
@@ -514,6 +515,7 @@ func TestHeartbeatV2Components_Create(t *testing.T) {
 		assert.Equal(t, 2, len(topicsCreated["main"]))
 		assert.Equal(t, 2, len(topicsCreated["full_archive"]))
 		for _, messengerTopics := range topicsCreated {
+			assert.Subset(t, processFactory.GossipSubscriptionTopics(3), messengerTopics)
 			assert.Contains(t, messengerTopics, common.HeartbeatV2Topic)
 			assert.Contains(t, messengerTopics, common.PeerAuthenticationTopic)
 		}
