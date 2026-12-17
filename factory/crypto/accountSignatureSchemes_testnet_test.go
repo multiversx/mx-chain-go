@@ -1,21 +1,35 @@
-//go:build accountcryptotest
-
 package crypto
 
 import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
-	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"math"
 	"os"
 	"sync"
 	"testing"
 
+	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAccountSignatureRegistryTestnetSchedule(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := common.LoadEpochConfig("../../cmd/node/config/enableEpochs.toml")
+	require.NoError(t, err)
+	require.Equal(t, uint32(3), cfg.EnableEpochs.AccountKeyRegistrationEnableEpoch)
+	require.Equal(t, uint32(10), cfg.EnableEpochs.AccountConfiguredKeyEnforceEpoch)
+
+	registry, err := NewAccountSignatureRegistry(cfg.EnableEpochs)
+	require.NoError(t, err)
+	for _, epoch := range []uint32{0, 2, 3, 9, 10, 11} {
+		require.Equal(t, epoch >= 3, registry.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, epoch))
+	}
+}
 
 func activeAccountConfig() config.EnableEpochs {
 	return config.EnableEpochs{
