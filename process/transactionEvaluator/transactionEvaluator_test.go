@@ -28,6 +28,7 @@ import (
 
 func createArgs() ArgsApiTransactionEvaluator {
 	return ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		TxTypeHandler:       &testscommon.TxTypeHandlerMock{},
 		FeeHandler:          &economicsmocks.EconomicsHandlerMock{},
 		TxSimulator:         &mock.TransactionSimulatorStub{},

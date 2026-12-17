@@ -1,6 +1,7 @@
 package dataValidators
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -296,6 +297,13 @@ func (txv *txValidator) getSenderAccount(interceptedTx process.InterceptedTransa
 	senderAddress := interceptedTx.SenderAddress()
 	accountHandler, err := txv.accounts.GetExistingAccount(senderAddress)
 	if err != nil {
+		if tx, ok := interceptedTx.Transaction().(*transaction.Transaction); ok && tx != nil && tx.Authentication != nil {
+			var missing *state.ErrAccountNotFoundAtBlock
+			if !errors.Is(err, state.ErrAccNotFound) && !errors.As(err, &missing) {
+				return nil, err
+			}
+			return nil, process.ErrAccountNotFound
+		}
 		return nil, fmt.Errorf("%w for address %s and shard %d, err: %s",
 			process.ErrAccountNotFound,
 			txv.pubKeyConverter.SilentEncode(senderAddress, log),

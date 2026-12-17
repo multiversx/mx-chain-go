@@ -199,6 +199,7 @@ func createFacadeComponents(tpn *TestProcessorNode) nodeFacade.ApiResolver {
 	log.LogIfError(err)
 
 	argsTransactionEvaluator := transactionEvaluator.ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		TxTypeHandler:       txTypeHandler,
 		FeeHandler:          tpn.EconomicsData,
 		TxSimulator:         txSimulator,

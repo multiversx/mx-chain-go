@@ -77,7 +77,7 @@ func TestAccountRecoveryWithRealFees(t *testing.T) {
 		t.Helper()
 		approval, possession, err := tx.AccountAuthenticationSigningData()
 		require.NoError(t, err)
-		tx.Authentication.Signature = ed25519.Sign(legacy, approval)
+		tx.Signature = ed25519.Sign(legacy, approval)
 		digest := sha256.Sum256(possession)
 		sig := ecdsa.Sign(key, digest[:])
 		r, s := sig.R(), sig.S()
@@ -190,7 +190,7 @@ func TestAccountRecoveryWithRealFees(t *testing.T) {
 		change func(*transaction.Transaction)
 	}{
 		{"low_gas_price", func(tx *transaction.Transaction) { tx.GasPrice--; sign(tx) }},
-		{"invalid_approval", func(tx *transaction.Transaction) { tx.Authentication.Signature[0] ^= 1 }},
+		{"invalid_approval", func(tx *transaction.Transaction) { tx.Signature[0] ^= 1 }},
 		{"invalid_possession", func(tx *transaction.Transaction) { tx.Authentication.PossessionSignature[0] ^= 1 }},
 		{"unknown_approval_scheme", func(tx *transaction.Transaction) { tx.Authentication.SchemeID = 42 }},
 		{"unknown_possession_scheme", func(tx *transaction.Transaction) { tx.Authentication.RequestedSchemeID = 42 }},
@@ -199,7 +199,7 @@ func TestAccountRecoveryWithRealFees(t *testing.T) {
 		{"wrong_version", func(tx *transaction.Transaction) { tx.Version = 1 }},
 		{"oversized_value", func(tx *transaction.Transaction) { tx.Value = new(big.Int).Lsh(big.NewInt(1), 256) }},
 		{"negative_value", func(tx *transaction.Transaction) { tx.Value = big.NewInt(-1) }},
-		{"legacy_signature", func(tx *transaction.Transaction) { tx.Signature = []byte{1} }},
+		{"missing_approval", func(tx *transaction.Transaction) { tx.Signature = nil }},
 		{"invalid_format", func(tx *transaction.Transaction) { tx.Authentication.FormatVersion++ }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

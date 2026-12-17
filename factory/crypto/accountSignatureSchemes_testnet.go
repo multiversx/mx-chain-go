@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/binary"
-	"errors"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
@@ -29,8 +28,6 @@ const (
 	accountSecp256k1SignatureSize = 2 * accountSecp256k1ScalarSize
 )
 
-var errInvalidAccountSignature = errors.New("invalid account signature")
-
 func accountSchemeByName(name string) (cryptoCommon.SignatureSchemeID, cryptoCommon.AccountSignatureVerifier, error) {
 	if name != accountSecp256k1TestProfile {
 		return 0, nil, ErrUnsupportedAccountSignatureScheme
@@ -43,25 +40,25 @@ type accountSecp256k1Verifier struct{}
 func (accountSecp256k1Verifier) Verify(key, message, signature []byte) error {
 	if len(key) != secp.PubKeyBytesLenCompressed || (key[0] != secp.PubKeyFormatCompressedEven && key[0] != secp.PubKeyFormatCompressedOdd) ||
 		len(signature) != accountSecp256k1SignatureSize || len(message) != accountSigningMessageSize {
-		return errInvalidAccountSignature
+		return cryptoCommon.ErrInvalidAccountSignature
 	}
 	if !bytes.Equal(message[:accountSigningScopeOffset], []byte(accountSigningDomain)) ||
 		message[accountSigningScopeOffset] != byte(cryptoCommon.AccountSignatureScope) ||
 		(message[accountSigningRoleOffset] != accountApprovalRole && message[accountSigningRoleOffset] != accountPossessionRole) ||
 		binary.BigEndian.Uint32(message[accountSigningSchemeOffset:accountSigningDigestOffset]) != uint32(cryptoCommon.AccountSecp256k1TestScheme) {
-		return errInvalidAccountSignature
+		return cryptoCommon.ErrInvalidAccountSignature
 	}
 	public, err := secp.ParsePubKey(key)
 	if err != nil || !bytes.Equal(public.SerializeCompressed(), key) {
-		return errInvalidAccountSignature
+		return cryptoCommon.ErrInvalidAccountSignature
 	}
 	var r, s secp.ModNScalar
 	if r.SetByteSlice(signature[:accountSecp256k1ScalarSize]) || s.SetByteSlice(signature[accountSecp256k1ScalarSize:]) || r.IsZero() || s.IsZero() || s.IsOverHalfOrder() {
-		return errInvalidAccountSignature
+		return cryptoCommon.ErrInvalidAccountSignature
 	}
 	digest := sha256.Sum256(message)
 	if !ecdsa.NewSignature(&r, &s).Verify(digest[:], public) {
-		return errInvalidAccountSignature
+		return cryptoCommon.ErrInvalidAccountSignature
 	}
 	return nil
 }

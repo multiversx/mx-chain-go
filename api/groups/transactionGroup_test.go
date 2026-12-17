@@ -2,6 +2,7 @@ package groups_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ import (
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/node/external"
+	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	txSimData "github.com/multiversx/mx-chain-go/process/transactionEvaluator/data"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -543,6 +546,266 @@ func TestTransactionGroup_sendMultipleTransactions(t *testing.T) {
 		assert.True(t, createTxWasCalled)
 		assert.True(t, sendBulkTxsWasCalled)
 	})
+}
+
+func TestTransactionGroup_AuthenticationSchemaErrors(t *testing.T) {
+	t.Parallel()
+
+	facade := &mock.FacadeStub{
+		CreateTransactionHandler: func(*external.ArgsCreateTransaction) (*dataTx.Transaction, []byte, error) {
+			t.Fatal("invalid request reached transaction creation")
+			return nil, nil, nil
+		},
+	}
+	group, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
+	require.NoError(t, err)
+	ws := startWebServer(group, "transaction", getTransactionRoutesConfig())
+	for _, path := range []string{"send", "simulate", "cost", "send-multiple"} {
+		for _, raw := range []string{`{"authentication":null}`, `{"authentication":{"signature":"deadbeef"}}`} {
+			if path == "send-multiple" {
+				raw = "[{}," + raw + "]"
+			}
+			resp := httptest.NewRecorder()
+			ws.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/transaction/"+path, strings.NewReader(raw)))
+			require.Equal(t, http.StatusBadRequest, resp.Code)
+			require.NotContains(t, resp.Body.String(), "deadbeef")
+		}
+	}
+}
+
+const authenticatedRequest = `{"signature":"aa","authentication":{"formatVersion":1,"policyVersion":"1","schemeID":2,"publicKey":"ab","operation":1}}`
+
+func transactionRequestFacade(onCreate, onDispatch func()) *mock.FacadeStub {
+	return &mock.FacadeStub{
+		CreateTransactionHandler: func(args *external.ArgsCreateTransaction) (*dataTx.Transaction, []byte, error) {
+			onCreate()
+			return &dataTx.Transaction{Authentication: args.Authentication}, nil, nil
+		},
+		ValidateTransactionHandler:              func(*dataTx.Transaction) error { return nil },
+		ValidateTransactionForSimulationHandler: func(*dataTx.Transaction, bool) error { return nil },
+		SendBulkTransactionsHandler: func(txs []*dataTx.Transaction) (uint64, error) {
+			onDispatch()
+			return uint64(len(txs)), nil
+		},
+		SimulateTransactionExecutionHandler: func(*dataTx.Transaction) (*txSimData.SimulationResultsWithVMOutput, error) {
+			onDispatch()
+			return &txSimData.SimulationResultsWithVMOutput{}, nil
+		},
+		ComputeTransactionGasLimitHandler: func(*dataTx.Transaction) (*dataTx.CostResponse, error) {
+			onDispatch()
+			return &dataTx.CostResponse{}, nil
+		},
+	}
+}
+
+func TestTransactionGroup_CompleteRequestRequired(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"send", "simulate", "cost", "send-multiple"} {
+		t.Run(path, func(t *testing.T) {
+			input := authenticatedRequest
+			legacy := `{"signature":"aa"}`
+			if path == "send-multiple" {
+				input = "[" + authenticatedRequest + "]"
+				legacy = "[" + legacy + "]"
+			}
+			created, calls := 0, 0
+			facade := transactionRequestFacade(func() { created++ }, func() { calls++ })
+			group, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{MaxTransactions: 1})
+			require.NoError(t, err)
+			ws := gin.New()
+			const padding = " \r\n\t"
+			limit := uint32(len(input) + len(padding))
+			ws.Use(middleware.NewRequestBodySizeLimiter(limit).MiddlewareHandlerFunc(),
+				middleware.NewRequestBodyBuffer(config.TransferLimitsConfig{}).MiddlewareHandlerFunc())
+			group.RegisterRoutes(ws.Group("/transaction"), getTransactionRoutesConfig())
+			for _, tc := range []struct {
+				body   string
+				status int
+			}{
+				{input + " {}", http.StatusBadRequest},
+				{legacy + " {}", http.StatusBadRequest},
+				{legacy + padding, http.StatusOK},
+				{input + "!", http.StatusBadRequest},
+				{input[:len(input)-1], http.StatusBadRequest},
+				{input + padding + " ", http.StatusRequestEntityTooLarge},
+				{input + padding, http.StatusOK},
+			} {
+				for _, chunked := range []bool{false, true} {
+					created, calls = 0, 0
+					req := httptest.NewRequest(http.MethodPost, "/transaction/"+path, strings.NewReader(tc.body))
+					if chunked {
+						req.ContentLength = -1
+					}
+					resp := httptest.NewRecorder()
+					ws.ServeHTTP(resp, req)
+					require.Equal(t, tc.status, resp.Code, resp.Body.String())
+					require.Equal(t, created, calls)
+					if tc.status == http.StatusOK {
+						require.Equal(t, 1, calls)
+					} else {
+						require.Zero(t, calls)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTransactionGroup_AuthenticatedCancellationBeforeEvaluation(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"simulate", "cost"} {
+		t.Run(path, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			facade := transactionRequestFacade(func() {}, func() { calls++ })
+			facade.ValidateTransactionForSimulationHandler = func(*dataTx.Transaction, bool) error {
+				cancel()
+				return nil
+			}
+			group, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
+			require.NoError(t, err)
+			router := startWebServer(group, "transaction", getTransactionRoutesConfig())
+			request := func() *http.Request {
+				return httptest.NewRequest(http.MethodPost, "/transaction/"+path, strings.NewReader(authenticatedRequest))
+			}
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, request().WithContext(ctx))
+			require.Equal(t, http.StatusRequestTimeout, resp.Code)
+			require.Zero(t, calls)
+			resp = httptest.NewRecorder()
+			router.ServeHTTP(resp, request())
+			require.Equal(t, http.StatusOK, resp.Code)
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestTransactionGroup_AuthenticatedEvaluationFailure(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("private processor error")
+	facade := transactionRequestFacade(func() {}, func() { t.Fatal("unexpected dispatch") })
+	facade.SimulateTransactionExecutionHandler = func(*dataTx.Transaction) (*txSimData.SimulationResultsWithVMOutput, error) {
+		return nil, errors.Join(process.ErrTransactionNotExecutable, failure)
+	}
+	facade.ComputeTransactionGasLimitHandler = func(*dataTx.Transaction) (*dataTx.CostResponse, error) {
+		return nil, failure
+	}
+	group, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
+	require.NoError(t, err)
+	router := startWebServer(group, "transaction", getTransactionRoutesConfig())
+	for _, path := range []string{"simulate", "cost"} {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/transaction/"+path, strings.NewReader(authenticatedRequest)))
+		require.Equal(t, http.StatusInternalServerError, resp.Code)
+		var result shared.GenericAPIResponse
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+		require.Equal(t, shared.ReturnCodeInternalError, result.Code)
+		require.Equal(t, apiErrors.ErrTxGenerationFailed.Error(), result.Error)
+		require.Nil(t, result.Data)
+	}
+}
+
+func TestTransactionGroup_AuthenticatedBatchPartialFailure(t *testing.T) {
+	t.Parallel()
+
+	const failure = "internal dependency failure"
+	facade := &mock.FacadeStub{
+		CreateTransactionHandler: func(args *external.ArgsCreateTransaction) (*dataTx.Transaction, []byte, error) {
+			if args.Nonce == 0 {
+				return nil, nil, errors.New(failure)
+			}
+			return &dataTx.Transaction{Nonce: args.Nonce, Authentication: args.Authentication}, []byte{0xab}, nil
+		},
+		ValidateTransactionHandler: func(*dataTx.Transaction) error { return nil },
+		SendBulkTransactionsHandler: func(txs []*dataTx.Transaction) (uint64, error) {
+			require.Len(t, txs, 1)
+			require.Equal(t, uint64(1), txs[0].Nonce)
+			return 1, nil
+		},
+	}
+	group, err := groups.NewTransactionGroup(facade, groups.SendMultipleLimits{})
+	require.NoError(t, err)
+	router := startWebServer(group, "transaction", getTransactionRoutesConfig())
+	valid := strings.Replace(authenticatedRequest, "{", `{"nonce":1,`, 1)
+	send := func(items string) *httptest.ResponseRecorder {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, httptest.NewRequest(http.MethodPost, "/transaction/send-multiple", strings.NewReader("["+items+"]")))
+		require.NotContains(t, resp.Body.String(), failure)
+		return resp
+	}
+	resp := send(authenticatedRequest)
+	require.Equal(t, http.StatusInternalServerError, resp.Code)
+	resp = send(authenticatedRequest + "," + valid)
+	require.Equal(t, http.StatusOK, resp.Code)
+	require.Contains(t, resp.Body.String(), `"txsHashes":{"1":"ab"}`)
+}
+
+func TestTransactionGroup_AllAuthenticatedItemsRejected(t *testing.T) {
+	t.Parallel()
+
+	facade := &mock.FacadeStub{
+		SendBulkTransactionsHandler: func([]*dataTx.Transaction) (uint64, error) {
+			t.Fatal("empty authenticated batch reached the sender")
+			return 0, nil
+		},
+	}
+	batch := []dataTx.FrontendTransaction{{Authentication: &dataTx.FrontendAccountAuthentication{
+		FormatVersion: 1, SchemeID: 2, PublicKey: "xyz", Operation: dataTx.AccountOperationNormal,
+	}}}
+	testTransactionsGroup(t, facade, "/transaction/send-multiple", http.MethodPost, batch, http.StatusBadRequest, apiErrors.ErrValidation)
+}
+
+func TestTransactionGroup_AuthenticatedCost(t *testing.T) {
+	t.Parallel()
+
+	request := &dataTx.FrontendTransaction{
+		Signature: "aa",
+		Authentication: &dataTx.FrontendAccountAuthentication{
+			FormatVersion: 1, SchemeID: 2, PublicKey: "ab", Operation: dataTx.AccountOperationNormal,
+		},
+	}
+	tx := &dataTx.Transaction{}
+	validated := false
+	facade := &mock.FacadeStub{
+		CreateTransactionHandler: func(args *external.ArgsCreateTransaction) (*dataTx.Transaction, []byte, error) {
+			require.Equal(t, request.Signature, args.SignatureHex)
+			require.Equal(t, []byte{0xab}, args.Authentication.PublicKey)
+			tx.Authentication = args.Authentication
+			return tx, nil, nil
+		},
+		ValidateTransactionForSimulationHandler: func(actual *dataTx.Transaction, checkSignature bool) error {
+			require.Same(t, tx, actual)
+			require.True(t, checkSignature)
+			validated = true
+			return nil
+		},
+		ComputeTransactionGasLimitHandler: func(actual *dataTx.Transaction) (*dataTx.CostResponse, error) {
+			require.True(t, validated)
+			require.Same(t, tx, actual)
+			return nil, expectedErr
+		},
+	}
+	testTransactionsGroup(t, facade, "/transaction/cost", http.MethodPost, request, http.StatusInternalServerError, apiErrors.ErrTxGenerationFailed)
+	require.True(t, validated)
+	facade.ComputeTransactionGasLimitHandler = func(*dataTx.Transaction) (*dataTx.CostResponse, error) {
+		return nil, accountAuthentication.ErrConfiguredKeyRequired
+	}
+	testTransactionsGroup(t, facade, "/transaction/cost", http.MethodPost, request, http.StatusBadRequest, accountAuthentication.ErrConfiguredKeyRequired)
+	validated = false
+	facade.ValidateTransactionForSimulationHandler = func(*dataTx.Transaction, bool) error {
+		return expectedErr
+	}
+	testTransactionsGroup(t, facade, "/transaction/cost", http.MethodPost, request, http.StatusInternalServerError, apiErrors.ErrTxGenerationFailed)
+	facade.CreateTransactionHandler = func(*external.ArgsCreateTransaction) (*dataTx.Transaction, []byte, error) {
+		return nil, nil, expectedErr
+	}
+	testTransactionsGroup(t, facade, "/transaction/cost", http.MethodPost, request, http.StatusInternalServerError, apiErrors.ErrTxGenerationFailed)
+	request.Authentication.PublicKey = "xyz"
+	testTransactionsGroup(t, facade, "/transaction/cost", http.MethodPost, request, http.StatusBadRequest, dataTx.ErrInvalidAccountAuthentication)
+	require.False(t, validated)
 }
 
 func TestTransactionGroup_computeTransactionGasLimit(t *testing.T) {

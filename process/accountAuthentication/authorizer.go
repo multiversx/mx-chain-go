@@ -168,7 +168,7 @@ func (a *authorizer) VerifySignatures(tx *transaction.Transaction) error {
 	if err != nil {
 		return err
 	}
-	if err = a.verifyApproval(auth, approval); err != nil {
+	if err = a.verifyApproval(tx, approval); err != nil {
 		return err
 	}
 	if auth.Operation == transaction.AccountOperationUpdate {
@@ -204,15 +204,16 @@ func (a *authorizer) validateKeyUpdate(tx *transaction.Transaction, scheme uint3
 	return target, nil
 }
 
-func (a *authorizer) verifyApproval(auth *transaction.AccountAuthentication, approval []byte) error {
+func (a *authorizer) verifyApproval(tx *transaction.Transaction, approval []byte) error {
+	auth := tx.Authentication
 	if auth.SchemeID != uint32(cryptoCommon.AccountEd25519ApprovalScheme) {
-		return a.verify(auth.SchemeID, auth.PublicKey, approval, auth.Signature)
+		return a.verify(auth.SchemeID, auth.PublicKey, approval, tx.Signature)
 	}
 	public, err := a.legacyKeys.PublicKeyFromByteArray(auth.PublicKey)
 	if err != nil {
 		return err
 	}
-	return (&singlesig.Ed25519Signer{}).Verify(public, approval, auth.Signature)
+	return (&singlesig.Ed25519Signer{}).Verify(public, approval, tx.Signature)
 }
 
 func (a *authorizer) verify(scheme uint32, key, message, signature []byte) error {

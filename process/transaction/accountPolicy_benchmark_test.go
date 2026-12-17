@@ -67,7 +67,7 @@ func BenchmarkAccountPolicyAdmission(b *testing.B) {
 	tx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte("T"), Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000, Authentication: &transaction.AccountAuthentication{FormatVersion: 1, PolicyVersion: 1, Operation: transaction.AccountOperationNormal, SchemeID: scheme, PublicKey: key.PubKey().SerializeCompressed()}}
 	message, _, err := tx.AccountAuthenticationSigningData()
 	require.NoError(b, err)
-	tx.Authentication.Signature = signRegistrationSecp(key, message)
+	tx.Signature = signRegistrationSecp(key, message)
 	wire, err := integrationTests.TestMarshalizer.Marshal(tx)
 	require.NoError(b, err)
 	intercepted, err := txproc.NewInterceptedTransaction(wire, integrationTests.TestMarshalizer, integrationTests.TestTxSignMarshalizer, integrationTests.TestHasher, signing.NewKeyGenerator(cryptoEd.NewEd25519()), &singlesig.Ed25519Signer{}, integrationTests.TestAddressPubkeyConverter, coordinator, args.EconomicsFee, whitelist, smartContract.NewArgumentParser(), []byte("T"), false, integrationTests.TestHasher, versioning.NewTxVersionChecker(1), flags, authorizer)

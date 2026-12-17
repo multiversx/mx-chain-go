@@ -59,7 +59,14 @@ func (pcf *processComponentsFactory) createAPITransactionEvaluator(epochStartTri
 		return nil, nil, err
 	}
 
-	txSimulatorProcessorArgs, vmContainerFactory, txTypeHandler, scrProcessor, err := pcf.createArgsTxSimulatorProcessor(simulationAccountsDB, simulationPeerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger)
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	txSimulatorProcessorArgs, vmContainerFactory, txTypeHandler, scrProcessor, err := pcf.createArgsTxSimulatorProcessor(
+		simulationAccountsDB, simulationPeerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger, accountAuthorizer,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -94,6 +101,7 @@ func (pcf *processComponentsFactory) createAPITransactionEvaluator(epochStartTri
 	}
 
 	apiTransactionEvaluator, err := transactionEvaluator.NewAPITransactionEvaluator(transactionEvaluator.ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   accountAuthorizer,
 		TxTypeHandler:       txTypeHandler,
 		FeeHandler:          executionFees,
 		TxSimulator:         txSimulator,
@@ -114,12 +122,13 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessor(
 	vmOutputCacher storage.Cacher,
 	txLogsProcessor process.TransactionLogProcessor,
 	epochStartTrigger process.EpochStartTriggerHandler,
+	accountAuthorizer process.AccountAuthorizer,
 ) (transactionEvaluator.ArgsTxSimulator, process.VirtualMachinesContainerFactory, process.TxTypeHandler, process.SmartContractResultProcessor, error) {
 	shardID := pcf.bootstrapComponents.ShardCoordinator().SelfId()
 	if shardID == core.MetachainShardId {
 		return pcf.createArgsTxSimulatorProcessorForMeta(accountsAdapter, peerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger)
 	} else {
-		return pcf.createArgsTxSimulatorProcessorShard(accountsAdapter, vmOutputCacher, txLogsProcessor, epochStartTrigger)
+		return pcf.createArgsTxSimulatorProcessorShard(accountsAdapter, vmOutputCacher, txLogsProcessor, epochStartTrigger, accountAuthorizer)
 	}
 }
 
@@ -279,6 +288,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	vmOutputCacher storage.Cacher,
 	txLogsProcessor process.TransactionLogProcessor,
 	epochStartTrigger process.EpochStartTriggerHandler,
+	accountAuthorizer process.AccountAuthorizer,
 ) (transactionEvaluator.ArgsTxSimulator, process.VirtualMachinesContainerFactory, process.TxTypeHandler, process.SmartContractResultProcessor, error) {
 	args := transactionEvaluator.ArgsTxSimulator{}
 
@@ -408,11 +418,6 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	}
 
 	scProcessorProxy, err := processProxy.NewSmartContractProcessorProxy(scProcArgs, pcf.coreData.EpochNotifier())
-	if err != nil {
-		return args, nil, nil, nil, err
-	}
-
-	accountAuthorizer, err := pcf.newAccountAuthorizer()
 	if err != nil {
 		return args, nil, nil, nil, err
 	}

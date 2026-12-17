@@ -163,7 +163,7 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 			PublicKey: tx.SndAddr, RequestedSchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), RequestedPublicKey: first.PubKey().SerializeCompressed()}
 		approval, possession, signErr := tx.AccountAuthenticationSigningData()
 		require.NoError(t, signErr)
-		tx.Authentication.Signature = ed25519.Sign(key, approval)
+		tx.Signature = ed25519.Sign(key, approval)
 		tx.Authentication.PossessionSignature = signRegistrationSecp(first, possession)
 		return tx
 	}
@@ -218,13 +218,13 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	signConfigured := func(tx *transaction.Transaction) {
 		approval, _, signErr := tx.AccountAuthenticationSigningData()
 		require.NoError(t, signErr)
-		tx.Authentication.Signature = signRegistrationSecp(first, approval)
+		tx.Signature = signRegistrationSecp(first, approval)
 	}
 	signConfigured(configured)
-	configured.Authentication.Signature[0] ^= 1
+	configured.Signature[0] ^= 1
 	require.Error(t, intercept(configured).CheckValidity())
 	require.Error(t, accept(configured))
-	configured.Authentication.Signature[0] ^= 1
+	configured.Signature[0] ^= 1
 	configured.SndAddr = unregistered.Public().(ed25519.PublicKey)
 	configured.RcvAddr = configured.SndAddr
 	configured.Authentication.PolicyVersion = 0
@@ -254,7 +254,7 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	rotation.Authentication.RequestedPublicKey = second.PubKey().SerializeCompressed()
 	approval, possession, err := rotation.AccountAuthenticationSigningData()
 	require.NoError(t, err)
-	rotation.Authentication.Signature = signRegistrationSecp(first, approval)
+	rotation.Signature = signRegistrationSecp(first, approval)
 	rotation.Authentication.PossessionSignature = signRegistrationSecp(second, possession)
 	require.NoError(t, accept(rotation))
 	_, err = executor.ProcessTransaction(rotation)

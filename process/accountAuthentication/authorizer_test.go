@@ -88,9 +88,9 @@ func (f authFixture) sign(t *testing.T, tx *transaction.Transaction, current, ta
 	approval, possession, err := tx.AccountAuthenticationSigningData()
 	require.NoError(t, err)
 	if tx.Authentication.SchemeID == uint32(cryptoCommon.AccountEd25519ApprovalScheme) {
-		tx.Authentication.Signature = standardEd.Sign(f.legacy, approval)
+		tx.Signature = standardEd.Sign(f.legacy, approval)
 	} else {
-		tx.Authentication.Signature = signSecp(current, approval)
+		tx.Signature = signSecp(current, approval)
 	}
 	if len(possession) != 0 {
 		tx.Authentication.PossessionSignature = signSecp(target, possession)
@@ -161,10 +161,10 @@ func TestAuthorizerRejectsBadRegistrationWithoutChangingState(t *testing.T) {
 		name   string
 		change func(*authFixture, *transaction.Transaction)
 	}{
-		{"wrong_approval", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.Signature[0] ^= 1 }},
+		{"wrong_approval", func(_ *authFixture, tx *transaction.Transaction) { tx.Signature[0] ^= 1 }},
 		{"wrong_possession", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.PossessionSignature[0] ^= 1 }},
 		{"role_swap", func(_ *authFixture, tx *transaction.Transaction) {
-			tx.Authentication.Signature, tx.Authentication.PossessionSignature = tx.Authentication.PossessionSignature, tx.Authentication.Signature
+			tx.Signature, tx.Authentication.PossessionSignature = tx.Authentication.PossessionSignature, tx.Signature
 		}},
 		{"network_replay", func(_ *authFixture, tx *transaction.Transaction) { tx.ChainID = []byte("X") }},
 		{"wrong_account", func(_ *authFixture, tx *transaction.Transaction) {
@@ -180,7 +180,7 @@ func TestAuthorizerRejectsBadRegistrationWithoutChangingState(t *testing.T) {
 		{"unknown_target", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.RequestedSchemeID = 42 }},
 		{"wrong_version", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.PolicyVersion++ }},
 		{"wrong_format", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.FormatVersion++ }},
-		{"legacy_signature", func(_ *authFixture, tx *transaction.Transaction) { tx.Signature = []byte{1} }},
+		{"missing_approval", func(_ *authFixture, tx *transaction.Transaction) { tx.Signature = nil }},
 		{"guardian", func(_ *authFixture, tx *transaction.Transaction) { tx.GuardianAddr = make([]byte, 32) }},
 		{"relayer", func(_ *authFixture, tx *transaction.Transaction) { tx.RelayerAddr = make([]byte, 32) }},
 		{"pending_guardian", func(f *authFixture, _ *transaction.Transaction) {
@@ -341,7 +341,7 @@ func TestAuthorizerRejectsConfiguredSignatureForgery(t *testing.T) {
 	tx := f.update(t, 20, f.first, f.second)
 	approval, _, err := tx.AccountAuthenticationSigningData()
 	require.NoError(t, err)
-	tx.Authentication.Signature = signSecp(f.second, approval)
+	tx.Signature = signSecp(f.second, approval)
 	_, err = f.authorizer.Authorize(tx, f.account, 20)
 	require.Error(t, err)
 	require.Error(t, f.authorizer.verify(42, nil, nil, nil))
@@ -380,13 +380,15 @@ func TestVerifySignaturesIndependentOfSourcePolicy(t *testing.T) {
 	_, err = f.authorizer.CheckAuthority(rotation, f.account, 30)
 	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
 	require.NoError(t, f.authorizer.VerifySignatures(rotation))
-	rotation.Authentication.Signature[0] ^= 1
+	rotation.Signature[0] ^= 1
 	require.Error(t, f.authorizer.VerifySignatures(rotation))
-	rotation.Authentication.Signature[0] ^= 1
+	rotation.Signature[0] ^= 1
 	rotation.Authentication.PossessionSignature[0] ^= 1
 	require.Error(t, f.authorizer.VerifySignatures(rotation))
 	require.Error(t, f.authorizer.VerifySignatures(nil))
 	require.Error(t, f.authorizer.VerifySignatures(&transaction.Transaction{}))
+	registration.Authentication.PublicKey = []byte{1}
+	require.Error(t, f.authorizer.VerifySignatures(registration))
 	registration.ChainID = []byte("X")
 	require.ErrorIs(t, f.authorizer.VerifySignatures(registration), ErrInvalidAuthority)
 }
@@ -427,7 +429,7 @@ func TestPolicyPreflightAccountRequirement(t *testing.T) {
 func TestUnsupportedPossessionSchemeRejectedBeforeApprovalSignature(t *testing.T) {
 	f := newAuthFixture(t)
 	tx := f.update(t, 10, nil, f.first)
-	tx.Authentication.Signature[0] ^= 1
+	tx.Signature[0] ^= 1
 	tx.Authentication.RequestedSchemeID = 123
 	require.ErrorIs(t, f.authorizer.VerifySignatures(tx), cryptoFactory.ErrUnsupportedAccountSignatureScheme)
 }

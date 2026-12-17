@@ -66,7 +66,7 @@ func TestAccountSignatureGasNormalUpdateAndEpochSelection(t *testing.T) {
 	tx.Data = []byte("abc")
 	require.Equal(t, uint64(144500), ed.ComputeGasLimit(tx))
 	tx.Authentication.PublicKey = make([]byte, 33)
-	tx.Authentication.Signature = make([]byte, 64)
+	tx.Signature = make([]byte, 64)
 	require.Equal(t, uint64(144500), ed.ComputeGasLimit(tx))
 	tx.Data = nil
 	tx.Authentication.Operation = transaction.AccountOperationUpdate

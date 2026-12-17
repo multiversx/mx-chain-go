@@ -1,5 +1,9 @@
 package crypto
 
+import "errors"
+
+var ErrInvalidAccountSignature = errors.New("invalid account signature")
+
 type SignatureScope uint8
 type SignatureSchemeID uint32
 

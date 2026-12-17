@@ -99,6 +99,17 @@ func TestManagedProcessComponents_createAPITransactionEvaluator(t *testing.T) {
 		assert.True(t, check.IfNil(vmContainerFactory))
 		assert.Contains(t, err.Error(), "not supported cache type")
 	})
+	t.Run("missing authorizer dependency", func(t *testing.T) {
+		args := components.GetProcessComponentsFactoryArgs(shardCoordinatorForShardID2)
+		args.CoreData = &simulationEpochCore{CoreComponentsHolder: args.CoreData}
+		pcf, err := processing.NewProcessComponentsFactory(args)
+		require.NoError(t, err)
+
+		evaluator, vmFactory, err := pcf.CreateAPITransactionEvaluator(&testscommon.EpochStartTriggerStub{})
+		require.ErrorIs(t, err, accountAuthentication.ErrInvalidDependencies)
+		require.Nil(t, evaluator)
+		require.Nil(t, vmFactory)
+	})
 	t.Run("should work for shard", func(t *testing.T) {
 		processArgs := components.GetProcessComponentsFactoryArgs(shardCoordinatorForShardID2)
 		pcf, err := processing.NewProcessComponentsFactory(processArgs)

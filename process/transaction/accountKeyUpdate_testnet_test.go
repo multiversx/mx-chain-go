@@ -6,27 +6,36 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"errors"
 	"math/big"
 	"testing"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/block"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
 	"github.com/multiversx/mx-chain-go/config"
+	"github.com/multiversx/mx-chain-go/factory"
 	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	"github.com/multiversx/mx-chain-go/integrationTests"
+	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/economics"
 	"github.com/multiversx/mx-chain-go/process/mock"
 	txproc "github.com/multiversx/mx-chain-go/process/transaction"
+	"github.com/multiversx/mx-chain-go/process/transactionEvaluator"
 	"github.com/multiversx/mx-chain-go/state"
+	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/chainParameters"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
 	"github.com/multiversx/mx-chain-go/testscommon/epochNotifier"
+	"github.com/multiversx/mx-chain-go/txcache"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+	datafield "github.com/multiversx/mx-chain-vm-common-go/parsers/dataField"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,7 +66,7 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 	args.AccountAuthenticationEpoch = flags.GetCurrentEpoch
 	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
 		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}},
+		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30}},
 	})
 	require.NoError(t, err)
 	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(registry, flags, args.GuardianChecker, []byte("T"))
@@ -81,6 +90,11 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 	args.TxFeeHandler = &mock.FeeAccumulatorStub{ProcessTransactionFeeCalled: func(cost, _ *big.Int, _ []byte) { totalCharged.Add(totalCharged, cost) }}
 	processor, err := txproc.NewTxProcessor(args)
 	require.NoError(t, err)
+	chain := &testscommon.ChainHandlerMock{}
+	simulationDB := &simulationAccountSource{AccountsAdapter: adb}
+	simulationArgs := args
+	simulationArgs.Accounts = simulationDB
+	evaluator := accountUpdateEvaluator(t, simulationArgs, fees, chain)
 	keys := []*secp.PrivateKey{secp.PrivKeyFromBytes([]byte{1}), secp.PrivKeyFromBytes([]byte{2}), secp.PrivKeyFromBytes([]byte{3})}
 	for step, at := range []uint32{10, 19, 20} {
 		epoch = at
@@ -106,11 +120,12 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 		approval, possession, signingErr := tx.AccountAuthenticationSigningData()
 		require.NoError(t, signingErr)
 		if epoch < 20 {
-			tx.Authentication.Signature = ed25519.Sign(legacyKey, approval)
+			tx.Signature = ed25519.Sign(legacyKey, approval)
 		} else {
-			tx.Authentication.Signature = signRegistrationSecp(keys[step-1], approval)
+			tx.Signature = signRegistrationSecp(keys[step-1], approval)
 		}
 		tx.Authentication.PossessionSignature = signRegistrationSecp(keys[step], possession)
+		checkUpdateSimulation(t, evaluator, chain, simulationDB, tx, at)
 		before, rootErr := adb.RootHash()
 		require.NoError(t, rootErr)
 		beforeFees := new(big.Int).Set(totalCharged)
@@ -148,4 +163,114 @@ func signRegistrationSecp(key *secp.PrivateKey, message []byte) []byte {
 	r.PutBytesUnchecked(result[:32])
 	s.PutBytesUnchecked(result[32:])
 	return result
+}
+
+func accountUpdateEvaluator(t *testing.T, args txproc.ArgsNewTxProcessor, fees process.EconomicsDataHandler, chain *testscommon.ChainHandlerMock) factory.TransactionEvaluator {
+	t.Helper()
+	accounts, err := transactionEvaluator.NewSimulationAccountsDB(args.Accounts)
+	require.NoError(t, err)
+	var epoch uint32
+	hook := &testscommon.BlockChainHookStub{
+		SetCurrentHeaderCalled: func(header data.HeaderHandler) error { epoch = header.GetEpoch(); return nil },
+		CurrentEpochCalled:     func() uint32 { return epoch },
+	}
+	args.Accounts = accounts
+	args.AccountAuthenticationEpoch = hook.CurrentEpoch
+	args.EconomicsFee, err = fees.WithAccountAuthenticationEpoch(hook.CurrentEpoch)
+	require.NoError(t, err)
+	args.TxFeeHandler = &mock.FeeAccumulatorStub{}
+	processor, err := txproc.NewTxProcessor(args)
+	require.NoError(t, err)
+	parser, err := datafield.NewOperationDataFieldParser(&datafield.ArgsOperationDataFieldParser{
+		AddressLength: args.PubkeyConv.Len(), Marshalizer: args.Marshalizer, EnableEpochsHandler: args.EnableEpochsHandler,
+	})
+	require.NoError(t, err)
+	simulator, err := transactionEvaluator.NewTransactionSimulator(transactionEvaluator.ArgsTxSimulator{
+		TransactionProcessor: processor, IntermediateProcContainer: &mock.IntermProcessorContainerStub{},
+		AddressPubKeyConverter: args.PubkeyConv, ShardCoordinator: args.ShardCoordinator,
+		VMOutputCacher: txcache.NewDisabledCache(), Marshalizer: args.Marshalizer, Hasher: args.Hasher,
+		DataFieldParser: parser, BlockChainHook: hook, SCRProcessor: &testscommon.SCProcessorMock{}, TxLogsProcessor: args.TxLogsProcessor,
+	})
+	require.NoError(t, err)
+	evaluator, err := transactionEvaluator.NewAPITransactionEvaluator(transactionEvaluator.ArgsApiTransactionEvaluator{
+		AccountAuthorizer: args.AccountAuthorizer, TxTypeHandler: args.TxTypeHandler, FeeHandler: args.EconomicsFee,
+		TxSimulator: simulator, Accounts: accounts, ShardCoordinator: args.ShardCoordinator,
+		EnableEpochsHandler: args.EnableEpochsHandler, BlockChain: chain, BlockChainHook: hook,
+	})
+	require.NoError(t, err)
+	return evaluator
+}
+
+type simulationAccountSource struct {
+	state.AccountsAdapter
+	loadErr error
+}
+
+func (db *simulationAccountSource) LoadAccount(address []byte) (vmcommon.AccountHandler, error) {
+	if db.loadErr != nil {
+		return nil, db.loadErr
+	}
+	return db.AccountsAdapter.LoadAccount(address)
+}
+
+func checkUpdateSimulation(t *testing.T, evaluator factory.TransactionEvaluator, chain *testscommon.ChainHandlerMock, db *simulationAccountSource, tx *transaction.Transaction, epoch uint32) {
+	t.Helper()
+	before, err := db.GetExistingAccount(tx.SndAddr)
+	require.NoError(t, err)
+	balance := new(big.Int).Set(before.(state.UserAccountHandler).GetBalance())
+	nonce := before.GetNonce()
+	version, scheme, commitment := state.GetAccountAuthentication(before)
+	root, err := db.RootHash()
+	require.NoError(t, err)
+	signed, err := tx.Marshal()
+	require.NoError(t, err)
+	checkUnchanged := func() {
+		t.Helper()
+		actual, err := db.GetExistingAccount(tx.SndAddr)
+		require.NoError(t, err)
+		require.Equal(t, nonce, actual.GetNonce())
+		require.Equal(t, balance, actual.(state.UserAccountHandler).GetBalance())
+		v, s, c := state.GetAccountAuthentication(actual)
+		require.Equal(t, version, v)
+		require.Equal(t, scheme, s)
+		require.Equal(t, commitment, c)
+		after, err := db.RootHash()
+		require.NoError(t, err)
+		require.Equal(t, root, after)
+		wire, err := tx.Marshal()
+		require.NoError(t, err)
+		require.Equal(t, signed, wire)
+	}
+
+	rejectedEpoch := uint32(20)
+	if epoch >= 20 {
+		rejectedEpoch = 30
+	}
+	require.NoError(t, chain.SetCurrentBlockHeaderAndRootHash(&block.Header{Epoch: rejectedEpoch}, nil))
+	quote, err := evaluator.ComputeTransactionGasLimit(tx)
+	require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)
+	require.Nil(t, quote)
+	checkUnchanged()
+	result, err := evaluator.SimulateTransactionExecution(tx)
+	require.NoError(t, err)
+	require.Equal(t, transaction.TxStatusFail, result.Status)
+	checkUnchanged()
+
+	require.NoError(t, chain.SetCurrentBlockHeaderAndRootHash(&block.Header{Epoch: epoch}, nil))
+	db.loadErr = errors.New("simulation account read failed")
+	result, err = evaluator.SimulateTransactionExecution(tx)
+	require.ErrorIs(t, err, db.loadErr)
+	require.Nil(t, result)
+	db.loadErr = nil
+	checkUnchanged()
+	quote, err = evaluator.ComputeTransactionGasLimit(tx)
+	require.NoError(t, err)
+	require.Equal(t, tx.GasLimit, quote.GasUnits)
+	checkUnchanged()
+	for range 2 {
+		result, err = evaluator.SimulateTransactionExecution(tx)
+		require.NoError(t, err)
+		require.Equal(t, transaction.TxStatusSuccess, result.Status, result.FailReason)
+		checkUnchanged()
+	}
 }

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
+	coreHash "github.com/multiversx/mx-chain-core-go/hashing/sha256"
 	"github.com/multiversx/mx-chain-core-go/marshal"
 	"github.com/multiversx/mx-chain-crypto-go/signing"
 	cryptoEd "github.com/multiversx/mx-chain-crypto-go/signing/ed25519"
@@ -24,8 +24,11 @@ import (
 	"github.com/multiversx/mx-chain-go/config"
 	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	"github.com/multiversx/mx-chain-go/node"
+	"github.com/multiversx/mx-chain-go/node/mock"
+	nodeMockFactory "github.com/multiversx/mx-chain-go/node/mock/factory"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
+	"github.com/multiversx/mx-chain-go/state"
 	"github.com/multiversx/mx-chain-go/state/accounts"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
 	stateMock "github.com/multiversx/mx-chain-go/testscommon/state"
@@ -34,16 +37,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
-	epoch := uint32(9)
+type admissionFixture struct {
+	node         *node.Node
+	components   *nodeMockFactory.CoreComponentsMock
+	shard        *mock.ShardCoordinatorMock
+	account      state.AccountAuthenticationHandler
+	epoch        uint32
+	lookupErr    error
+	legacy       ed25519.PrivateKey
+	unregistered ed25519.PrivateKey
+	key          *secp.PrivateKey
+	registration *transaction.Transaction
+}
+
+func newAdmissionFixture(t *testing.T) *admissionFixture {
+	t.Helper()
+	fixture := &admissionFixture{epoch: 9, shard: &mock.ShardCoordinatorMock{}}
 	flags := &enableEpochsHandlerMock.EnableEpochsHandlerStub{
-		GetCurrentEpochCalled: func() uint32 { return epoch },
+		GetCurrentEpochCalled: func() uint32 { return fixture.epoch },
 		IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, at uint32) bool {
 			return (flag == common.AccountKeyRegistrationFlag && at >= 10) ||
 				(flag == common.AccountConfiguredKeyEnforceFlag && at >= 20)
 		},
 	}
 	coreComponents := getDefaultCoreComponents()
+	coreComponents.Hash = coreHash.NewSha256()
 	coreComponents.IntMarsh = &marshal.GogoProtoMarshalizer{}
 	coreComponents.EnableEpochsHandlerField = flags
 	cryptoComponents := getDefaultCryptoComponents()
@@ -62,46 +80,107 @@ func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
 	account, err := accounts.NewUserAccount(address, &trie.DataTrieTrackerStub{}, &trie.TrieLeafParserStub{})
 	require.NoError(t, err)
 	require.NoError(t, account.AddToBalance(big.NewInt(1000000)))
-	missing := false
+	fixture.unregistered = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
+	other, err := accounts.NewUserAccount(fixture.unregistered.Public().(ed25519.PublicKey), &trie.DataTrieTrackerStub{}, &trie.TrieLeafParserStub{})
+	require.NoError(t, err)
+	require.NoError(t, other.AddToBalance(account.GetBalance()))
 	stateComponents := getDefaultStateComponents()
-	stateComponents.AccountsAPI = &stateMock.AccountsStub{GetExistingAccountCalled: func([]byte) (vmcommon.AccountHandler, error) {
-		if missing {
-			return nil, errors.New("missing account")
+	stateComponents.AccountsAPI = &stateMock.AccountsStub{GetExistingAccountCalled: func(addr []byte) (vmcommon.AccountHandler, error) {
+		if fixture.lookupErr != nil {
+			return nil, fixture.lookupErr
+		}
+
+		if bytes.Equal(addr, other.AddressBytes()) {
+			return other, nil
 		}
 		return account, nil
 	}}
 	bootstrap := getDefaultBootstrapComponents()
+	bootstrap.ShCoordinator = fixture.shard
 	processComponents := getDefaultProcessComponents()
 	processComponents.ShardCoord = bootstrap.ShCoordinator
-	n, err := node.NewNode(node.WithCoreComponents(coreComponents), node.WithCryptoComponents(cryptoComponents),
+	n, err := node.NewNode(node.WithAddressSignatureSize(64), node.WithCoreComponents(coreComponents), node.WithCryptoComponents(cryptoComponents),
 		node.WithStateComponents(stateComponents), node.WithBootstrapComponents(bootstrap), node.WithProcessComponents(processComponents))
 	require.NoError(t, err)
-	tx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte(coreComponents.ChainID()),
-		Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000,
-		Authentication: &transaction.AccountAuthentication{FormatVersion: 1, Operation: transaction.AccountOperationUpdate,
-			SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: address,
-			RequestedSchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), RequestedPublicKey: key.PubKey().SerializeCompressed()},
+	fixture.node, fixture.components, fixture.account = n, coreComponents, account
+	fixture.legacy, fixture.key = legacy, key
+	fixture.registration = fixture.signedTransaction(t, 0, nil, key)
+	return fixture
+}
+
+func (f *admissionFixture) signedTransaction(t *testing.T, version uint64, current, target *secp.PrivateKey) *transaction.Transaction {
+	t.Helper()
+	address := []byte(f.legacy.Public().(ed25519.PublicKey))
+	auth := &transaction.AccountAuthentication{
+		FormatVersion: transaction.AccountAuthenticationFormatVersion, PolicyVersion: version,
+		Operation: transaction.AccountOperationNormal,
+		SchemeID:  uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: address,
+	}
+	tx := &transaction.Transaction{
+		Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte(f.components.ChainID()),
+		Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000, Authentication: auth,
+	}
+	if current != nil {
+		auth.SchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
+		auth.PublicKey = current.PubKey().SerializeCompressed()
+	}
+	if target != nil {
+		auth.Operation = transaction.AccountOperationUpdate
+		auth.RequestedSchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
+		auth.RequestedPublicKey = target.PubKey().SerializeCompressed()
+	} else {
+		tx.RcvAddr = f.unregistered.Public().(ed25519.PublicKey)
+		tx.Value = big.NewInt(1)
 	}
 	approval, possession, err := tx.AccountAuthenticationSigningData()
 	require.NoError(t, err)
-	tx.Authentication.Signature = ed25519.Sign(legacy, approval)
-	digest := sha256.Sum256(possession)
+	if current == nil {
+		tx.Signature = ed25519.Sign(f.legacy, approval)
+	} else {
+		tx.Signature = signAccountMessage(current, approval)
+	}
+	if target != nil {
+		auth.PossessionSignature = signAccountMessage(target, possession)
+	}
+	return tx
+}
+
+func (f *admissionFixture) installKey(t *testing.T, version uint64, key *secp.PrivateKey) {
+	t.Helper()
+	tx := f.registration
+	scheme := tx.Authentication.RequestedSchemeID
+	commitment, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, scheme, key.PubKey().SerializeCompressed())
+	require.NoError(t, err)
+	require.NoError(t, f.account.SetAccountAuthentication(version, scheme, commitment))
+}
+
+func signAccountMessage(key *secp.PrivateKey, message []byte) []byte {
+	digest := sha256.Sum256(message)
 	signature := ecdsa.Sign(key, digest[:])
 	r, s := signature.R(), signature.S()
-	tx.Authentication.PossessionSignature = make([]byte, 64)
-	r.PutBytesUnchecked(tx.Authentication.PossessionSignature[:32])
-	s.PutBytesUnchecked(tx.Authentication.PossessionSignature[32:])
+	result := make([]byte, 64)
+	r.PutBytesUnchecked(result[:32])
+	s.PutBytesUnchecked(result[32:])
+	return result
+}
+
+func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
+	fixture := newAdmissionFixture(t)
+	n, tx, coreComponents := fixture.node, fixture.registration, fixture.components
+	require.ErrorIs(t, n.ValidateTransaction(nil), process.ErrNilTransaction)
+	require.ErrorIs(t, n.ValidateTransactionForSimulation(nil, false), process.ErrNilTransaction)
+	address, legacy := tx.SndAddr, fixture.legacy
 	require.ErrorIs(t, n.ValidateTransaction(tx), accountAuthentication.ErrAuthenticationDisabled)
-	epoch = 10
+	fixture.epoch = 10
 	require.NoError(t, n.ValidateTransaction(tx))
 	require.NoError(t, n.ValidateTransactionForSimulation(tx, false))
-	tx.Authentication.Signature[0] ^= 1
+	tx.Signature[0] ^= 1
 	require.Error(t, n.ValidateTransactionForSimulation(tx, false))
-	tx.Authentication.Signature[0] ^= 1
+	tx.Signature[0] ^= 1
 	tx.Authentication.PossessionSignature[0] ^= 1
 	require.Error(t, n.ValidateTransactionForSimulation(tx, false))
 	tx.Authentication.PossessionSignature[0] ^= 1
-	missing = true
+	fixture.lookupErr = state.ErrAccNotFound
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(tx, false), process.ErrAccountNotFound)
 	require.ErrorIs(t, n.ValidateTransaction(tx), process.ErrAccountNotFound)
 	legacyTx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: tx.ChainID,
@@ -112,7 +191,7 @@ func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
 	require.NoError(t, err)
 	legacyTx.Signature = ed25519.Sign(legacy, legacyMessage)
 	for _, at := range []uint32{9, 10, 19} {
-		epoch = at
+		fixture.epoch = at
 		require.NoError(t, n.ValidateTransactionForSimulation(legacyTx, false))
 		require.NoError(t, n.ValidateTransactionForSimulation(legacyTx, true))
 		require.ErrorIs(t, n.ValidateTransaction(legacyTx), process.ErrInsufficientFunds)
@@ -121,16 +200,14 @@ func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
 		require.NoError(t, n.ValidateTransactionForSimulation(legacyTx, false))
 		legacyTx.Signature[0] ^= 1
 	}
-	missing = false
-	commitment, err := transaction.AccountKeyCommitment(tx.ChainID, address, uint32(cryptoCommon.AccountSecp256k1TestScheme), key.PubKey().SerializeCompressed())
-	require.NoError(t, err)
-	require.NoError(t, account.SetAccountAuthentication(1, uint32(cryptoCommon.AccountSecp256k1TestScheme), commitment))
+	fixture.lookupErr = nil
+	fixture.installKey(t, 1, fixture.key)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, false), accountAuthentication.ErrUnsupportedAccount)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, true), accountAuthentication.ErrUnsupportedAccount)
-	missing = true
-	epoch = 20
+	fixture.lookupErr = state.ErrAccNotFound
+	fixture.epoch = 20
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, false), accountAuthentication.ErrConfiguredKeyRequired)
-	missing = false
+	fixture.lookupErr = nil
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, false), accountAuthentication.ErrConfiguredKeyRequired)
 	require.ErrorIs(t, n.ValidateTransaction(tx), accountAuthentication.ErrConfiguredKeyRequired)
 }

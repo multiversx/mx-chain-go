@@ -1044,6 +1044,7 @@ func CreateTxProcessorWithOneSCExecutorWithVMs(
 	}
 
 	argsTransactionEvaluator := transactionEvaluator.ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		TxTypeHandler:       txTypeHandler,
 		FeeHandler:          economicsData,
 		TxSimulator:         txSimulator,

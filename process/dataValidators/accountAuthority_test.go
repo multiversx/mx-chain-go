@@ -111,6 +111,27 @@ func TestTxValidatorNilAccountAuthorizer(t *testing.T) {
 	require.Nil(t, validator)
 }
 
+func TestTxValidatorAuthenticatedSenderLookup(t *testing.T) {
+	t.Parallel()
+
+	tx := &transaction.Transaction{Value: big.NewInt(0), Authentication: &transaction.AccountAuthentication{}}
+	intercepted := getInterceptedTxHandler(0, 0, 0, []byte("sender"), big.NewInt(0)).(*mock.InterceptedTxHandlerStub)
+	intercepted.TransactionCalled = func() data.TransactionHandler { return tx }
+	lookupErr := errors.New("account storage unavailable")
+	accounts := &stateMock.AccountsStub{GetExistingAccountCalled: func([]byte) (vmcommon.AccountHandler, error) {
+		return nil, lookupErr
+	}}
+	validator, err := dataValidators.NewTxValidator(accounts, createMockCoordinator("_", 0), &testscommon.WhiteListHandlerStub{},
+		testscommon.NewPubkeyConverterMock(32), &testscommon.TxVersionCheckerStub{}, &enableEpochsHandlerMock.EnableEpochsHandlerStub{},
+		100, &testscommon.AccountAuthorizerStub{})
+	require.NoError(t, err)
+	require.ErrorIs(t, validator.CheckTxPolicy(intercepted), lookupErr)
+	require.ErrorIs(t, validator.CheckTxValidity(intercepted), lookupErr)
+	lookupErr = state.ErrAccNotFound
+	require.ErrorIs(t, validator.CheckTxPolicy(intercepted), process.ErrAccountNotFound)
+	require.ErrorIs(t, validator.CheckTxValidity(intercepted), process.ErrAccountNotFound)
+}
+
 func TestTxValidatorRegistrationPreservesMissingRelayedV3Sender(t *testing.T) {
 	flags := &enableEpochsHandlerMock.EnableEpochsHandlerStub{IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, _ uint32) bool {
 		return flag == common.AccountKeyRegistrationFlag

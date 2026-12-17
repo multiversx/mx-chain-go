@@ -232,8 +232,9 @@ func TestInterceptedTxDataFactoryUsesAccountAuthorizer(t *testing.T) {
 	require.NoError(t, err)
 	tx := &dataTransaction.Transaction{Value: big.NewInt(0), SndAddr: bytes.Repeat([]byte{1}, 32), RcvAddr: bytes.Repeat([]byte{2}, 32),
 		ChainID: []byte(coreComponents.ChainID()), Version: dataTransaction.AccountAuthenticationTransactionVersion,
+		Signature: []byte("signature"),
 		Authentication: &dataTransaction.AccountAuthentication{FormatVersion: 1, Operation: dataTransaction.AccountOperationNormal,
-			SchemeID: 1, PublicKey: []byte("key"), Signature: []byte("signature")},
+			SchemeID: 1, PublicKey: []byte("key")},
 	}
 	wire, err := coreComponents.IntMarsh.Marshal(tx)
 	require.NoError(t, err)
@@ -241,7 +242,13 @@ func TestInterceptedTxDataFactoryUsesAccountAuthorizer(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorIs(t, intercepted.CheckValidity(), signatureError)
 	require.Equal(t, 1, calls)
-	tx.Signature = []byte("conflicting legacy signature")
+
+	_, err = factory.Create(wire[:len(wire)-1], "peer")
+	require.Error(t, err)
+	_, err = factory.Create(bytes.Repeat(wire, 2), "peer")
+	require.ErrorIs(t, err, process.ErrNonCanonicalTransactionEncoding)
+
+	tx.Signature = nil
 	wire, err = coreComponents.IntMarsh.Marshal(tx)
 	require.NoError(t, err)
 	intercepted, err = factory.Create(wire, "peer")
