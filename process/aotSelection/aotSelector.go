@@ -248,6 +248,14 @@ func (s *aotSelector) isSelfLeaderForRound(randomness []byte, round uint64, epoc
 // GetPreSelectedTransactions retrieves cached selection for the given nonce
 // If selection is ongoing, waits for completion with timeout (we need the result anyway)
 func (s *aotSelector) GetPreSelectedTransactions(blockNonce uint64) (*process.AOTSelectionResult, bool) {
+	result, found := s.getSelectionResult(blockNonce)
+	if !found || !bytes.Equal(result.ParentHash, s.blockChain.GetCurrentBlockHeaderHash()) {
+		return nil, false
+	}
+	return result, true
+}
+
+func (s *aotSelector) getSelectionResult(blockNonce uint64) (*process.AOTSelectionResult, bool) {
 	s.selectionMut.Lock()
 	if s.closed {
 		s.selectionMut.Unlock()
@@ -292,14 +300,11 @@ func (s *aotSelector) getFromCache(blockNonce uint64) (*process.AOTSelectionResu
 }
 
 // prepareAccountsForSelection ensures the accounts adapter is synced to the correct state
-func (s *aotSelector) prepareAccountsForSelection() error {
-	prevHeader := s.blockChain.GetCurrentBlockHeader()
+func (s *aotSelector) prepareAccountsForSelection(prevHeader data.HeaderHandler, prevHeaderHash []byte) error {
 	if prevHeader == nil {
 		log.Debug("prepareAccountsForSelection: no current header (genesis), skipping preparation")
 		return nil
 	}
-
-	prevHeaderHash := s.blockChain.GetCurrentBlockHeaderHash()
 
 	lastExecResHandler, err := common.GetOrCreateLastExecutionResultForPrevHeader(prevHeader, prevHeaderHash)
 	if err != nil {
@@ -389,8 +394,8 @@ func (s *aotSelector) runAOTSelection(targetNonce uint64, randomness []byte) {
 
 	log.Debug("runAOTSelection: starting", "targetNonce", targetNonce, "selectionBudget", selectionBudget)
 
-	// Prepare accounts adapter with correct state before selection
-	err := s.prepareAccountsForSelection()
+	parent, parentHash := s.blockChain.GetCurrentBlockHeaderAndHash()
+	err := s.prepareAccountsForSelection(parent, parentHash)
 	if err != nil {
 		log.Debug("runAOTSelection: failed to prepare accounts", "error", err)
 		s.sendResult(resultChan, nil)
@@ -427,6 +432,8 @@ func (s *aotSelector) runAOTSelection(targetNonce uint64, randomness []byte) {
 	}
 
 	// select transactions from tx cache
+	epoch := s.economicsDataHandler.GetCurrentEpoch()
+	options.SetProposalEpoch(epoch)
 	wrappedTxs, accumulatedGas, err := s.txCache.SimulateSelectTransactions(session, options, targetNonce)
 	if err != nil {
 		log.Debug("runAOTSelection: selection failed", "error", err)
@@ -450,6 +457,8 @@ func (s *aotSelector) runAOTSelection(targetNonce uint64, randomness []byte) {
 	}
 
 	result := &process.AOTSelectionResult{
+		ParentHash:          bytes.Clone(parentHash),
+		Epoch:               epoch,
 		TxHashes:            txHashes,
 		GasProvided:         accumulatedGas,
 		PredictedBlockNonce: targetNonce,

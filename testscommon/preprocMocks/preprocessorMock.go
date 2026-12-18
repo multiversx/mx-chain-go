@@ -29,7 +29,7 @@ type PreProcessorMock struct {
 	ProcessMiniBlockCalled                             func(miniBlock *block.MiniBlock, haveTime func() bool, haveAdditionalTime func() bool, scheduledMode bool, partialMbExecutionMode bool, indexOfLastTxProcessed int, preProcessorExecutionInfoHandler process.PreProcessorExecutionInfoHandler) ([][]byte, int, bool, error)
 	ProcessMiniBlockWithPolicyCalled                   func(miniBlock *block.MiniBlock, haveTime func() bool, haveAdditionalTime func() bool, scheduledMode bool, partialMbExecutionMode bool, indexOfLastTxProcessed int, preProcessorExecutionInfoHandler process.PreProcessorExecutionInfoHandler, gasProcessingPolicy process.GasProcessingPolicy) ([][]byte, int, bool, error)
 	CreateAndProcessMiniBlocksCalled                   func(haveTime func() bool) (block.MiniBlockSlice, error)
-	SelectOutgoingTransactionsCalled                   func(bandwidth uint64, nonce uint64, haveTimeForSelection func() bool) ([][]byte, []data.TransactionHandler, error)
+	SelectOutgoingTransactionsCalled                   func(bandwidth uint64, nonce uint64, epoch uint32, haveTimeForSelection func() bool) ([][]byte, []data.TransactionHandler, error)
 	GetAllCurrentUsedTxsCalled                         func() map[string]data.TransactionHandler
 	AddTxsFromMiniBlocksCalled                         func(miniBlocks block.MiniBlockSlice)
 	AddTransactionsCalled                              func(txHandlers []data.TransactionHandler)
@@ -155,12 +155,13 @@ func (ppm *PreProcessorMock) ProcessMiniBlock(
 func (ppm *PreProcessorMock) SelectOutgoingTransactions(
 	bandwidth uint64,
 	nonce uint64,
+	epoch uint32,
 	haveTimeForSelection func() bool,
 ) ([][]byte, []data.TransactionHandler, error) {
 	if ppm.SelectOutgoingTransactionsCalled == nil {
 		return nil, nil, nil
 	}
-	return ppm.SelectOutgoingTransactionsCalled(bandwidth, nonce, haveTimeForSelection)
+	return ppm.SelectOutgoingTransactionsCalled(bandwidth, nonce, epoch, haveTimeForSelection)
 }
 
 // CreateAndProcessMiniBlocks creates miniblocks from storage and processes the reward transactions added into the miniblocks

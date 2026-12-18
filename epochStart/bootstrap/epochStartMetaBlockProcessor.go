@@ -123,7 +123,7 @@ func NewEpochStartMetaBlockProcessor(
 }
 
 // Validate will return nil as there is no need for validation
-func (e *epochStartMetaBlockProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (e *epochStartMetaBlockProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

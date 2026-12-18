@@ -27,6 +27,7 @@ type gasConfig struct {
 	minGasLimit                 uint64
 	extraGasLimitGuardedTx      uint64
 	maxGasHigherFactorAccepted  uint64
+	accountSignatureSurcharges  map[uint32]uint64
 }
 
 type convertedGenericEconomicValues struct {
@@ -185,6 +186,9 @@ func checkAndParseFeeSettings(feeSettings config.FeeSettings) ([]*gasConfig, err
 	if len(feeSettings.GasLimitSettings) == 0 {
 		return nil, process.ErrEmptyGasLimitSettings
 	}
+	if err := validateAccountSignatureGasEpochs(feeSettings.GasLimitSettings); err != nil {
+		return nil, err
+	}
 
 	gasConfigSlice := make([]*gasConfig, 0, len(feeSettings.GasLimitSettings))
 	for _, gasLimitSetting := range feeSettings.GasLimitSettings {
@@ -264,6 +268,10 @@ func checkAndParseGasLimitSettings(gasLimitSetting config.GasLimitSetting) (*gas
 	}
 	if gc.maxGasHigherFactorAccepted < 1 {
 		return nil, fmt.Errorf("%w for epoch %d, it is set to 0", process.ErrInvalidMaxGasHigherFactorAccepted, gasLimitSetting.EnableEpoch)
+	}
+	gc.accountSignatureSurcharges, err = parseAccountSignatureSurcharges(gasLimitSetting.AccountSignatureSurcharges, gc)
+	if err != nil {
+		return nil, fmt.Errorf("%w at epoch %d", err, gasLimitSetting.EnableEpoch)
 	}
 
 	return gc, nil

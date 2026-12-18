@@ -16,7 +16,7 @@ type MetaBlockInterceptorProcessorStub struct {
 }
 
 // Validate -
-func (m *MetaBlockInterceptorProcessorStub) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (m *MetaBlockInterceptorProcessorStub) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

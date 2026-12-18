@@ -56,6 +56,21 @@ var (
 	}
 )
 
+func configureStakingV35(cfg *config.Configs) {
+	epochs := cfg.EpochConfig.EnableEpochs
+	cfg.EpochConfig.EnableEpochs = config.EnableEpochs{
+		AccountSchemeTransitions:  epochs.AccountSchemeTransitions,
+		MaxNodesChangeEnableEpoch: epochs.MaxNodesChangeEnableEpoch,
+		BLSMultiSignerEnableEpoch: epochs.BLSMultiSignerEnableEpoch,
+		StakingV4Step1EnableEpoch: 100,
+		StakingV4Step2EnableEpoch: 101,
+		StakingV4Step3EnableEpoch: 102,
+		AndromedaEnableEpoch:      1,
+		SupernovaEnableEpoch:      100,
+	}
+	cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch[2].EpochEnable = cfg.EpochConfig.EnableEpochs.StakingV4Step3EnableEpoch
+}
+
 // Test description:
 //  Test that delegation contract created with MakeNewContractFromValidatorData works properly
 //  Also check that delegate and undelegate works properly and the top-up remain the same if every delegator undelegates.
@@ -90,23 +105,7 @@ func TestChainSimulator_MakeNewContractFromValidatorData(t *testing.T) {
 			MetaChainMinNodes:              3,
 			NumNodesWaitingListMeta:        3,
 			NumNodesWaitingListShard:       3,
-			AlterConfigsFunction: func(cfg *config.Configs) {
-				maxNodesChangeEnableEpoch := cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch
-				blsMultiSignerEnableEpoch := cfg.EpochConfig.EnableEpochs.BLSMultiSignerEnableEpoch
-
-				cfg.EpochConfig.EnableEpochs = config.EnableEpochs{}
-				cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch = maxNodesChangeEnableEpoch
-				cfg.EpochConfig.EnableEpochs.BLSMultiSignerEnableEpoch = blsMultiSignerEnableEpoch
-
-				cfg.EpochConfig.EnableEpochs.StakingV4Step1EnableEpoch = 100
-				cfg.EpochConfig.EnableEpochs.StakingV4Step2EnableEpoch = 101
-				cfg.EpochConfig.EnableEpochs.StakingV4Step3EnableEpoch = 102
-
-				cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch[2].EpochEnable = 102
-
-				cfg.EpochConfig.EnableEpochs.AndromedaEnableEpoch = 1
-				cfg.EpochConfig.EnableEpochs.SupernovaEnableEpoch = 100
-			},
+			AlterConfigsFunction:           configureStakingV35,
 		})
 		require.Nil(t, err)
 		require.NotNil(t, cs)
@@ -139,24 +138,7 @@ func TestChainSimulator_MakeNewContractFromValidatorData(t *testing.T) {
 			MetaChainMinNodes:              3,
 			NumNodesWaitingListMeta:        3,
 			NumNodesWaitingListShard:       3,
-			AlterConfigsFunction: func(cfg *config.Configs) {
-				maxNodesChangeEnableEpoch := cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch
-				blsMultiSignerEnableEpoch := cfg.EpochConfig.EnableEpochs.BLSMultiSignerEnableEpoch
-
-				// set all activation epoch values on 0
-				cfg.EpochConfig.EnableEpochs = config.EnableEpochs{}
-				cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch = maxNodesChangeEnableEpoch
-				cfg.EpochConfig.EnableEpochs.BLSMultiSignerEnableEpoch = blsMultiSignerEnableEpoch
-
-				cfg.EpochConfig.EnableEpochs.StakingV4Step1EnableEpoch = 100
-				cfg.EpochConfig.EnableEpochs.StakingV4Step2EnableEpoch = 101
-				cfg.EpochConfig.EnableEpochs.StakingV4Step3EnableEpoch = 102
-
-				cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch[2].EpochEnable = 102
-
-				cfg.EpochConfig.EnableEpochs.AndromedaEnableEpoch = 1
-				cfg.EpochConfig.EnableEpochs.SupernovaEnableEpoch = 100
-			},
+			AlterConfigsFunction:           configureStakingV35,
 		})
 		require.Nil(t, err)
 		require.NotNil(t, cs)

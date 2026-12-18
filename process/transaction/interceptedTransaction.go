@@ -24,6 +24,7 @@ var _ process.InterceptedData = (*InterceptedTransaction)(nil)
 
 // InterceptedTransaction holds and manages a transaction based struct with extended functionality
 type InterceptedTransaction struct {
+	accountAuthorizer      process.AccountAuthorizer
 	tx                     *transaction.Transaction
 	protoMarshalizer       marshal.Marshalizer
 	signMarshalizer        marshal.Marshalizer
@@ -64,6 +65,7 @@ func NewInterceptedTransaction(
 	txSignHasher hashing.Hasher,
 	txVersionChecker process.TxVersionCheckerHandler,
 	enableEpochsHandler common.EnableEpochsHandler,
+	accountAuthorizer process.AccountAuthorizer,
 ) (*InterceptedTransaction, error) {
 
 	if txBuff == nil {
@@ -112,7 +114,11 @@ func NewInterceptedTransaction(
 		return nil, process.ErrNilEnableEpochsHandler
 	}
 
-	tx, err := createTx(protoMarshalizer, txBuff)
+	if check.IfNil(accountAuthorizer) {
+		return nil, process.ErrNilAccountAuthorizer
+	}
+
+	tx, err := createProtoTx(protoMarshalizer, txBuff)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +128,7 @@ func NewInterceptedTransaction(
 	}
 
 	inTx := &InterceptedTransaction{
+		accountAuthorizer:      accountAuthorizer,
 		tx:                     tx,
 		protoMarshalizer:       protoMarshalizer,
 		signMarshalizer:        signMarshalizer,
@@ -146,6 +153,13 @@ func NewInterceptedTransaction(
 	}
 
 	return inTx, nil
+}
+
+func createProtoTx(marshalizer marshal.Marshalizer, txBuff []byte) (*transaction.Transaction, error) {
+	if err := transaction.CheckAccountAuthenticationWireSize(txBuff); err != nil {
+		return nil, err
+	}
+	return createTx(marshalizer, txBuff)
 }
 
 func createTx(marshalizer marshal.Marshalizer, txBuff []byte) (*transaction.Transaction, error) {
@@ -194,11 +208,33 @@ func createRelayedV2(relayedTx *transaction.Transaction, args [][]byte) (*transa
 	return tx, nil
 }
 
+func (inTx *InterceptedTransaction) CheckIntegrity() error {
+	return inTx.integrity(inTx.tx)
+}
+
+// CheckValidityForRecovery verifies envelopes without the receiving epoch's fee rules.
+func (inTx *InterceptedTransaction) CheckValidityForRecovery() error {
+	if inTx.tx.Authentication == nil {
+		return inTx.CheckValidity()
+	}
+	if err := inTx.checkStructure(inTx.tx); err != nil {
+		return err
+	}
+	if err := inTx.feeHandler.CheckRecoveryTxValues(inTx.tx); err != nil {
+		return err
+	}
+	return inTx.accountAuthorizer.VerifySignatures(inTx.tx)
+}
+
 // CheckValidity checks if the received transaction is valid (not nil fields, valid sig and so on)
 func (inTx *InterceptedTransaction) CheckValidity() error {
 	err := inTx.integrity(inTx.tx)
 	if err != nil {
 		return err
+	}
+
+	if inTx.tx.Authentication != nil {
+		return inTx.accountAuthorizer.VerifySignatures(inTx.tx)
 	}
 
 	whiteListedVerified := inTx.whiteListerVerifiedTxs.IsWhiteListed(inTx)
@@ -399,12 +435,26 @@ func (inTx *InterceptedTransaction) processFields(txBuff []byte) error {
 
 // integrity checks for not nil fields and negative value
 func (inTx *InterceptedTransaction) integrity(tx *transaction.Transaction) error {
+	if err := inTx.checkStructure(tx); err != nil {
+		return err
+	}
+	if err := inTx.checkMaxGasPrice(); err != nil {
+		return err
+	}
+	return inTx.feeHandler.CheckValidityTxValues(tx)
+}
+
+func (inTx *InterceptedTransaction) checkStructure(tx *transaction.Transaction) error {
 	err := inTx.txVersionChecker.CheckTxVersion(tx)
 	if err != nil {
 		return err
 	}
 
-	err = tx.CheckIntegrity()
+	if tx.Authentication != nil {
+		err = tx.CheckAccountAuthenticationIntegrity()
+	} else {
+		err = tx.CheckIntegrity()
+	}
 	if err != nil {
 		return err
 	}
@@ -419,12 +469,7 @@ func (inTx *InterceptedTransaction) integrity(tx *transaction.Transaction) error
 		return process.ErrInvalidSndAddr
 	}
 
-	err = inTx.checkMaxGasPrice()
-	if err != nil {
-		return err
-	}
-
-	return inTx.feeHandler.CheckValidityTxValues(tx)
+	return nil
 }
 
 func (inTx *InterceptedTransaction) checkMaxGasPrice() error {

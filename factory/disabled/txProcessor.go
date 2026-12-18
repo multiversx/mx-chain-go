@@ -30,3 +30,10 @@ func (txProc *TxProcessor) VerifyGuardian(_ *transaction.Transaction, _ state.Us
 func (txProc *TxProcessor) IsInterfaceNil() bool {
 	return txProc == nil
 }
+
+func (txProc *TxProcessor) CheckSelectionAuthority(tx *transaction.Transaction, _ *state.AccountsEphemeralProvider, _ uint32) error {
+	if tx.Authentication != nil {
+		return transaction.ErrInvalidAccountAuthentication
+	}
+	return nil
+}

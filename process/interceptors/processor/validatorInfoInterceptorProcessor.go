@@ -38,7 +38,7 @@ func checkArgs(args ArgValidatorInfoInterceptorProcessor) error {
 }
 
 // Validate returns nil as validation is done on Save
-func (viip *validatorInfoInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (viip *validatorInfoInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

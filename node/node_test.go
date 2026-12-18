@@ -1927,6 +1927,127 @@ func getDefaultTransactionArgs() *external.ArgsCreateTransaction {
 	}
 }
 
+func newTransactionCreationNode(t *testing.T) (*node.Node, *nodeMockFactory.CoreComponentsMock) {
+	t.Helper()
+	components := getDefaultCoreComponents()
+	components.IntMarsh = &marshal.GogoProtoMarshalizer{}
+	components.Hash = sha256.NewSha256()
+	n, err := node.NewNode(node.WithCoreComponents(components), node.WithStateComponents(getDefaultStateComponents()),
+		node.WithAddressSignatureSize(64))
+	require.NoError(t, err)
+
+	return n, components
+}
+
+func TestCreateTransaction_LegacyVersionThree(t *testing.T) {
+	t.Parallel()
+
+	n, components := newTransactionCreationNode(t)
+
+	args := external.ArgsCreateTransaction{
+		Sender: testscommon.TestAddressAlice, Receiver: testscommon.TestAddressBob,
+		Version: 3, Value: "1", ChainID: components.ChainID(), SignatureHex: "ab",
+	}
+	expected := &transaction.Transaction{
+		SndAddr: testscommon.TestPubKeyAlice, RcvAddr: testscommon.TestPubKeyBob,
+		Version: 3, Value: big.NewInt(1), ChainID: []byte(components.ChainID()), Signature: []byte{0xab},
+	}
+	checkTransaction := func() {
+		t.Helper()
+		tx, hash, err := n.CreateTransaction(&args)
+		require.NoError(t, err)
+		require.Equal(t, expected, tx)
+		want, err := core.CalculateHash(components.IntMarsh, components.Hash, expected)
+		require.NoError(t, err)
+		require.Equal(t, want, hash)
+	}
+	checkTransaction()
+	args.Options = transaction.MaskGuardedTransaction
+	args.Guardian, args.GuardianSigHex = testscommon.TestAddressBob, "cd"
+	expected.Options = transaction.MaskGuardedTransaction
+	expected.GuardianAddr, expected.GuardianSignature = testscommon.TestPubKeyBob, []byte{0xcd}
+	checkTransaction()
+	args.Options, args.Guardian, args.GuardianSigHex = 0, "", ""
+	expected.Options, expected.GuardianAddr, expected.GuardianSignature = 0, nil, nil
+	args.Relayer, args.RelayerSignatureHex = testscommon.TestAddressBob, "ef"
+	expected.RelayerAddr, expected.RelayerSignature = testscommon.TestPubKeyBob, []byte{0xef}
+	checkTransaction()
+
+	for _, invalid := range []external.ArgsCreateTransaction{
+		{Relayer: "invalid"}, {Relayer: strings.Repeat("a", 65)},
+		{RelayerSignatureHex: "zz"}, {RelayerSignatureHex: strings.Repeat("ab", 65)},
+		{Guardian: testscommon.TestAddressBob},
+	} {
+		invalid.Sender, invalid.Receiver = args.Sender, args.Receiver
+		invalid.Version, invalid.Value, invalid.ChainID = args.Version, args.Value, args.ChainID
+		_, _, err := n.CreateTransaction(&invalid)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, transaction.ErrInvalidAccountAuthentication)
+	}
+}
+
+func TestCreateTransaction_AccountAuthentication(t *testing.T) {
+	t.Parallel()
+
+	n, components := newTransactionCreationNode(t)
+
+	args := external.ArgsCreateTransaction{
+		Sender: testscommon.TestAddressAlice, Receiver: testscommon.TestAddressBob,
+		Version: transaction.AccountAuthenticationTransactionVersion, Value: "1", ChainID: components.ChainID(),
+		SignatureHex: strings.Repeat("ab", transaction.MaxAccountAuthenticationSignatureBytes),
+		Authentication: &transaction.AccountAuthentication{
+			FormatVersion: transaction.AccountAuthenticationFormatVersion,
+			SchemeID:      2, PublicKey: []byte{1}, Operation: transaction.AccountOperationNormal,
+		},
+	}
+	tx, hash, err := n.CreateTransaction(&args)
+	require.NoError(t, err)
+	require.Equal(t, args.Authentication, tx.Authentication)
+	require.Equal(t, args.SignatureHex, hex.EncodeToString(tx.Signature))
+	expected, err := core.CalculateHash(components.IntMarsh, components.Hash, tx)
+	require.NoError(t, err)
+	require.Equal(t, expected, hash)
+
+	for _, tc := range []struct {
+		name   string
+		change func(*external.ArgsCreateTransaction)
+	}{
+		{"guardian", func(a *external.ArgsCreateTransaction) { a.Guardian = testscommon.TestAddressBob }},
+		{"guardian signature only", func(a *external.ArgsCreateTransaction) { a.GuardianSigHex = "01" }},
+		{"relayer", func(a *external.ArgsCreateTransaction) { a.Relayer = testscommon.TestAddressBob }},
+		{"relayer signature only", func(a *external.ArgsCreateTransaction) { a.RelayerSignatureHex = "01" }},
+		{"missing signature", func(a *external.ArgsCreateTransaction) { a.SignatureHex = "" }},
+		{"oversized signature", func(a *external.ArgsCreateTransaction) { a.SignatureHex += "00" }},
+		{"odd signature", func(a *external.ArgsCreateTransaction) { a.SignatureHex = "a" }},
+		{"invalid signature", func(a *external.ArgsCreateTransaction) { a.SignatureHex = "zz" }},
+		{"missing version", func(a *external.ArgsCreateTransaction) { a.Version = 0 }},
+		{"missing chain", func(a *external.ArgsCreateTransaction) { a.ChainID = "" }},
+		{"invalid value", func(a *external.ArgsCreateTransaction) { a.Value = "x" }},
+		{"legacy version", func(a *external.ArgsCreateTransaction) { a.Version = 1 }},
+		{"options", func(a *external.ArgsCreateTransaction) { a.Options = transaction.MaskSignedWithHash }},
+		{"oversized data", func(a *external.ArgsCreateTransaction) {
+			a.DataField = make([]byte, transaction.MaxAccountAuthenticationDataBytes+1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := args
+			tc.change(&invalid)
+			tx, hash, err := n.CreateTransaction(&invalid)
+			require.ErrorIs(t, err, transaction.ErrInvalidAccountAuthentication)
+			require.Nil(t, tx)
+			require.Nil(t, hash)
+		})
+	}
+	components.Hash = nil
+	_, _, err = n.CreateTransaction(&args)
+	require.ErrorIs(t, err, core.ErrNilHasher)
+	require.NotErrorIs(t, err, transaction.ErrInvalidAccountAuthentication)
+
+	args.Authentication = nil
+	_, _, err = n.CreateTransaction(&args)
+	require.ErrorIs(t, err, node.ErrInvalidSignatureLength)
+}
+
 func TestCreateTransaction_NilArgsShouldErr(t *testing.T) {
 	t.Parallel()
 
@@ -3552,6 +3673,60 @@ func TestNode_GetAccountAccountExistsShouldReturn(t *testing.T) {
 	require.Equal(t, []byte("code hash"), recovAccnt.CodeHash)
 	require.Equal(t, []byte("metadata"), recovAccnt.CodeMetadata)
 	require.Equal(t, testscommon.TestAddressAlice, recovAccnt.OwnerAddress)
+	require.Nil(t, recovAccnt.Authentication)
+}
+
+func TestNode_GetAccountAuthenticationAtRequestedRoot(t *testing.T) {
+	t.Parallel()
+
+	const scheme = 2
+	address := testscommon.TestPubKeyBob
+	previous, err := accounts.NewUserAccount(address, &trieMock.DataTrieTrackerStub{}, &trieMock.TrieLeafParserStub{})
+	require.NoError(t, err)
+	current, err := accounts.NewUserAccount(address, &trieMock.DataTrieTrackerStub{}, &trieMock.TrieLeafParserStub{})
+	require.NoError(t, err)
+	first, err := transaction.AccountKeyCommitment([]byte("T"), address, scheme, []byte("first"))
+	require.NoError(t, err)
+	second, err := transaction.AccountKeyCommitment([]byte("T"), address, scheme+1, []byte("second"))
+	require.NoError(t, err)
+	require.NoError(t, previous.SetAccountAuthentication(scheme, first))
+	require.NoError(t, current.SetAccountAuthentication(scheme, first))
+	require.NoError(t, current.SetAccountAuthentication(scheme+1, second))
+	previous.IncreaseNonce(7)
+	current.IncreaseNonce(8)
+
+	root := []byte{0xab}
+	reads := 0
+	n := getNodeWithAccount(&stateMock.AccountsStub{
+		GetAccountWithBlockInfoCalled: func(_ []byte, options common.RootHashHolder) (vmcommon.AccountHandler, common.BlockInfo, error) {
+			reads++
+			if bytes.Equal(options.GetRootHash(), root) {
+				return previous, holders.NewBlockInfo(nil, 10, root), nil
+			}
+			return current, holders.NewBlockInfo(nil, 11, []byte{0xcd}), nil
+		},
+	})
+	account, _, err := n.GetAccount(testscommon.TestAddressBob, api.AccountQueryOptions{})
+	require.NoError(t, err)
+	require.Equal(t, uint64(8), account.Nonce)
+	require.Equal(t, []api.AccountAuthenticationResponse{
+		{SchemeID: scheme, KeyCommitment: hex.EncodeToString(first)},
+		{SchemeID: scheme + 1, KeyCommitment: hex.EncodeToString(second)},
+	}, account.Authentication)
+
+	options := api.AccountQueryOptions{WithKeys: true, BlockRootHash: root}
+	account, info, err := n.GetAccountWithKeys(testscommon.TestAddressBob, options, t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "ab", info.RootHash)
+	require.Equal(t, uint64(7), account.Nonce)
+	require.Equal(t, []api.AccountAuthenticationResponse{
+		{SchemeID: scheme, KeyCommitment: hex.EncodeToString(first)},
+	}, account.Authentication)
+	require.Equal(t, 2, reads)
+
+	current.Authentication.Latest.KeyCommitment = nil
+	_, _, err = n.GetAccount(testscommon.TestAddressBob, api.AccountQueryOptions{})
+	require.ErrorIs(t, err, accounts.ErrInvalidAccountAuthentication)
 }
 
 func TestNode_GetAccountAccountWithKeysErrorShouldFail(t *testing.T) {

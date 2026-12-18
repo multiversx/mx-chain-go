@@ -2,12 +2,19 @@ package processing_test
 
 import (
 	"bytes"
+	"errors"
 	"math/big"
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
+	"github.com/multiversx/mx-chain-core-go/data/block"
+	"github.com/multiversx/mx-chain-core-go/data/transaction"
+	"github.com/multiversx/mx-chain-go/common"
+	"github.com/multiversx/mx-chain-go/factory"
 	"github.com/multiversx/mx-chain-go/factory/processing"
+	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/process/mock"
 	"github.com/multiversx/mx-chain-go/state"
@@ -92,6 +99,17 @@ func TestManagedProcessComponents_createAPITransactionEvaluator(t *testing.T) {
 		assert.True(t, check.IfNil(vmContainerFactory))
 		assert.Contains(t, err.Error(), "not supported cache type")
 	})
+	t.Run("missing authorizer dependency", func(t *testing.T) {
+		args := components.GetProcessComponentsFactoryArgs(shardCoordinatorForShardID2)
+		args.CoreData = &simulationEpochCore{CoreComponentsHolder: args.CoreData}
+		pcf, err := processing.NewProcessComponentsFactory(args)
+		require.NoError(t, err)
+
+		evaluator, vmFactory, err := pcf.CreateAPITransactionEvaluator(&testscommon.EpochStartTriggerStub{})
+		require.ErrorIs(t, err, accountAuthentication.ErrInvalidDependencies)
+		require.Nil(t, evaluator)
+		require.Nil(t, vmFactory)
+	})
 	t.Run("should work for shard", func(t *testing.T) {
 		processArgs := components.GetProcessComponentsFactoryArgs(shardCoordinatorForShardID2)
 		pcf, err := processing.NewProcessComponentsFactory(processArgs)
@@ -114,4 +132,57 @@ func TestManagedProcessComponents_createAPITransactionEvaluator(t *testing.T) {
 		assert.False(t, check.IfNil(vmContainerFactory))
 		require.NoError(t, vmContainerFactory.Close())
 	})
+}
+
+type simulationEpochCore struct {
+	factory.CoreComponentsHolder
+	epochs common.EnableEpochsHandler
+}
+
+func (c *simulationEpochCore) EnableEpochsHandler() common.EnableEpochsHandler { return c.epochs }
+
+type simulationEpochFlags struct{ common.EnableEpochsHandler }
+
+func (f *simulationEpochFlags) GetCurrentEpoch() uint32 { return 20 }
+func (f *simulationEpochFlags) IsFlagEnabledInEpoch(flag core.EnableEpochFlag, epoch uint32) bool {
+	if flag == common.AccountConfiguredKeyEnforceFlag {
+		return epoch >= 20
+	}
+	return f.EnableEpochsHandler.IsFlagEnabledInEpoch(flag, epoch)
+}
+
+func TestAPISimulationAuthorizesAtExecutionEpoch(t *testing.T) {
+	coordinator := mock.NewMultiShardsCoordinatorMock(3)
+	args := components.GetProcessComponentsFactoryArgs(coordinator)
+	flags := &simulationEpochFlags{EnableEpochsHandler: args.CoreData.EnableEpochsHandler()}
+	args.CoreData = &simulationEpochCore{CoreComponentsHolder: args.CoreData, epochs: flags}
+	address := bytes.Repeat([]byte{1}, 32)
+	address[31] = 0
+	live := args.State.AccountsAdapter()
+	account, err := live.LoadAccount(address)
+	require.NoError(t, err)
+	require.NoError(t, account.(state.UserAccountHandler).AddToBalance(big.NewInt(1000000000000000000)))
+	require.NoError(t, live.SaveAccount(account))
+	_, err = live.Commit()
+	require.NoError(t, err)
+	stateComponents := factoryMock.NewStateComponentsMockFromRealComponent(args.State)
+	stateComponents.AccountsAPI = live
+	args.State = stateComponents
+	pcf, err := processing.NewProcessComponentsFactory(args)
+	require.NoError(t, err)
+	evaluator, vmFactory, err := pcf.CreateAPITransactionEvaluator(&testscommon.EpochStartTriggerStub{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, vmFactory.Close()) })
+	for _, epoch := range []uint32{19, 20, 19} {
+		require.NoError(t, args.Data.Blockchain().SetCurrentBlockHeaderAndRootHash(&block.Header{Epoch: epoch}, nil))
+		tx := &transaction.Transaction{Nonce: 1, Version: 1, Value: big.NewInt(0), SndAddr: address, RcvAddr: address, GasLimit: 50000, GasPrice: 1000000000}
+		result, simulationErr := evaluator.SimulateTransactionExecution(tx)
+		require.NoError(t, simulationErr)
+		if epoch == 20 {
+			require.Equal(t, errors.Join(process.ErrTransactionNotExecutable, accountAuthentication.ErrConfiguredKeyRequired).Error(), result.FailReason)
+		} else {
+			require.Equal(t, process.ErrHigherNonceInTransaction.Error(), result.FailReason)
+		}
+		require.Equal(t, uint32(20), flags.GetCurrentEpoch())
+	}
 }

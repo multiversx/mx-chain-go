@@ -121,6 +121,7 @@ func createInterceptedTxWithTxFeeHandlerAndVersionChecker(tx *dataTransaction.Tr
 		&hashingMocks.HasherMock{},
 		txVerChecker,
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 }
 
@@ -165,6 +166,7 @@ func createInterceptedTxFromPlainTx(tx *dataTransaction.Transaction, txFeeHandle
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 }
 
@@ -214,6 +216,7 @@ func createInterceptedTxFromPlainTxWithArgParser(tx *dataTransaction.Transaction
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(tx.Version),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(common.RelayedTransactionsV3Flag),
+		&testscommon.AccountAuthorizerStub{},
 	)
 }
 
@@ -263,6 +266,7 @@ func createInterceptedTxFromPlainTxWithEnableEpochsHandler(tx *dataTransaction.T
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(tx.Version),
 		enableEpochsHandler,
+		&testscommon.AccountAuthorizerStub{},
 	)
 }
 
@@ -288,6 +292,7 @@ func TestNewInterceptedTransaction_NilBufferShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -314,6 +319,7 @@ func TestNewInterceptedTransaction_NilArgsParser(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -340,6 +346,7 @@ func TestNewInterceptedTransaction_NilVersionChecker(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		nil,
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -366,6 +373,7 @@ func TestNewInterceptedTransaction_NilMarshalizerShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -392,6 +400,7 @@ func TestNewInterceptedTransaction_NilSignMarshalizerShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -418,6 +427,7 @@ func TestNewInterceptedTransaction_NilHasherShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -444,6 +454,7 @@ func TestNewInterceptedTransaction_NilKeyGenShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -470,6 +481,7 @@ func TestNewInterceptedTransaction_NilSignerShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -496,6 +508,7 @@ func TestNewInterceptedTransaction_NilPubkeyConverterShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -522,6 +535,7 @@ func TestNewInterceptedTransaction_NilCoordinatorShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -548,6 +562,7 @@ func TestNewInterceptedTransaction_NilFeeHandlerShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -574,6 +589,7 @@ func TestNewInterceptedTransaction_NilWhiteListerVerifiedTxsShouldErr(t *testing
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -600,6 +616,7 @@ func TestNewInterceptedTransaction_InvalidChainIDShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -626,6 +643,7 @@ func TestNewInterceptedTransaction_NilTxSignHasherShouldErr(t *testing.T) {
 		nil,
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -652,6 +670,7 @@ func TestNewInterceptedTransaction_NilEnableEpochsHandlerShouldErr(t *testing.T)
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		nil,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -684,6 +703,7 @@ func TestNewInterceptedTransaction_UnmarshalingTxFailsShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(1),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txi)
@@ -756,6 +776,7 @@ func TestNewInterceptedTransaction_NonCanonicalEncodingShouldErr(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	require.Nil(t, txi)
@@ -997,6 +1018,7 @@ func TestNewInterceptedTransaction_InsufficientFeeShouldErr(t *testing.T) {
 	err := txi.CheckValidity()
 
 	assert.Equal(t, errExpected, err)
+	assert.Equal(t, errExpected, txi.CheckValidityForRecovery())
 }
 
 func TestInterceptedTransaction_CheckValidityInvalidSenderShouldErr(t *testing.T) {
@@ -1200,6 +1222,7 @@ func TestInterceptedTransaction_CheckValiditySignedWithHashButNotEnabled(t *test
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	err := txi.CheckValidity()
@@ -1261,6 +1284,7 @@ func TestInterceptedTransaction_CheckValiditySignedWithHashShouldWork(t *testing
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	err := txi.CheckValidity()
@@ -1348,6 +1372,7 @@ func TestInterceptedTransaction_ScTxDeployRecvShardIdShouldBeSendersShardId(t *t
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, err)
@@ -1488,6 +1513,7 @@ func TestInterceptedTransaction_CheckValiditySecondTimeDoesNotVerifySig(t *testi
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(minTxVersion),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 	require.Nil(t, err)
 
@@ -1925,6 +1951,7 @@ func TestInterceptedTransaction_Fee(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(0),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Equal(t, big.NewInt(0), txin.Fee())
@@ -1969,6 +1996,7 @@ func TestInterceptedTransaction_String(t *testing.T) {
 		&hashingMocks.HasherMock{},
 		versioning.NewTxVersionChecker(0),
 		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	expectedFormat := fmt.Sprintf(
@@ -2164,4 +2192,31 @@ func TestInterceptedTransaction_VerifyGuardianSig(t *testing.T) {
 		err = inTx.VerifyGuardianSig(&tx)
 		require.Nil(t, err)
 	})
+}
+
+func TestNewInterceptedTransaction_NilAccountAuthorizerShouldErr(t *testing.T) {
+	t.Parallel()
+
+	txi, err := transaction.NewInterceptedTransaction(
+		make([]byte, 0),
+		&mock.MarshalizerMock{},
+		&mock.MarshalizerMock{},
+		&hashingMocks.HasherMock{},
+		&mock.SingleSignKeyGenMock{},
+		&mock.SignerMock{},
+		createMockPubKeyConverter(),
+		mock.NewOneShardCoordinatorMock(),
+		&economicsmocks.EconomicsHandlerMock{},
+		&testscommon.WhiteListHandlerStub{},
+		&testscommon.ArgumentParserMock{},
+		[]byte("chainID"),
+		false,
+		&hashingMocks.HasherMock{},
+		versioning.NewTxVersionChecker(1),
+		enableEpochsHandlerMock.NewEnableEpochsHandlerStub(),
+		nil,
+	)
+
+	assert.Nil(t, txi)
+	assert.Equal(t, process.ErrNilAccountAuthorizer, err)
 }

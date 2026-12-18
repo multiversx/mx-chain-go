@@ -36,6 +36,7 @@ import (
 	"github.com/multiversx/mx-chain-go/node/external"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/dataValidators"
 	"github.com/multiversx/mx-chain-go/process/smartContract"
 	procTx "github.com/multiversx/mx-chain-go/process/transaction"
@@ -727,18 +728,20 @@ func (n *Node) SendBulkTransactions(txs []*transaction.Transaction) (uint64, err
 
 // ValidateTransaction will validate a transaction
 func (n *Node) ValidateTransaction(tx *transaction.Transaction) error {
+	if tx == nil {
+		return process.ErrNilTransaction
+	}
 	err := n.checkSenderIsInShard(tx)
 	if err != nil {
 		return err
 	}
 
-	txValidator, intTx, err := n.commonTransactionValidation(tx, n.processComponents.WhiteListerVerifiedTxs(), n.processComponents.WhiteListHandler(), true)
-	if err != nil {
-		return err
+	txValidator, intTx, err := n.commonTransactionValidation(tx, n.processComponents.WhiteListerVerifiedTxs(), n.processComponents.WhiteListHandler(), true, false)
+	if err == nil {
+		err = txValidator.CheckTxValidity(intTx)
 	}
 
-	err = txValidator.CheckTxValidity(intTx)
-	if errors.Is(err, process.ErrAccountNotFound) {
+	if tx.Authentication == nil && errors.Is(err, process.ErrAccountNotFound) {
 		return fmt.Errorf("%w for address %s",
 			process.ErrInsufficientFunds,
 			n.extractAddressFromError(err),
@@ -750,19 +753,31 @@ func (n *Node) ValidateTransaction(tx *transaction.Transaction) error {
 
 // ValidateTransactionForSimulation will validate a transaction for use in transaction simulation process
 func (n *Node) ValidateTransactionForSimulation(tx *transaction.Transaction, checkSignature bool) error {
+	if tx == nil {
+		return process.ErrNilTransaction
+	}
+	if tx.Authentication != nil {
+		if err := n.checkSenderIsInShard(tx); err != nil {
+			return err
+		}
+	}
 	disabledWhiteListHandler := disabled.NewDisabledWhiteListDataVerifier()
-	txValidator, intTx, err := n.commonTransactionValidation(tx, disabledWhiteListHandler, disabledWhiteListHandler, checkSignature)
+	txValidator, intTx, err := n.commonTransactionValidation(tx, disabledWhiteListHandler, disabledWhiteListHandler, checkSignature, n.canSimulateMissingAccount(tx))
 	if err != nil {
 		return err
 	}
 
 	err = txValidator.CheckTxValidity(intTx)
-	if errors.Is(err, process.ErrAccountNotFound) {
-		// we allow the broadcast of provided transaction even if that transaction is not targeted on the current shard
+	if errors.Is(err, process.ErrAccountNotFound) && n.canSimulateMissingAccount(tx) {
 		return nil
 	}
 
 	return err
+}
+
+func (n *Node) canSimulateMissingAccount(tx *transaction.Transaction) bool {
+	return tx != nil && tx.Authentication == nil && !n.coreComponents.EnableEpochsHandler().IsFlagEnabledInEpoch(
+		common.AccountConfiguredKeyEnforceFlag, n.coreComponents.EnableEpochsHandler().GetCurrentEpoch())
 }
 
 func (n *Node) commonTransactionValidation(
@@ -770,7 +785,12 @@ func (n *Node) commonTransactionValidation(
 	whiteListerVerifiedTxs process.WhiteListHandler,
 	whiteListRequest process.WhiteListHandler,
 	checkSignature bool,
+	allowMissingAccount bool,
 ) (process.TxValidator, process.InterceptedTransactionHandler, error) {
+	accountAuthorizer, err := accountAuthentication.NewAuthorizer(n.cryptoComponents.AccountSignatureRegistry(), n.coreComponents.EnableEpochsHandler(), n.bootstrapComponents.GuardedAccountHandler(), []byte(n.coreComponents.ChainID()))
+	if err != nil {
+		return nil, nil, err
+	}
 	txValidator, err := dataValidators.NewTxValidator(
 		n.stateComponents.AccountsAdapterAPI(),
 		n.processComponents.ShardCoordinator(),
@@ -779,6 +799,7 @@ func (n *Node) commonTransactionValidation(
 		n.coreComponents.TxVersionChecker(),
 		n.coreComponents.EnableEpochsHandler(),
 		n.maxTxNonceDeltaAllowed,
+		accountAuthorizer,
 	)
 
 	if err != nil {
@@ -796,7 +817,7 @@ func (n *Node) commonTransactionValidation(
 	enableSignWithTxHash := currentEpoch >= n.enableSignTxWithHashEpoch
 
 	txSingleSigner := n.cryptoComponents.TxSingleSigner()
-	if !checkSignature {
+	if !checkSignature && tx.Authentication == nil {
 		txSingleSigner = &disabledSig.DisabledSingleSig{}
 	}
 
@@ -818,8 +839,16 @@ func (n *Node) commonTransactionValidation(
 		n.coreComponents.TxSignHasher(),
 		n.coreComponents.TxVersionChecker(),
 		n.coreComponents.EnableEpochsHandler(),
+		accountAuthorizer,
 	)
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err = intTx.CheckIntegrity(); err != nil {
+		return nil, nil, err
+	}
+	if err = txValidator.CheckTxPolicy(intTx); err != nil && !(allowMissingAccount && errors.Is(err, process.ErrAccountNotFound)) {
 		return nil, nil, err
 	}
 
@@ -835,8 +864,9 @@ func (n *Node) checkSenderIsInShard(tx *transaction.Transaction) error {
 	shardCoordinator := n.bootstrapComponents.ShardCoordinator()
 	senderShardID := shardCoordinator.ComputeId(tx.SndAddr)
 	if senderShardID != shardCoordinator.SelfId() {
-		return fmt.Errorf("%w, tx sender shard ID: %d, node's shard ID %d",
+		err := fmt.Errorf("%w, tx sender shard ID: %d, node's shard ID %d",
 			ErrDifferentSenderShardId, senderShardID, shardCoordinator.SelfId())
+		return transactionInputError(tx.Authentication, err)
 	}
 
 	return nil
@@ -848,10 +878,10 @@ func (n *Node) CreateTransaction(txArgs *external.ArgsCreateTransaction) (*trans
 		return nil, nil, ErrNilCreateTransactionArgs
 	}
 	if txArgs.Version == 0 {
-		return nil, nil, ErrInvalidTransactionVersion
+		return nil, nil, transactionInputError(txArgs.Authentication, ErrInvalidTransactionVersion)
 	}
 	if txArgs.ChainID == "" || len(txArgs.ChainID) > len(n.coreComponents.ChainID()) {
-		return nil, nil, ErrInvalidChainIDInTransaction
+		return nil, nil, transactionInputError(txArgs.Authentication, ErrInvalidChainIDInTransaction)
 	}
 	addrPubKeyConverter := n.coreComponents.AddressPubKeyConverter()
 	if check.IfNil(addrPubKeyConverter) {
@@ -860,106 +890,130 @@ func (n *Node) CreateTransaction(txArgs *external.ArgsCreateTransaction) (*trans
 	if check.IfNil(n.stateComponents.AccountsAdapterAPI()) {
 		return nil, nil, ErrNilAccountsAdapter
 	}
-	if len(txArgs.SignatureHex) > n.addressSignatureHexSize {
-		return nil, nil, ErrInvalidSignatureLength
+
+	tx, err := n.parseTransaction(txArgs, addrPubKeyConverter)
+	if err != nil {
+		return nil, nil, transactionInputError(txArgs.Authentication, err)
+	}
+	txHash, err := core.CalculateHash(n.coreComponents.InternalMarshalizer(), n.coreComponents.Hasher(), tx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return tx, txHash, nil
+}
+
+func transactionInputError(auth *transaction.AccountAuthentication, err error) error {
+	if auth == nil || errors.Is(err, transaction.ErrInvalidAccountAuthentication) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", transaction.ErrInvalidAccountAuthentication, err)
+}
+
+func (n *Node) parseTransaction(txArgs *external.ArgsCreateTransaction, addrPubKeyConverter core.PubkeyConverter) (*transaction.Transaction, error) {
+	if txArgs.Authentication != nil {
+		if txArgs.Guardian != "" || txArgs.GuardianSigHex != "" || txArgs.Relayer != "" || txArgs.RelayerSignatureHex != "" ||
+			len(txArgs.SignatureHex)%2 != 0 || len(txArgs.SignatureHex) > hex.EncodedLen(transaction.MaxAccountAuthenticationSignatureBytes) {
+			return nil, transaction.ErrInvalidAccountAuthentication
+		}
+	} else if len(txArgs.SignatureHex) > n.addressSignatureHexSize {
+		return nil, ErrInvalidSignatureLength
 	}
 	if len(txArgs.GuardianSigHex) > n.addressSignatureHexSize {
-		return nil, nil, fmt.Errorf("%w for guardian signature", ErrInvalidSignatureLength)
+		return nil, fmt.Errorf("%w for guardian signature", ErrInvalidSignatureLength)
 	}
 	if len(txArgs.RelayerSignatureHex) > n.addressSignatureHexSize {
-		return nil, nil, fmt.Errorf("%w for relayer signature", ErrInvalidSignatureLength)
+		return nil, fmt.Errorf("%w for relayer signature", ErrInvalidSignatureLength)
 	}
 
 	if uint32(len(txArgs.Receiver)) > n.coreComponents.EncodedAddressLen() {
-		return nil, nil, fmt.Errorf("%w for receiver", ErrInvalidAddressLength)
+		return nil, fmt.Errorf("%w for receiver", ErrInvalidAddressLength)
 	}
 	if uint32(len(txArgs.Sender)) > n.coreComponents.EncodedAddressLen() {
-		return nil, nil, fmt.Errorf("%w for sender", ErrInvalidAddressLength)
+		return nil, fmt.Errorf("%w for sender", ErrInvalidAddressLength)
 	}
 	if uint32(len(txArgs.Guardian)) > n.coreComponents.EncodedAddressLen() {
-		return nil, nil, fmt.Errorf("%w for guardian", ErrInvalidAddressLength)
+		return nil, fmt.Errorf("%w for guardian", ErrInvalidAddressLength)
 	}
 	if uint32(len(txArgs.Relayer)) > n.coreComponents.EncodedAddressLen() {
-		return nil, nil, fmt.Errorf("%w for relayer", ErrInvalidAddressLength)
+		return nil, fmt.Errorf("%w for relayer", ErrInvalidAddressLength)
 	}
 	if len(txArgs.SenderUsername) > core.MaxUserNameLength {
-		return nil, nil, ErrInvalidSenderUsernameLength
+		return nil, ErrInvalidSenderUsernameLength
 	}
 	if len(txArgs.ReceiverUsername) > core.MaxUserNameLength {
-		return nil, nil, ErrInvalidReceiverUsernameLength
+		return nil, ErrInvalidReceiverUsernameLength
 	}
 	if len(txArgs.DataField) > core.MegabyteSize {
-		return nil, nil, ErrDataFieldTooBig
+		return nil, ErrDataFieldTooBig
 	}
 
 	receiverAddress, err := addrPubKeyConverter.Decode(txArgs.Receiver)
 	if err != nil {
-		return nil, nil, errors.New("could not create receiver address from provided param")
+		return nil, errors.New("could not create receiver address from provided param")
 	}
 
 	senderAddress, err := addrPubKeyConverter.Decode(txArgs.Sender)
 	if err != nil {
-		return nil, nil, errors.New("could not create sender address from provided param")
+		return nil, errors.New("could not create sender address from provided param")
 	}
 
 	signatureBytes, err := hex.DecodeString(txArgs.SignatureHex)
 	if err != nil {
-		return nil, nil, errors.New("could not fetch signature bytes")
+		return nil, errors.New("could not fetch signature bytes")
 	}
 
 	if len(txArgs.Value) > len(n.coreComponents.EconomicsData().GenesisTotalSupply().String())+1 {
-		return nil, nil, ErrTransactionValueLengthTooBig
+		return nil, ErrTransactionValueLengthTooBig
 	}
 
 	valAsBigInt, ok := big.NewInt(0).SetString(txArgs.Value, 10)
 	if !ok {
-		return nil, nil, ErrInvalidValue
+		return nil, ErrInvalidValue
 	}
 
 	tx := &transaction.Transaction{
-		Nonce:       txArgs.Nonce,
-		Value:       valAsBigInt,
-		RcvAddr:     receiverAddress,
-		RcvUserName: txArgs.ReceiverUsername,
-		SndAddr:     senderAddress,
-		SndUserName: txArgs.SenderUsername,
-		GasPrice:    txArgs.GasPrice,
-		GasLimit:    txArgs.GasLimit,
-		Data:        txArgs.DataField,
-		Signature:   signatureBytes,
-		ChainID:     []byte(txArgs.ChainID),
-		Version:     txArgs.Version,
-		Options:     txArgs.Options,
+		Nonce:          txArgs.Nonce,
+		Value:          valAsBigInt,
+		RcvAddr:        receiverAddress,
+		RcvUserName:    txArgs.ReceiverUsername,
+		SndAddr:        senderAddress,
+		SndUserName:    txArgs.SenderUsername,
+		GasPrice:       txArgs.GasPrice,
+		GasLimit:       txArgs.GasLimit,
+		Data:           txArgs.DataField,
+		Signature:      signatureBytes,
+		ChainID:        []byte(txArgs.ChainID),
+		Version:        txArgs.Version,
+		Options:        txArgs.Options,
+		Authentication: txArgs.Authentication,
 	}
 
+	if tx.Authentication != nil {
+		return tx, tx.CheckAccountAuthenticationIntegrity()
+	}
 	if len(txArgs.Guardian) > 0 {
 		err = n.setTxGuardianData(txArgs.Guardian, txArgs.GuardianSigHex, tx)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if len(txArgs.Relayer) > 0 {
 		relayerAddress, errDecode := addrPubKeyConverter.Decode(txArgs.Relayer)
 		if errDecode != nil {
-			return nil, nil, fmt.Errorf("%w while decoding relayer address", errDecode)
+			return nil, fmt.Errorf("%w while decoding relayer address", errDecode)
 		}
 		tx.RelayerAddr = relayerAddress
 	}
 	if len(txArgs.RelayerSignatureHex) > 0 {
 		relayerSigBytes, errDecodeString := hex.DecodeString(txArgs.RelayerSignatureHex)
 		if errDecodeString != nil {
-			return nil, nil, fmt.Errorf("%w while decoding relayer signature", errDecodeString)
+			return nil, fmt.Errorf("%w while decoding relayer signature", errDecodeString)
 		}
 		tx.RelayerSignature = relayerSigBytes
 	}
 
-	var txHash []byte
-	txHash, err = core.CalculateHash(n.coreComponents.InternalMarshalizer(), n.coreComponents.Hasher(), tx)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return tx, txHash, nil
+	return tx, nil
 }
 
 func (n *Node) setTxGuardianData(guardian string, guardianSigHex string, tx *transaction.Transaction) error {
@@ -1068,10 +1122,16 @@ func (n *Node) getAccountInfo(address string, options api.AccountQueryOptions) (
 		}
 	}
 
+	authentication, err := accountAuthenticationResponse(account)
+	if err != nil {
+		return accountInfo{}, err
+	}
+
 	return accountInfo{
 		accountResponse: api.AccountResponse{
 			Address:         address,
 			Nonce:           account.GetNonce(),
+			Authentication:  authentication,
 			Balance:         account.GetBalance().String(),
 			Username:        string(account.GetUserName()),
 			CodeHash:        account.GetCodeHash(),
@@ -1083,6 +1143,20 @@ func (n *Node) getAccountInfo(address string, options api.AccountQueryOptions) (
 		block:   blockInfo,
 		account: account,
 	}, nil
+}
+
+func accountAuthenticationResponse(account state.UserAccountHandler) ([]api.AccountAuthenticationResponse, error) {
+	keys, err := state.GetAccountAuthentication(account)
+	if err != nil || keys.Latest.SchemeID == 0 {
+		return nil, err
+	}
+	var result []api.AccountAuthenticationResponse
+	for _, key := range []state.AccountKey{keys.Previous, keys.Latest} {
+		if key.SchemeID != 0 {
+			result = append(result, api.AccountAuthenticationResponse{SchemeID: key.SchemeID, KeyCommitment: hex.EncodeToString(key.Commitment[:])})
+		}
+	}
+	return result, nil
 }
 
 // GetCode returns the code for the given code hash

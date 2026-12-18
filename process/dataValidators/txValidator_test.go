@@ -91,6 +91,7 @@ func TestNewTxValidator_NilAccountsShouldErr(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txValidator)
@@ -110,6 +111,7 @@ func TestNewTxValidator_NilShardCoordinatorShouldErr(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txValidator)
@@ -130,6 +132,7 @@ func TestTxValidator_NewValidatorNilWhiteListHandlerShouldErr(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txValidator)
@@ -150,6 +153,7 @@ func TestNewTxValidator_NilPubkeyConverterShouldErr(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, txValidator)
@@ -170,6 +174,7 @@ func TestNewTxValidator_NilTxVersionCheckerShouldErr(t *testing.T) {
 		nil,
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	assert.Nil(t, txValidator)
 	assert.True(t, errors.Is(err, process.ErrNilTransactionVersionChecker))
@@ -189,6 +194,7 @@ func TestNewTxValidator_NilEnableEpochsHandlerShouldErr(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		nil,
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	assert.Nil(t, txValidator)
 	assert.True(t, errors.Is(err, process.ErrNilEnableEpochsHandler))
@@ -208,6 +214,7 @@ func TestNewTxValidator_ShouldWork(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	assert.Nil(t, err)
@@ -232,6 +239,7 @@ func TestTxValidator_CheckTxValidityTxCrossShardShouldWork(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	assert.Nil(t, err)
 
@@ -259,6 +267,7 @@ func TestTxValidator_CheckTxValidityAccountNonceIsGreaterThanTxNonceShouldReturn
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	assert.Nil(t, err)
 
@@ -287,6 +296,7 @@ func TestTxValidator_CheckTxValidityTxNonceIsTooHigh(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	assert.Nil(t, err)
 
@@ -331,6 +341,7 @@ func TestTxValidator_CheckTxValidityAccountBalanceIsLessThanTxTotalValueShouldRe
 			&testscommon.TxVersionCheckerStub{},
 			&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 			maxNonceDeltaAllowed,
+			&testscommon.AccountAuthorizerStub{},
 		)
 		assert.Nil(t, err)
 
@@ -378,6 +389,7 @@ func TestTxValidator_CheckTxValidityAccountBalanceIsLessThanTxTotalValueShouldRe
 			&testscommon.TxVersionCheckerStub{},
 			&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 			maxNonceDeltaAllowed,
+			&testscommon.AccountAuthorizerStub{},
 		)
 		assert.Nil(t, err)
 
@@ -425,6 +437,7 @@ func TestTxValidator_CheckTxValidityAccountBalanceIsLessThanTxTotalValueShouldRe
 			&testscommon.TxVersionCheckerStub{},
 			&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 			maxNonceDeltaAllowed,
+			&testscommon.AccountAuthorizerStub{},
 		)
 		assert.Nil(t, err)
 
@@ -487,6 +500,7 @@ func TestTxValidator_CheckTxValidityRelayedV3(t *testing.T) {
 			&testscommon.TxVersionCheckerStub{},
 			&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 			maxNonceDeltaAllowed,
+			&testscommon.AccountAuthorizerStub{},
 		)
 		assert.Nil(t, err)
 
@@ -551,6 +565,7 @@ func TestTxValidator_CheckTxValidityRelayedV3(t *testing.T) {
 				},
 			},
 			maxNonceDeltaAllowed,
+			&testscommon.AccountAuthorizerStub{},
 		)
 		assert.Nil(t, err)
 
@@ -592,6 +607,7 @@ func TestTxValidator_CheckTxValidityAccountNotExitsShouldReturnFalse(t *testing.
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	addressMock := []byte("address")
@@ -623,6 +639,7 @@ func TestTxValidator_CheckTxValidityAccountNotExitsButWhiteListedShouldReturnTru
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	addressMock := []byte("address")
@@ -659,6 +676,7 @@ func TestTxValidator_CheckTxValidityWrongAccountTypeShouldReturnFalse(t *testing
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	addressMock := []byte("address")
@@ -685,6 +703,7 @@ func TestTxValidator_CheckTxValidityTxIsOkShouldReturnTrue(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		maxNonceDeltaAllowed,
+		&testscommon.AccountAuthorizerStub{},
 	)
 
 	addressMock := []byte("address")
@@ -744,6 +763,7 @@ func TestTxValidator_IsInterfaceNil(t *testing.T) {
 		&testscommon.TxVersionCheckerStub{},
 		&enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		100,
+		&testscommon.AccountAuthorizerStub{},
 	)
 	_ = txValidator
 	txValidator = nil

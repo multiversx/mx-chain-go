@@ -1,19 +1,26 @@
 package delegation
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-core-go/core/check"
+	"github.com/multiversx/mx-chain-core-go/data/block"
+	"github.com/multiversx/mx-chain-go/common"
+	"github.com/multiversx/mx-chain-go/common/holders"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/integrationTests"
 	"github.com/multiversx/mx-chain-go/integrationTests/vm"
 	"github.com/multiversx/mx-chain-go/integrationTests/vm/wasm"
+	"github.com/multiversx/mx-chain-go/node/external"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/state"
 	"github.com/multiversx/mx-chain-go/storage/factory"
@@ -22,6 +29,8 @@ import (
 	logger "github.com/multiversx/mx-chain-logger-go"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
+
+const numAccounts = 100000
 
 var log = logger.GetOrCreate("integrationtests/vm/wasm/delegation")
 
@@ -34,6 +43,10 @@ func RunDelegationStressTest(
 	numQueriesPerBatch uint32,
 	gasSchedule map[string]map[string]uint64,
 ) ([]time.Duration, error) {
+
+	if uint64(numBatches)*uint64(numTxPerBatch) > numAccounts || (numQueriesPerBatch > 0 && numBatches > numAccounts) {
+		return nil, fmt.Errorf("delegation batches exceed the %d available accounts", numAccounts)
+	}
 
 	cacheConfig := storageunit.CacheConfig{
 		Name:        "trie",
@@ -74,21 +87,24 @@ func RunDelegationStressTest(
 	}
 
 	defer func() {
-		err = trieStorage.DestroyUnit()
-		log.LogIfError(err)
+		log.LogIfError(trieStorage.DestroyUnit())
 	}()
 
 	node := integrationTests.NewTestProcessorNode(integrationTests.ArgTestProcessorNode{
-		MaxShards:            1,
-		NodeShardId:          0,
-		TxSignPrivKeyShardId: 0,
-		TrieStore:            trieStorage,
-		GasScheduleMap:       gasSchedule,
+		MaxShards:              1,
+		NodeShardId:            0,
+		TxSignPrivKeyShardId:   0,
+		TrieStore:              trieStorage,
+		GasScheduleMap:         gasSchedule,
+		SkipFullSCQueryService: numQueriesPerBatch == 0,
 	})
-
-	defer func() {
-		_ = node.VMContainer.Close()
-	}()
+	defer node.Close()
+	if numQueriesPerBatch > 0 {
+		if check.IfNil(node.SCQueryService) {
+			return nil, external.ErrNilSCQueryService
+		}
+		defer func() { log.LogIfError(node.SCQueryService.Close()) }()
+	}
 
 	totalSupply, _ := big.NewInt(0).SetString("20000000000000000000000000", 10) // 20MIL eGLD
 	nodeInitialBalance := big.NewInt(0).Set(totalSupply)
@@ -99,7 +115,6 @@ func RunDelegationStressTest(
 	node.EconomicsData.SetTotalSupply(totalSupply)
 	integrationTests.MintAllNodes([]*integrationTests.TestProcessorNode{node}, nodeInitialBalance)
 
-	numAccounts := 100000
 	accountsInitialBalance, _ := big.NewInt(0).SetString("1000000000000000000000", 10) // 1000eGLD
 	addresses, err := generateAndMintAccounts(node, accountsInitialBalance, numAccounts)
 	if err != nil {
@@ -107,6 +122,9 @@ func RunDelegationStressTest(
 	}
 
 	delegationAddr, err := node.BlockchainHook.NewAddress(node.OwnAccount.Address, node.OwnAccount.Nonce, []byte{5, 0})
+	if err != nil {
+		return nil, err
+	}
 	encodedDelegationAddr, err := integrationTests.TestAddressPubkeyConverter.Encode(delegationAddr)
 	if err != nil {
 		return nil, err
@@ -119,69 +137,34 @@ func RunDelegationStressTest(
 		return nil, err
 	}
 
-	_, err = node.AccntState.Commit()
+	rootHash, err := node.AccntState.Commit()
 	if err != nil {
 		return nil, err
 	}
-
-	stopRequest := make(chan struct{}, 1)
-	wg := sync.WaitGroup{}
-	mutExecutionError := sync.Mutex{}
-	var executionError error
-	if numQueriesPerBatch > 0 {
-		wg.Add(1)
-		copiedAddresses := make([][]byte, 0)
-		copiedAddresses = append(copiedAddresses, addresses...)
-
-		scQuery := node.SCQueryService
-		go func() {
-			defer wg.Done()
-
-			getClaimableRewards := &process.SCQuery{
-				ScAddress:  delegationAddr,
-				FuncName:   "getClaimableRewards",
-				CallerAddr: delegationAddr,
-				CallValue:  big.NewInt(0),
-				Arguments:  [][]byte{},
-			}
-
-			getUserStakeByType := &process.SCQuery{
-				ScAddress:  delegationAddr,
-				FuncName:   "getUserStakeByType",
-				CallerAddr: delegationAddr,
-				CallValue:  big.NewInt(0),
-				Arguments:  [][]byte{},
-			}
-
-			for j := uint32(0); j < numBatches; j++ {
-				for i := uint32(0); i < numQueriesPerBatch; i++ {
-					getClaimableRewards.Arguments = [][]byte{copiedAddresses[j]}
-					getUserStakeByType.Arguments = [][]byte{copiedAddresses[j]}
-
-					_, _, localErrQuery := scQuery.ExecuteQuery(getClaimableRewards)
-					if localErrQuery != nil {
-						mutExecutionError.Lock()
-						executionError = localErrQuery
-						mutExecutionError.Unlock()
-					}
-
-					_, _, localErrQuery = scQuery.ExecuteQuery(getUserStakeByType)
-					if localErrQuery != nil {
-						mutExecutionError.Lock()
-						executionError = localErrQuery
-						mutExecutionError.Unlock()
-					}
-				}
-
-				select {
-				case <-time.After(time.Second):
-				case <-stopRequest:
-					return
-				}
-			}
-		}()
+	if numQueriesPerBatch == 0 {
+		return runStakingBatches(node, addresses, delegationAddr, numRuns, numBatches, numTxPerBatch, nil)
 	}
 
+	var latest atomic.Pointer[block.Header]
+	latest.Store(&block.Header{RootHash: bytes.Clone(rootHash)})
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- runDelegationQueries(node, &latest, addresses[:numBatches], delegationAddr, numQueriesPerBatch, stop)
+	}()
+
+	benchmarks, err := runStakingBatches(node, addresses, delegationAddr, numRuns, numBatches, numTxPerBatch, &latest)
+	close(stop)
+	return benchmarks, errors.Join(err, <-done)
+}
+
+func runStakingBatches(
+	node *integrationTests.TestProcessorNode,
+	addresses [][]byte,
+	delegationAddr []byte,
+	numRuns, numBatches, numTxPerBatch uint32,
+	latest *atomic.Pointer[block.Header],
+) ([]time.Duration, error) {
 	benchmarks := make([]time.Duration, 0)
 	for j := uint32(0); j < numRuns; j++ {
 		log.Info("starting staking round", "round", j)
@@ -189,27 +172,95 @@ func RunDelegationStressTest(
 			batch := addresses[i*numTxPerBatch : (i+1)*numTxPerBatch]
 
 			startTime := time.Now()
-			err = doStake(node, batch, delegationAddr)
-			benchmarks = append(benchmarks, time.Since(startTime))
+			err := doStake(node, batch, delegationAddr)
 			if err != nil {
-				mutExecutionError.Lock()
-				executionError = err
-				mutExecutionError.Unlock()
+				return benchmarks, err
 			}
+			benchmarks = append(benchmarks, time.Since(startTime))
 
-			_, err = node.AccntState.Commit()
+			rootHash, err := node.AccntState.Commit()
 			if err != nil {
-				mutExecutionError.Lock()
-				executionError = err
-				mutExecutionError.Unlock()
+				return benchmarks, err
+			}
+			if latest != nil {
+				latest.Store(&block.Header{RootHash: bytes.Clone(rootHash)})
 			}
 		}
 	}
 
-	stopRequest <- struct{}{}
-	wg.Wait()
+	return benchmarks, nil
+}
 
-	return benchmarks, executionError
+func runDelegationQueries(
+	node *integrationTests.TestProcessorNode,
+	latest *atomic.Pointer[block.Header],
+	addresses [][]byte,
+	delegationAddr []byte,
+	numQueriesPerBatch uint32,
+	stop <-chan struct{},
+) error {
+	var current *block.Header
+	var expected common.BlockInfo
+	for batch, address := range addresses {
+		if batch > 0 {
+			select {
+			case <-time.After(time.Second):
+			case <-stop:
+				return nil
+			}
+		}
+		query := &process.SCQuery{
+			ScAddress:  delegationAddr,
+			CallerAddr: delegationAddr,
+			CallValue:  big.NewInt(0),
+			Arguments:  [][]byte{address},
+		}
+		for i := uint32(0); i < numQueriesPerBatch; i++ {
+			// Only the query worker updates the chain so both calls see the same committed root.
+			header := latest.Load()
+			if current != header {
+				if err := node.BlockChain.SetCurrentBlockHeaderAndRootHash(header, header.RootHash); err != nil {
+					return err
+				}
+				hash, err := core.CalculateHash(integrationTests.TestMarshaller, integrationTests.TestHasher, header)
+				if err != nil {
+					return err
+				}
+				node.BlockChain.SetCurrentBlockHeaderHash(hash)
+				current = header
+				expected = holders.NewBlockInfo(hash, header.Nonce, header.RootHash)
+			}
+			for _, name := range []string{"getClaimableRewards", "getUserStakeByType"} {
+				query.FuncName = name
+				if err := executeDelegationQuery(node.SCQueryService, query, expected); err != nil {
+					return err
+				}
+			}
+			select {
+			case <-stop:
+				return nil
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+func executeDelegationQuery(service external.SCQueryService, query *process.SCQuery, expected common.BlockInfo) error {
+	output, info, err := service.ExecuteQuery(query)
+	if err != nil {
+		return fmt.Errorf("%s: %w", query.FuncName, err)
+	}
+	if output == nil {
+		return fmt.Errorf("%s: missing VM output", query.FuncName)
+	}
+	if output.ReturnCode != vmcommon.Ok {
+		return fmt.Errorf("%s: %s", query.FuncName, output.ReturnCode)
+	}
+	if !expected.Equal(info) {
+		return fmt.Errorf("%s: inconsistent query block information", query.FuncName)
+	}
+	return nil
 }
 
 func deployDelegationSC(node *integrationTests.TestProcessorNode, delegationFilename string) error {
@@ -288,7 +339,10 @@ func doStake(node *integrationTests.TestProcessorNode, addresses [][]byte, scAdd
 }
 
 func doStakeOneAddress(node *integrationTests.TestProcessorNode, address []byte, stakeVal *big.Int, scAddress []byte) error {
-	accnt, _ := node.AccntState.GetExistingAccount(address)
+	accnt, err := node.AccntState.GetExistingAccount(address)
+	if err != nil {
+		return err
+	}
 
 	tx := vm.CreateTx(
 		address,

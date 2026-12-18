@@ -109,7 +109,7 @@ func (txCoordinator *TxCoordinator) CreateMbsAndProcessCrossShardTransactionsDst
 }
 
 // SelectOutgoingTransactions does nothing as it is disabled
-func (txCoordinator *TxCoordinator) SelectOutgoingTransactions(_ uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+func (txCoordinator *TxCoordinator) SelectOutgoingTransactions(_ uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 	return make([][]byte, 0), make([]data.MiniBlockHeaderHandler, 0)
 }
 

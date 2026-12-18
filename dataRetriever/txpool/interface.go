@@ -33,5 +33,7 @@ type txCache interface {
 
 type txGasHandler interface {
 	ComputeTxFee(tx data.TransactionWithFeeHandler) *big.Int
+	GetCurrentEpoch() uint32
+	ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (*big.Int, error)
 	IsInterfaceNil() bool
 }

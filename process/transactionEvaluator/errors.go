@@ -2,6 +2,9 @@ package transactionEvaluator
 
 import "errors"
 
+var ErrAccountAuthenticationGasUnavailable = errors.New("account authentication gas quote is unavailable")
+var ErrAccountAuthenticationGasFieldsRequired = errors.New("account authentication estimation requires signed gas price and gas limit")
+
 // ErrNilTxSimulatorProcessor signals that a nil transaction simulator processor has been provided
 var ErrNilTxSimulatorProcessor = errors.New("nil transaction simulator processor")
 

@@ -55,6 +55,12 @@ type GasLimitSetting struct {
 	MinGasLimit                 string
 	ExtraGasLimitGuardedTx      string
 	MaxGasHigherFactorAccepted  string
+	AccountSignatureSurcharges  []AccountSignatureSurcharge
+}
+
+type AccountSignatureSurcharge struct {
+	SchemeID uint32
+	ExtraGas string
 }
 
 // FeeSettings will hold economics fee settings

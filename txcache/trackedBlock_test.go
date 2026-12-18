@@ -7,6 +7,8 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/stretchr/testify/require"
+
+	"github.com/multiversx/mx-chain-go/testscommon/txcachemocks/mempool"
 )
 
 func requireEqualBreadcrumbs(t *testing.T, breadCrumb1 *accountBreadcrumb, breadCrumb2 *accountBreadcrumb) {
@@ -112,7 +114,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb := newAccountBreadcrumb(core.OptionalUint64{Value: 1, HasValue: true})
@@ -152,7 +154,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb = newAccountBreadcrumb(core.OptionalUint64{Value: 1, HasValue: true})
@@ -194,7 +196,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb = newAccountBreadcrumb(core.OptionalUint64{Value: 1, HasValue: true})
@@ -256,7 +258,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb = newAccountBreadcrumb(core.OptionalUint64{Value: 1, HasValue: true})
@@ -302,7 +304,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb = newAccountBreadcrumb(core.OptionalUint64{
@@ -363,7 +365,7 @@ func TestTrackedBlock_compileBreadcrumbs(t *testing.T) {
 			},
 		}
 
-		_, err := block.compileBreadcrumbs(txs)
+		_, err := block.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		aliceBreadcrumb := newAccountBreadcrumb(core.OptionalUint64{Value: 1, HasValue: true})

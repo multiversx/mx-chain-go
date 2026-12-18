@@ -819,7 +819,7 @@ func TestShardProcessor_CreateBlockProposal(t *testing.T) {
 						}, 0, false, false, nil
 				}
 			},
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				pendingMbsAdded := []data.MiniBlockHeaderHandler{
 					&block.MiniBlockHeader{
 						Hash: []byte("providedPendingMB"),
@@ -1138,7 +1138,7 @@ func TestShardProcessor_CreateBlockProposal(t *testing.T) {
 					return nil, nil, 0, true, false, nil
 				}
 			},
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				pendingMbsAdded := []data.MiniBlockHeaderHandler{
 					&block.MiniBlockHeader{
 						Hash: []byte("providedPendingMB_2_0"),
@@ -1258,7 +1258,7 @@ func TestShardProcessor_CreateBlockProposal(t *testing.T) {
 		}
 
 		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				return [][]byte{}, nil // no pending incoming added
 			},
 		}
@@ -1343,7 +1343,7 @@ func TestShardProcessor_CreateBlockProposal(t *testing.T) {
 		}
 
 		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				return [][]byte{}, []data.MiniBlockHeaderHandler{
 					&block.MiniBlockHeader{Hash: []byte("pendingMB")},
 				}
@@ -1444,7 +1444,7 @@ func TestShardProcessor_CreateBlockProposal(t *testing.T) {
 					{Miniblock: providedMb, Hash: []byte("mb_hash_1")},
 				}, nil, 0, true, false, nil
 			},
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				return [][]byte{}, []data.MiniBlockHeaderHandler{
 					&block.MiniBlockHeader{Hash: []byte("nonExistentMB")}, // random pending mb added
 				}
@@ -4328,14 +4328,18 @@ func TestShardProcessor_VerifyGasLimit(t *testing.T) {
 			AddIncomingMiniBlocksCalled: func(miniBlocks []data.MiniBlockHeaderHandler, transactions map[string][]data.TransactionHandler) (int, int, error) {
 				return len(miniBlocks), 0, nil
 			},
-			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, epoch uint32, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+				require.Equal(t, uint32(17), epoch)
+				require.False(t, isProposer)
 				return nil, nil, expectedError
 			},
 		}
 		sp, err := blproc.NewShardProcessor(arguments)
 		require.NoError(t, err)
 
-		err = sp.VerifyGasLimit(createHeaderFromMBs(outgoingMbh, incomingMbh), block.MiniBlockSlice{outgoingMb, incomingMb}, false)
+		header := createHeaderFromMBs(outgoingMbh, incomingMbh)
+		require.NoError(t, header.SetEpoch(17))
+		err = sp.VerifyGasLimit(header, block.MiniBlockSlice{outgoingMb, incomingMb}, false)
 		require.Equal(t, expectedError, err)
 	})
 	t.Run("AddOutgoingTransactions results in limit exceeded", func(t *testing.T) {
@@ -4350,7 +4354,7 @@ func TestShardProcessor_VerifyGasLimit(t *testing.T) {
 			AddIncomingMiniBlocksCalled: func(miniBlocks []data.MiniBlockHeaderHandler, transactions map[string][]data.TransactionHandler) (int, int, error) {
 				return len(miniBlocks), 0, nil
 			},
-			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, epoch uint32, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
 				return txHashes[:len(txHashes)-1], nil, nil // one tx over the limit
 			},
 		}
@@ -4373,7 +4377,7 @@ func TestShardProcessor_VerifyGasLimit(t *testing.T) {
 			AddIncomingMiniBlocksCalled: func(miniBlocks []data.MiniBlockHeaderHandler, transactions map[string][]data.TransactionHandler) (int, int, error) {
 				return len(miniBlocks), 0, nil // no pending mini blocks left
 			},
-			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, epoch uint32, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
 				return txHashes, []data.MiniBlockHeaderHandler{&block.MiniBlockHeader{}}, nil // one pending mini block added
 			},
 		}
@@ -4431,7 +4435,7 @@ func TestShardProcessor_VerifyGasLimit(t *testing.T) {
 			ResetCalled: func() {
 				gasAccountingCalled = true
 			},
-			AddOutgoingTransactionsCalled: func(_ [][]byte, _ []data.TransactionHandler, _ bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			AddOutgoingTransactionsCalled: func(_ [][]byte, _ []data.TransactionHandler, _ uint32, _ bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
 				gasAccountingCalled = true
 				return nil, nil, nil
 			},
@@ -4481,7 +4485,7 @@ func TestShardProcessor_SelectOutgoingTransactions_ShardIsStuck(t *testing.T) {
 			},
 		}
 		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				require.Fail(t, "should not be called when global stuck")
 				return nil, nil
 			},
@@ -4509,7 +4513,7 @@ func TestShardProcessor_SelectOutgoingTransactions_ShardIsStuck(t *testing.T) {
 			},
 		}
 		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				require.Fail(t, "should not be called when meta stuck")
 				return nil, nil
 			},
@@ -4537,7 +4541,7 @@ func TestShardProcessor_SelectOutgoingTransactions_ShardIsStuck(t *testing.T) {
 		providedPendingMbs := []data.MiniBlockHeaderHandler{&block.MiniBlockHeader{Hash: []byte("pending_mb")}}
 		wasCalled := false
 		arguments.TxCoordinator = &testscommon.TransactionCoordinatorMock{
-			SelectOutgoingTransactionsCalled: func(nonce uint64, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
+			SelectOutgoingTransactionsCalled: func(nonce uint64, _ uint32, _ func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
 				wasCalled = true
 				return providedTxHashes, providedPendingMbs
 			},
@@ -6264,7 +6268,7 @@ func createSubComponentsForVerifyProposalTest() map[string]interface{} {
 			AddIncomingMiniBlocksCalled: func(miniBlocks []data.MiniBlockHeaderHandler, transactions map[string][]data.TransactionHandler) (int, int, error) {
 				return len(miniBlocks) - 1, 0, nil // no pending mini blocks left
 			},
-			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, epoch uint32, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
 				return txHashes, []data.MiniBlockHeaderHandler{&block.MiniBlockHeader{}}, nil // one pending mini block added
 			},
 		},

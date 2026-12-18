@@ -1,6 +1,7 @@
 package processor
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,7 +24,7 @@ func TestNewEquivalentProofsInterceptorProcessor(t *testing.T) {
 	require.NotNil(t, epip)
 
 	// coverage only
-	require.Nil(t, epip.Validate(nil, ""))
+	require.Nil(t, epip.Validate(nil, "", p2p.Broadcast))
 
 	// coverage only
 	_, err := epip.Save(nil, "", "", "")

@@ -390,6 +390,7 @@ func TestGenerateAndSendBulkTransactions_ShouldWork(t *testing.T) {
 
 func getDefaultCryptoComponents() *factoryMock.CryptoComponentsMock {
 	return &factoryMock.CryptoComponentsMock{
+		AccountRegistry:         &cryptoMocks.AccountSignatureRegistryStub{},
 		PubKey:                  &mock.PublicKeyMock{},
 		P2pPubKey:               &mock.PublicKeyMock{},
 		PrivKey:                 &mock.PrivateKeyStub{},

@@ -13,19 +13,20 @@ type GasComputationMock struct {
 	AddOutgoingTransactionsCalled func(
 		txHashes [][]byte,
 		transactions []data.TransactionHandler,
+		epoch uint32,
 		isProposer bool,
 	) ([][]byte, []data.MiniBlockHeaderHandler, error)
-	GetBandwidthForTransactionsCalled func() uint64
-	TotalGasConsumedInSelfShardCalled func() uint64
-	TotalGasConsumedInShardCalled     func(shard uint32) uint64
-	DecreaseIncomingLimitCalled       func()
-	DecreaseOutgoingLimitCalled       func()
-	ZeroIncomingLimitCalled           func()
-	ZeroOutgoingLimitCalled           func()
-	ResetIncomingLimitCalled          func()
-	ResetOutgoingLimitCalled          func()
-	ResetCalled                       func()
-	RevertIncomingMiniBlocksCalled    func(miniBlockHashes [][]byte)
+	GetBandwidthForTransactionsCalled     func() uint64
+	TotalGasConsumedInSelfShardCalled     func() uint64
+	TotalGasConsumedInShardCalled         func(shard uint32) uint64
+	DecreaseIncomingLimitCalled           func()
+	DecreaseOutgoingLimitCalled           func()
+	ZeroIncomingLimitCalled               func()
+	ZeroOutgoingLimitCalled               func()
+	ResetIncomingLimitCalled              func()
+	ResetOutgoingLimitCalled              func()
+	ResetCalled                           func()
+	RevertIncomingMiniBlocksCalled        func(miniBlockHashes [][]byte)
 	CanAddPendingIncomingMiniBlocksCalled func() bool
 }
 
@@ -44,10 +45,11 @@ func (mock *GasComputationMock) AddIncomingMiniBlocks(
 func (mock *GasComputationMock) AddOutgoingTransactions(
 	txHashes [][]byte,
 	transactions []data.TransactionHandler,
+	epoch uint32,
 	isProposer bool,
 ) ([][]byte, []data.MiniBlockHeaderHandler, error) {
 	if mock.AddOutgoingTransactionsCalled != nil {
-		return mock.AddOutgoingTransactionsCalled(txHashes, transactions, isProposer)
+		return mock.AddOutgoingTransactionsCalled(txHashes, transactions, epoch, isProposer)
 	}
 	return nil, nil, nil
 }

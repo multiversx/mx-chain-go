@@ -1,6 +1,7 @@
 package dataValidators
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
 )
 
@@ -26,4 +27,11 @@ func (dtv *disabledTxValidator) CheckTxWhiteList(_ process.InterceptedData) erro
 // IsInterfaceNil returns true if there is no value under the interface
 func (dtv *disabledTxValidator) IsInterfaceNil() bool {
 	return dtv == nil
+}
+
+func (dtv *disabledTxValidator) CheckTxPolicy(_ process.InterceptedTransactionHandler) error {
+	return nil
+}
+func (dtv *disabledTxValidator) CheckTxValidityForReceived(_ process.InterceptedTransactionHandler, _ p2p.BroadcastMethod) error {
+	return nil
 }

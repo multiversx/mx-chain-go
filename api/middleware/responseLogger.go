@@ -63,7 +63,8 @@ func (rlm *responseLoggerMiddleware) logRequestAndResponse(c *gin.Context, durat
 	request := "n/a"
 
 	isLogRequest := c.Request.Method == http.MethodGet && c.FullPath() == "/log"
-	if c.Request.Body != nil && !isLogRequest {
+	isTransactionPost := c.Request.Method == http.MethodPost && strings.HasPrefix(c.Request.URL.Path, "/transaction/")
+	if c.Request.Body != nil && !isLogRequest && !isTransactionPost {
 		reqBody := c.Request.Body
 		reqBodyBytes, err := io.ReadAll(reqBody)
 		if err != nil {

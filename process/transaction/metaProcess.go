@@ -194,3 +194,10 @@ func (txProc *metaTxProcessor) processSCInvoking(
 func (txProc *metaTxProcessor) IsInterfaceNil() bool {
 	return txProc == nil
 }
+
+func (txProc *metaTxProcessor) CheckSelectionAuthority(tx *transaction.Transaction, _ *state.AccountsEphemeralProvider, _ uint32) error {
+	if tx.Authentication != nil {
+		return transaction.ErrInvalidAccountAuthentication
+	}
+	return nil
+}

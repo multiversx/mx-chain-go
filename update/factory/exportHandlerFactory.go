@@ -38,6 +38,7 @@ var log = logger.GetOrCreate("update/factory")
 
 // ArgsExporter is the argument structure to create a new exporter
 type ArgsExporter struct {
+	AccountAuthorizer                       process.AccountAuthorizer
 	CoreComponents                          process.CoreComponentsHolder
 	CryptoComponents                        process.CryptoComponentsHolder
 	StatusCoreComponents                    process.StatusCoreComponentsHolder
@@ -76,6 +77,7 @@ type ArgsExporter struct {
 }
 
 type exportHandlerFactory struct {
+	accountAuthorizer                       process.AccountAuthorizer
 	coreComponents                          process.CoreComponentsHolder
 	cryptoComponents                        process.CryptoComponentsHolder
 	statusCoreComponents                    process.StatusCoreComponentsHolder
@@ -240,6 +242,7 @@ func NewExportHandlerFactory(args ArgsExporter) (*exportHandlerFactory, error) {
 	}
 
 	e := &exportHandlerFactory{
+		accountAuthorizer:                       args.AccountAuthorizer,
 		coreComponents:                          args.CoreComponents,
 		cryptoComponents:                        args.CryptoComponents,
 		networkComponents:                       args.NetworkComponents,
@@ -577,6 +580,7 @@ func (e *exportHandlerFactory) prepareFolders(folder string) error {
 
 func (e *exportHandlerFactory) createInterceptors() error {
 	argsInterceptors := ArgsNewFullSyncInterceptorsContainerFactory{
+		AccountAuthorizer:                       e.accountAuthorizer,
 		CoreComponents:                          e.coreComponents,
 		CryptoComponents:                        e.cryptoComponents,
 		Accounts:                                e.accounts,

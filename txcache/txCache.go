@@ -433,3 +433,7 @@ func (cache *TxCache) IsInterfaceNil() bool {
 func (cache *TxCache) SetAOTSelectionPreempter(preempter common.AOTSelectionPreempter) {
 	cache.tracker.SetAOTSelectionPreempter(preempter)
 }
+
+func (cache *TxCache) mempoolHost() MempoolHost {
+	return cache.host
+}

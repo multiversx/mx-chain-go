@@ -93,6 +93,7 @@ func NewMetaInterceptorsContainerFactory(
 	}
 
 	argInterceptorFactory := &interceptorFactory.ArgInterceptedDataFactory{
+		AccountAuthorizer:                       args.AccountAuthorizer,
 		CoreComponents:                          args.CoreComponents,
 		CryptoComponents:                        args.CryptoComponents,
 		ShardCoordinator:                        args.ShardCoordinator,

@@ -383,8 +383,8 @@ func (tpn *TestFullNode) initTestNodeWithArgs(args ArgTestProcessorNode, fullArg
 			Uint64ByteSliceConverter: TestUint64Converter,
 		}
 		tpn.SCQueryService, _ = smartContract.NewSCQueryService(argsNewScQueryService)
-	} else {
-		tpn.createFullSCQueryService(gasMap, vmConfig)
+	} else if !args.SkipFullSCQueryService {
+		log.LogIfError(tpn.createFullSCQueryService(gasMap, vmConfig))
 	}
 
 	tpn.BroadcastMessenger, _ = sposFactory.GetBroadcastMessenger(
@@ -803,6 +803,7 @@ func (tfn *TestFullNode) initInterceptors(
 	whiteListerVerifiedTxs, _ := interceptors.NewWhiteListDataVerifier(cacheVerified, 0)
 
 	interceptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       &testscommon.AccountAuthorizerStub{},
 		CoreComponents:                          coreComponents,
 		CryptoComponents:                        cryptoComponents,
 		Accounts:                                accountsAdapter,

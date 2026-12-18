@@ -46,7 +46,6 @@ type fullSyncInterceptorsContainerFactory struct {
 	argInterceptorFactory          *interceptorFactory.ArgInterceptedDataFactory
 	globalThrottler                process.InterceptorThrottler
 	maxTxNonceDeltaAllowed         int
-	addressPubkeyConv              core.PubkeyConverter
 	whiteListHandler               update.WhiteListHandler
 	whiteListerVerifiedTxs         update.WhiteListHandler
 	antifloodHandler               process.P2PAntifloodHandler
@@ -60,6 +59,7 @@ type fullSyncInterceptorsContainerFactory struct {
 
 // ArgsNewFullSyncInterceptorsContainerFactory holds the arguments needed for fullSyncInterceptorsContainerFactory
 type ArgsNewFullSyncInterceptorsContainerFactory struct {
+	AccountAuthorizer                       process.AccountAuthorizer
 	CoreComponents                          process.CoreComponentsHolder
 	CryptoComponents                        process.CryptoComponentsHolder
 	Accounts                                state.AccountsAdapter
@@ -152,6 +152,7 @@ func NewFullSyncInterceptorsContainerFactory(
 	}
 
 	argInterceptorFactory := &interceptorFactory.ArgInterceptedDataFactory{
+		AccountAuthorizer:                       args.AccountAuthorizer,
 		CoreComponents:                          args.CoreComponents,
 		CryptoComponents:                        args.CryptoComponents,
 		ShardCoordinator:                        args.ShardCoordinator,
@@ -572,10 +573,11 @@ func (ficf *fullSyncInterceptorsContainerFactory) createOneTxInterceptor(topic s
 		ficf.accounts,
 		ficf.shardCoordinator,
 		ficf.whiteListHandler,
-		ficf.addressPubkeyConv,
+		ficf.argInterceptorFactory.CoreComponents.AddressPubKeyConverter(),
 		ficf.argInterceptorFactory.CoreComponents.TxVersionChecker(),
 		ficf.argInterceptorFactory.CoreComponents.EnableEpochsHandler(),
 		ficf.maxTxNonceDeltaAllowed,
+		ficf.argInterceptorFactory.AccountAuthorizer,
 	)
 	if err != nil {
 		return nil, err
@@ -601,6 +603,11 @@ func (ficf *fullSyncInterceptorsContainerFactory) createOneTxInterceptor(topic s
 		return nil, err
 	}
 
+	policyVerifier, err := interceptors.NewTransactionPolicyVerifier(interceptedDataVerifier, txValidator, ficf.whiteListHandler, isCrossShard)
+	if err != nil {
+		return nil, err
+	}
+
 	interceptor, err := interceptors.NewMultiDataInterceptor(
 		interceptors.ArgMultiDataInterceptor{
 			Topic:                   topic,
@@ -613,7 +620,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) createOneTxInterceptor(topic s
 			WhiteListRequest:        ficf.whiteListHandler,
 			CurrentPeerId:           ficf.mainMessenger.ID(),
 			PreferredPeersHolder:    ficf.preferredPeersHolder,
-			InterceptedDataVerifier: interceptedDataVerifier,
+			InterceptedDataVerifier: policyVerifier,
 			ManagedPeersHolder:      ficf.argInterceptorFactory.CryptoComponents.ManagedPeersHolder(),
 		},
 	)

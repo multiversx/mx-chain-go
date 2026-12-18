@@ -28,7 +28,7 @@ func TestNewManagedProcessComponents(t *testing.T) {
 	t.Run("should work", func(t *testing.T) {
 		t.Parallel()
 
-		processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs())
+		processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs(t))
 		managedProcessComponents, err := processComp.NewManagedProcessComponents(processComponentsFactory)
 		require.NoError(t, err)
 		require.NotNil(t, managedProcessComponents)
@@ -41,7 +41,7 @@ func TestManagedProcessComponents_Create(t *testing.T) {
 	t.Run("invalid params should error", func(t *testing.T) {
 		t.Parallel()
 
-		args := createMockProcessComponentsFactoryArgs()
+		args := createMockProcessComponentsFactoryArgs(t)
 		args.Config.PublicKeyPeerId.Type = "invalid"
 		processComponentsFactory, _ := processComp.NewProcessComponentsFactory(args)
 		managedProcessComponents, _ := processComp.NewManagedProcessComponents(processComponentsFactory)
@@ -53,7 +53,7 @@ func TestManagedProcessComponents_Create(t *testing.T) {
 	t.Run("should work with getters", func(t *testing.T) {
 		t.Parallel()
 
-		processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs())
+		processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs(t))
 		managedProcessComponents, _ := processComp.NewManagedProcessComponents(processComponentsFactory)
 		require.NotNil(t, managedProcessComponents)
 
@@ -156,7 +156,7 @@ func TestManagedProcessComponents_Create(t *testing.T) {
 func TestManagedProcessComponents_CheckSubcomponents(t *testing.T) {
 	t.Parallel()
 
-	processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs())
+	processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs(t))
 	managedProcessComponents, _ := processComp.NewManagedProcessComponents(processComponentsFactory)
 	require.NotNil(t, managedProcessComponents)
 	require.Equal(t, errorsMx.ErrNilProcessComponents, managedProcessComponents.CheckSubcomponents())
@@ -170,7 +170,7 @@ func TestManagedProcessComponents_CheckSubcomponents(t *testing.T) {
 func TestManagedProcessComponents_Close(t *testing.T) {
 	t.Parallel()
 
-	mockedArgs := createMockProcessComponentsFactoryArgs()
+	mockedArgs := createMockProcessComponentsFactoryArgs(t)
 	mockedArgs.Data = &testsMocks.DataComponentsStub{
 		DataPool: dataRetriever.NewPoolsHolderMock(),
 		BlockChain: &testscommon.ChainHandlerStub{
@@ -210,7 +210,7 @@ func TestManagedProcessComponents_IsInterfaceNil(t *testing.T) {
 	managedProcessComponents, _ := processComp.NewManagedProcessComponents(nil)
 	require.True(t, managedProcessComponents.IsInterfaceNil())
 
-	processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs())
+	processComponentsFactory, _ := processComp.NewProcessComponentsFactory(createMockProcessComponentsFactoryArgs(t))
 	managedProcessComponents, _ = processComp.NewManagedProcessComponents(processComponentsFactory)
 	require.False(t, managedProcessComponents.IsInterfaceNil())
 }

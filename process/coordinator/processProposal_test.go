@@ -524,7 +524,7 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_EmptyResult(t *testin
 	// Mock proposal preprocessors to return empty transactions
 	proposalPreprocessorCalled := false
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			proposalPreprocessorCalled = true
 			return [][]byte{}, []data.TransactionHandler{}, nil
 		},
@@ -533,13 +533,13 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_EmptyResult(t *testin
 	// Mock execution preprocessor to ensure it's not called
 	executionPreprocessorCalled := false
 	tc.preProcExecution.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			executionPreprocessorCalled = true
 			return [][]byte{}, []data.TransactionHandler{}, nil
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(0, 0, haveTimeTrue)
 
 	require.Equal(t, 0, len(txHashes))
 
@@ -562,7 +562,7 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_ReturnsTransactions(t
 	// Mock proposal preprocessor to return transactions
 	proposalPreprocessorCalled := false
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			proposalPreprocessorCalled = true
 			return expectedTxHashes, expectedTxs, nil
 		},
@@ -571,13 +571,13 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_ReturnsTransactions(t
 	// Mock execution preprocessor to ensure it's not called
 	executionPreprocessorCalled := false
 	tc.preProcExecution.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			executionPreprocessorCalled = true
 			return [][]byte{}, []data.TransactionHandler{}, nil
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(0, 0, haveTimeTrue)
 
 	require.Equal(t, len(expectedTxHashes), len(txHashes))
 	for i, expectedHash := range expectedTxHashes {
@@ -612,7 +612,7 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_MultipleBlockTypes(t 
 	// Add both block types to the keys
 	tc.preProcProposal.keysTxPreProcs = []block.Type{block.TxBlock, block.SmartContractResultBlock}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(0, 0, haveTimeTrue)
 
 	// Should contain hashes from TxBlock type, for SmartContractsResultsBlock type the selection returns empty
 	expectedTotal := len(txHashesType1)
@@ -641,12 +641,12 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_HandlesErrors(t *test
 
 	// Mock proposal preprocessor to return error
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			return nil, nil, errors.New("test error")
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(0, 0, haveTimeTrue)
 
 	// Function should continue and return empty slice despite error
 	require.Equal(t, 0, len(txHashes))
@@ -663,7 +663,7 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_HandlesNilPreprocesso
 	// Set proposal preprocessor to nil
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = nil
 
-	txHashes, _ := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(0, 0, haveTimeTrue)
 
 	// Function should handle nil preprocessor gracefully
 	require.Equal(t, 0, len(txHashes))
@@ -691,13 +691,15 @@ func TestTransactionCoordinator_SelectOutgoingTransactions_AddOutgoingTransactio
 	// Add both block types to the keys
 	tc.preProcProposal.keysTxPreProcs = []block.Type{block.TxBlock, block.SmartContractResultBlock}
 	tc.gasComputation = &testscommon.GasComputationMock{
-		AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+		AddOutgoingTransactionsCalled: func(txHashes [][]byte, transactions []data.TransactionHandler, epoch uint32, isProposer bool) ([][]byte, []data.MiniBlockHeaderHandler, error) {
+			require.Equal(t, uint32(17), epoch)
+			require.True(t, isProposer)
 			return nil, nil, errors.New("test error in AddOutgoingTransactions")
 		},
 	}
 
 	require.NotPanics(t, func() {
-		selectedTxHashes, selectedPendingIncomingMiniBlocks := tc.SelectOutgoingTransactions(0, haveTimeTrue)
+		selectedTxHashes, selectedPendingIncomingMiniBlocks := tc.SelectOutgoingTransactions(0, 17, haveTimeTrue)
 		// Function should continue and return empty slice despite error
 		require.Nil(t, selectedTxHashes)
 		require.Nil(t, selectedPendingIncomingMiniBlocks)
@@ -1189,18 +1191,22 @@ func TestTransactionCoordinator_SelectOutgoingTransactionsAOTCacheHit(t *testing
 	// Track whether the preprocessor was called (it shouldn't be with AOT hit)
 	preprocessorCalled := false
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			preprocessorCalled = true
 			return nil, nil, nil
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(42, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(42, 0, haveTimeTrue)
 
 	require.Equal(t, 2, len(txHashes))
 	require.Equal(t, txHash1, txHashes[0])
 	require.Equal(t, txHash2, txHashes[1])
 	require.False(t, preprocessorCalled, "preprocessor should not be called when AOT cache hit")
+
+	txHashes, _ = tc.SelectOutgoingTransactions(42, 1, haveTimeTrue)
+	require.Empty(t, txHashes)
+	require.True(t, preprocessorCalled)
 }
 
 func TestTransactionCoordinator_SelectOutgoingTransactionsAOTCacheMiss(t *testing.T) {
@@ -1223,13 +1229,13 @@ func TestTransactionCoordinator_SelectOutgoingTransactionsAOTCacheMiss(t *testin
 	expectedTxs := []data.TransactionHandler{&transaction.Transaction{}, &transaction.Transaction{}}
 	preprocessorCalled := false
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			preprocessorCalled = true
 			return expectedTxHashes, expectedTxs, nil
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(42, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(42, 0, haveTimeTrue)
 
 	require.Equal(t, 2, len(txHashes))
 	require.Equal(t, expectedTxHashes[0], txHashes[0])
@@ -1253,13 +1259,13 @@ func TestTransactionCoordinator_SelectOutgoingTransactionsNilAOTSelector(t *test
 	expectedTxs := []data.TransactionHandler{&transaction.Transaction{}}
 	preprocessorCalled := false
 	tc.preProcProposal.txPreProcessors[block.TxBlock] = &preprocMocks.PreProcessorMock{
-		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
+		SelectOutgoingTransactionsCalled: func(_ uint64, _ uint64, _ uint32, _ func() bool) ([][]byte, []data.TransactionHandler, error) {
 			preprocessorCalled = true
 			return expectedTxHashes, expectedTxs, nil
 		},
 	}
 
-	txHashes, _ := tc.SelectOutgoingTransactions(42, haveTimeTrue)
+	txHashes, _ := tc.SelectOutgoingTransactions(42, 0, haveTimeTrue)
 
 	require.Equal(t, 1, len(txHashes))
 	require.Equal(t, expectedTxHashes[0], txHashes[0])

@@ -23,6 +23,28 @@ func Test_newGlobalAccountBreadcrumb(t *testing.T) {
 	require.False(t, gab.firstNonce.HasValue)
 }
 
+func TestPendingKeyUpdatesSurvivePartialExecutionAndRollback(t *testing.T) {
+	t.Parallel()
+	global := newGlobalAccountBreadcrumb()
+	first := newAccountBreadcrumb(core.OptionalUint64{HasValue: true, Value: 1})
+	second := newAccountBreadcrumb(core.OptionalUint64{HasValue: true, Value: 2})
+	for _, entry := range []*accountBreadcrumb{first, second} {
+		entry.hasKeyUpdate = true
+		require.NoError(t, entry.updateNonceRange(entry.firstNonce))
+		global.updateOnAddedBreadcrumb(entry)
+	}
+	snapshot := global.getSnapshotOfGlobalBreadcrumb()
+	remove, err := global.updateOnRemovedBreadcrumbWithSameNonceOrBelow(first)
+	require.NoError(t, err)
+	require.False(t, remove)
+	require.Equal(t, 1, global.pendingKeyUpdateBlocks)
+	require.Equal(t, 2, snapshot.pendingKeyUpdateBlocks)
+	remove, err = global.updateOnRemoveBreadcrumbWithSameNonceOrAbove(second)
+	require.NoError(t, err)
+	require.True(t, remove)
+	require.Zero(t, global.pendingKeyUpdateBlocks)
+}
+
 func Test_updateOnAddedAccountBreadcrumb(t *testing.T) {
 	t.Parallel()
 
@@ -646,7 +668,7 @@ func Test_updateOnRemoveAccountBreadcrumbOnProposedBlock(t *testing.T) {
 	})
 }
 
-func Test_reduceConsumedBalance(t *testing.T) {
+func Test_removeBlockContribution(t *testing.T) {
 	t.Parallel()
 
 	t.Run("should fail", func(t *testing.T) {
@@ -657,7 +679,7 @@ func Test_reduceConsumedBalance(t *testing.T) {
 			consumedBalance: big.NewInt(10),
 		}
 
-		err := gab.reduceConsumedBalance(&breadcrumb)
+		err := gab.removeBlockContribution(&breadcrumb)
 		require.Equal(t, errNegativeBalanceForBreadcrumb, err)
 	})
 
@@ -670,10 +692,10 @@ func Test_reduceConsumedBalance(t *testing.T) {
 			consumedBalance: big.NewInt(5),
 		}
 
-		err := gab.reduceConsumedBalance(&breadcrumb)
+		err := gab.removeBlockContribution(&breadcrumb)
 		require.Nil(t, err)
 
-		err = gab.reduceConsumedBalance(&breadcrumb)
+		err = gab.removeBlockContribution(&breadcrumb)
 		require.Nil(t, err)
 		require.Equal(t, 0, gab.consumedBalance.Sign())
 

@@ -29,15 +29,16 @@ var _ = math.Inf
 const _ = proto.GoGoProtoPackageIsVersion3 // please upgrade the proto package
 
 type UserAccountData struct {
-	Nonce           uint64        `protobuf:"varint,1,opt,name=Nonce,proto3" json:"nonce"`
-	Balance         *math_big.Int `protobuf:"bytes,2,opt,name=Balance,proto3,casttypewith=math/big.Int;github.com/multiversx/mx-chain-core-go/data.BigIntCaster" json:"balance,omitempty"`
-	CodeHash        []byte        `protobuf:"bytes,3,opt,name=CodeHash,proto3" json:"codeHash,omitempty"`
-	RootHash        []byte        `protobuf:"bytes,4,opt,name=RootHash,proto3" json:"rootHash,omitempty"`
-	Address         []byte        `protobuf:"bytes,5,opt,name=Address,proto3" json:"address,omitempty"`
-	DeveloperReward *math_big.Int `protobuf:"bytes,6,opt,name=DeveloperReward,proto3,casttypewith=math/big.Int;github.com/multiversx/mx-chain-core-go/data.BigIntCaster" json:"developerReward,omitempty"`
-	OwnerAddress    []byte        `protobuf:"bytes,7,opt,name=OwnerAddress,proto3" json:"ownerAddress,omitempty"`
-	UserName        []byte        `protobuf:"bytes,8,opt,name=UserName,proto3" json:"userName,omitempty"`
-	CodeMetadata    []byte        `protobuf:"bytes,9,opt,name=CodeMetadata,proto3" json:"codeMetadata,omitempty"`
+	Nonce           uint64                     `protobuf:"varint,1,opt,name=Nonce,proto3" json:"nonce"`
+	Balance         *math_big.Int              `protobuf:"bytes,2,opt,name=Balance,proto3,casttypewith=math/big.Int;github.com/multiversx/mx-chain-core-go/data.BigIntCaster" json:"balance,omitempty"`
+	CodeHash        []byte                     `protobuf:"bytes,3,opt,name=CodeHash,proto3" json:"codeHash,omitempty"`
+	RootHash        []byte                     `protobuf:"bytes,4,opt,name=RootHash,proto3" json:"rootHash,omitempty"`
+	Address         []byte                     `protobuf:"bytes,5,opt,name=Address,proto3" json:"address,omitempty"`
+	DeveloperReward *math_big.Int              `protobuf:"bytes,6,opt,name=DeveloperReward,proto3,casttypewith=math/big.Int;github.com/multiversx/mx-chain-core-go/data.BigIntCaster" json:"developerReward,omitempty"`
+	OwnerAddress    []byte                     `protobuf:"bytes,7,opt,name=OwnerAddress,proto3" json:"ownerAddress,omitempty"`
+	UserName        []byte                     `protobuf:"bytes,8,opt,name=UserName,proto3" json:"userName,omitempty"`
+	CodeMetadata    []byte                     `protobuf:"bytes,9,opt,name=CodeMetadata,proto3" json:"codeMetadata,omitempty"`
+	Authentication  *AccountAuthenticationData `protobuf:"bytes,10,opt,name=Authentication,proto3" json:"authentication,omitempty"`
 }
 
 func (m *UserAccountData) Reset()      { *m = UserAccountData{} }
@@ -131,43 +132,156 @@ func (m *UserAccountData) GetCodeMetadata() []byte {
 	return nil
 }
 
+func (m *UserAccountData) GetAuthentication() *AccountAuthenticationData {
+	if m != nil {
+		return m.Authentication
+	}
+	return nil
+}
+
+type AccountAuthenticationData struct {
+	Latest   *AccountKeyCommitment `protobuf:"bytes,1,opt,name=Latest,proto3" json:"latest"`
+	Previous *AccountKeyCommitment `protobuf:"bytes,2,opt,name=Previous,proto3" json:"previous,omitempty"`
+}
+
+func (m *AccountAuthenticationData) Reset()      { *m = AccountAuthenticationData{} }
+func (*AccountAuthenticationData) ProtoMessage() {}
+func (*AccountAuthenticationData) Descriptor() ([]byte, []int) {
+	return fileDescriptor_275d64df7d722770, []int{1}
+}
+func (m *AccountAuthenticationData) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *AccountAuthenticationData) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	b = b[:cap(b)]
+	n, err := m.MarshalToSizedBuffer(b)
+	if err != nil {
+		return nil, err
+	}
+	return b[:n], nil
+}
+func (m *AccountAuthenticationData) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_AccountAuthenticationData.Merge(m, src)
+}
+func (m *AccountAuthenticationData) XXX_Size() int {
+	return m.Size()
+}
+func (m *AccountAuthenticationData) XXX_DiscardUnknown() {
+	xxx_messageInfo_AccountAuthenticationData.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_AccountAuthenticationData proto.InternalMessageInfo
+
+func (m *AccountAuthenticationData) GetLatest() *AccountKeyCommitment {
+	if m != nil {
+		return m.Latest
+	}
+	return nil
+}
+
+func (m *AccountAuthenticationData) GetPrevious() *AccountKeyCommitment {
+	if m != nil {
+		return m.Previous
+	}
+	return nil
+}
+
+type AccountKeyCommitment struct {
+	SchemeID      uint32 `protobuf:"varint,1,opt,name=SchemeID,proto3" json:"schemeID"`
+	KeyCommitment []byte `protobuf:"bytes,2,opt,name=KeyCommitment,proto3" json:"keyCommitment"`
+}
+
+func (m *AccountKeyCommitment) Reset()      { *m = AccountKeyCommitment{} }
+func (*AccountKeyCommitment) ProtoMessage() {}
+func (*AccountKeyCommitment) Descriptor() ([]byte, []int) {
+	return fileDescriptor_275d64df7d722770, []int{2}
+}
+func (m *AccountKeyCommitment) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *AccountKeyCommitment) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	b = b[:cap(b)]
+	n, err := m.MarshalToSizedBuffer(b)
+	if err != nil {
+		return nil, err
+	}
+	return b[:n], nil
+}
+func (m *AccountKeyCommitment) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_AccountKeyCommitment.Merge(m, src)
+}
+func (m *AccountKeyCommitment) XXX_Size() int {
+	return m.Size()
+}
+func (m *AccountKeyCommitment) XXX_DiscardUnknown() {
+	xxx_messageInfo_AccountKeyCommitment.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_AccountKeyCommitment proto.InternalMessageInfo
+
+func (m *AccountKeyCommitment) GetSchemeID() uint32 {
+	if m != nil {
+		return m.SchemeID
+	}
+	return 0
+}
+
+func (m *AccountKeyCommitment) GetKeyCommitment() []byte {
+	if m != nil {
+		return m.KeyCommitment
+	}
+	return nil
+}
+
 func init() {
 	proto.RegisterType((*UserAccountData)(nil), "proto.UserAccountData")
+	proto.RegisterType((*AccountAuthenticationData)(nil), "proto.AccountAuthenticationData")
+	proto.RegisterType((*AccountKeyCommitment)(nil), "proto.AccountKeyCommitment")
 }
 
 func init() { proto.RegisterFile("userAccountData.proto", fileDescriptor_275d64df7d722770) }
 
 var fileDescriptor_275d64df7d722770 = []byte{
-	// 452 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xb4, 0x92, 0xb1, 0x6e, 0xd4, 0x30,
-	0x1c, 0xc6, 0x63, 0x68, 0x7a, 0x57, 0xab, 0x52, 0x85, 0xa5, 0x56, 0xa1, 0x83, 0x53, 0x31, 0x75,
-	0xe0, 0x2e, 0x12, 0x8c, 0x48, 0x48, 0x4d, 0x8b, 0x44, 0x07, 0x8a, 0x14, 0x89, 0x85, 0x01, 0xc9,
-	0x71, 0xdc, 0x5c, 0xa4, 0x4b, 0x7c, 0x72, 0x9c, 0xf6, 0xd8, 0x78, 0x00, 0x86, 0x3e, 0x06, 0xe2,
-	0x49, 0x18, 0x6f, 0xbc, 0x29, 0x70, 0xbe, 0x05, 0x65, 0xba, 0x47, 0x40, 0x76, 0x2e, 0xc4, 0xc7,
-	0xce, 0x94, 0xf8, 0x97, 0xef, 0xcb, 0xe7, 0xff, 0xa7, 0x3f, 0x3c, 0xae, 0x4a, 0x26, 0x2e, 0x28,
-	0xe5, 0x55, 0x21, 0xaf, 0x88, 0x24, 0xe3, 0x99, 0xe0, 0x92, 0x23, 0xd7, 0x3c, 0x4e, 0x47, 0x69,
-	0x26, 0x27, 0x55, 0x3c, 0xa6, 0x3c, 0x0f, 0x52, 0x9e, 0xf2, 0xc0, 0xe0, 0xb8, 0xba, 0x35, 0x27,
-	0x73, 0x30, 0x6f, 0xad, 0xeb, 0xd9, 0x57, 0x17, 0x1e, 0x7d, 0xd8, 0xfd, 0x1f, 0xf2, 0xa1, 0x7b,
-	0xc3, 0x0b, 0xca, 0x3c, 0x70, 0x06, 0xce, 0xf7, 0xc2, 0x83, 0xa6, 0xf6, 0xdd, 0x42, 0x83, 0xa8,
-	0xe5, 0x68, 0x0e, 0x07, 0x21, 0x99, 0x12, 0x2d, 0x79, 0x74, 0x06, 0xce, 0x0f, 0xc3, 0x4f, 0x4d,
-	0xed, 0x3f, 0x89, 0x5b, 0xf4, 0x9c, 0xe7, 0x99, 0x64, 0xf9, 0x4c, 0x7e, 0xfe, 0xfe, 0xd3, 0x7f,
-	0x93, 0x13, 0x39, 0x09, 0xe2, 0x2c, 0x1d, 0x5f, 0x17, 0xf2, 0x95, 0x75, 0xb5, 0xbc, 0x9a, 0xca,
-	0xec, 0x8e, 0x89, 0x72, 0x1e, 0xe4, 0xf3, 0x11, 0x9d, 0x90, 0xac, 0x18, 0x51, 0x2e, 0xd8, 0x28,
-	0xe5, 0x41, 0xa2, 0x87, 0x0a, 0xb3, 0xf4, 0xba, 0x90, 0x97, 0xa4, 0x94, 0x4c, 0x44, 0x5d, 0x1c,
-	0x7a, 0x01, 0x87, 0x97, 0x3c, 0x61, 0x6f, 0x49, 0x39, 0xf1, 0x1e, 0x9b, 0xe8, 0x93, 0xa6, 0xf6,
-	0x11, 0xdd, 0xb2, 0x3e, 0x3b, 0xfa, 0xab, 0xd3, 0x9e, 0x88, 0x73, 0x69, 0x3c, 0x7b, 0xbd, 0x47,
-	0x6c, 0x99, 0xed, 0xe9, 0x74, 0x28, 0x80, 0x83, 0x8b, 0x24, 0x11, 0xac, 0x2c, 0x3d, 0xd7, 0x58,
-	0x8e, 0xf5, 0x84, 0xa4, 0x45, 0x96, 0xa3, 0x53, 0xa1, 0x07, 0x00, 0x8f, 0xae, 0xd8, 0x1d, 0x9b,
-	0xf2, 0x19, 0x13, 0x11, 0xbb, 0x27, 0x22, 0xf1, 0xf6, 0x8d, 0xf3, 0xb6, 0xa9, 0xfd, 0xa7, 0xc9,
-	0xee, 0xa7, 0xff, 0xd1, 0xd1, 0xbf, 0xf1, 0xe8, 0x35, 0x3c, 0x7c, 0x7f, 0x5f, 0x30, 0xd1, 0x0d,
-	0x32, 0x30, 0xd7, 0x39, 0x6d, 0x6a, 0xff, 0x84, 0x5b, 0xdc, 0x9a, 0x66, 0x47, 0xaf, 0x7b, 0xd3,
-	0x9b, 0x71, 0x43, 0x72, 0xe6, 0x0d, 0xfb, 0xde, 0xaa, 0x2d, 0xb3, 0x7b, 0xeb, 0x74, 0x3a, 0x53,
-	0xf7, 0xfe, 0x8e, 0x49, 0xa2, 0x6f, 0xe8, 0x1d, 0xf4, 0x99, 0xd4, 0xe2, 0x76, 0xa6, 0xad, 0x0f,
-	0xc3, 0xc5, 0x0a, 0x3b, 0xcb, 0x15, 0x76, 0x36, 0x2b, 0x0c, 0xbe, 0x28, 0x0c, 0xbe, 0x29, 0x0c,
-	0x7e, 0x28, 0x0c, 0x16, 0x0a, 0x83, 0xa5, 0xc2, 0xe0, 0x97, 0xc2, 0xe0, 0xb7, 0xc2, 0xce, 0x46,
-	0x61, 0xf0, 0xb0, 0xc6, 0xce, 0x62, 0x8d, 0x9d, 0xe5, 0x1a, 0x3b, 0x1f, 0x87, 0xa4, 0xdd, 0xe0,
-	0x32, 0xde, 0x37, 0x9b, 0xfd, 0xf2, 0x4f, 0x00, 0x00, 0x00, 0xff, 0xff, 0x59, 0x0a, 0xdd, 0xaa,
-	0x28, 0x03, 0x00, 0x00,
+	// 610 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xb4, 0x53, 0x31, 0x6f, 0xd3, 0x4c,
+	0x18, 0xf6, 0x7d, 0x5f, 0x93, 0xba, 0xd7, 0x96, 0xaa, 0x27, 0x5a, 0xb9, 0x05, 0x9d, 0xa3, 0x4e,
+	0x19, 0x48, 0x2c, 0x95, 0x81, 0x01, 0x09, 0x54, 0xb7, 0x48, 0x54, 0x40, 0x8b, 0x8c, 0x58, 0x18,
+	0x90, 0x2e, 0xf6, 0xd5, 0xb6, 0x88, 0x7d, 0x91, 0x7d, 0x6e, 0x9b, 0x8d, 0x9f, 0xd0, 0x9f, 0x81,
+	0x90, 0xf8, 0x1f, 0x8c, 0x19, 0x33, 0x19, 0xe2, 0x2c, 0xc8, 0x53, 0x07, 0x7e, 0x00, 0xf2, 0xd9,
+	0x6e, 0xce, 0x15, 0x88, 0x89, 0xc9, 0xbe, 0xe7, 0x9e, 0xe7, 0x7d, 0xde, 0xf7, 0xd1, 0x7b, 0x70,
+	0x2b, 0x89, 0x69, 0x74, 0x60, 0xdb, 0x2c, 0x09, 0xf9, 0x11, 0xe1, 0xa4, 0x3f, 0x8a, 0x18, 0x67,
+	0xa8, 0x25, 0x3e, 0xbb, 0x3d, 0xd7, 0xe7, 0x5e, 0x32, 0xe8, 0xdb, 0x2c, 0x30, 0x5c, 0xe6, 0x32,
+	0x43, 0xc0, 0x83, 0xe4, 0x4c, 0x9c, 0xc4, 0x41, 0xfc, 0x95, 0xaa, 0xbd, 0x9f, 0x2d, 0xb8, 0xf1,
+	0xb6, 0x59, 0x0f, 0xe9, 0xb0, 0x75, 0xc2, 0x42, 0x9b, 0x6a, 0xa0, 0x03, 0xba, 0x4b, 0xe6, 0x4a,
+	0x9e, 0xea, 0xad, 0xb0, 0x00, 0xac, 0x12, 0x47, 0x97, 0x70, 0xd9, 0x24, 0x43, 0x52, 0x50, 0xfe,
+	0xeb, 0x80, 0xee, 0x9a, 0xf9, 0x3e, 0x4f, 0xf5, 0xcd, 0x41, 0x09, 0x3d, 0x60, 0x81, 0xcf, 0x69,
+	0x30, 0xe2, 0xe3, 0xcf, 0xdf, 0xf4, 0x67, 0x01, 0xe1, 0x9e, 0x31, 0xf0, 0xdd, 0xfe, 0x71, 0xc8,
+	0x1f, 0x4b, 0xad, 0x05, 0xc9, 0x90, 0xfb, 0xe7, 0x34, 0x8a, 0x2f, 0x8d, 0xe0, 0xb2, 0x67, 0x7b,
+	0xc4, 0x0f, 0x7b, 0x36, 0x8b, 0x68, 0xcf, 0x65, 0x86, 0x53, 0x0c, 0x65, 0xfa, 0xee, 0x71, 0xc8,
+	0x0f, 0x49, 0xcc, 0x69, 0x64, 0xd5, 0x76, 0x68, 0x1f, 0xaa, 0x87, 0xcc, 0xa1, 0xcf, 0x49, 0xec,
+	0x69, 0xff, 0x0b, 0xeb, 0xed, 0x3c, 0xd5, 0x91, 0x5d, 0x61, 0x0b, 0x6f, 0xeb, 0x86, 0x57, 0x68,
+	0x2c, 0xc6, 0xb8, 0xd0, 0x2c, 0x2d, 0x34, 0x51, 0x85, 0xc9, 0x9a, 0x9a, 0x87, 0x0c, 0xb8, 0x7c,
+	0xe0, 0x38, 0x11, 0x8d, 0x63, 0xad, 0x25, 0x24, 0x5b, 0xc5, 0x84, 0xa4, 0x84, 0x24, 0x45, 0xcd,
+	0x42, 0x57, 0x00, 0x6e, 0x1c, 0xd1, 0x73, 0x3a, 0x64, 0x23, 0x1a, 0x59, 0xf4, 0x82, 0x44, 0x8e,
+	0xd6, 0x16, 0xca, 0xb3, 0x3c, 0xd5, 0x77, 0x9c, 0xe6, 0xd5, 0xbf, 0xc8, 0xe8, 0xb6, 0x3d, 0x7a,
+	0x02, 0xd7, 0x4e, 0x2f, 0x42, 0x1a, 0xd5, 0x83, 0x2c, 0x8b, 0x76, 0x76, 0xf3, 0x54, 0xdf, 0x66,
+	0x12, 0x2e, 0x4d, 0xd3, 0xe0, 0x17, 0xb9, 0x15, 0x9b, 0x71, 0x42, 0x02, 0xaa, 0xa9, 0x8b, 0xdc,
+	0x92, 0x0a, 0x93, 0x73, 0xab, 0x79, 0x85, 0x67, 0x91, 0xfb, 0x2b, 0xca, 0x49, 0xd1, 0xa1, 0xb6,
+	0xb2, 0xf0, 0xb4, 0x25, 0x5c, 0xf6, 0x94, 0xf9, 0xe8, 0x0c, 0xde, 0x39, 0x48, 0xb8, 0x47, 0x43,
+	0xee, 0xdb, 0x84, 0xfb, 0x2c, 0xd4, 0x60, 0x07, 0x74, 0x57, 0xf7, 0x3b, 0xe5, 0xba, 0xf6, 0xab,
+	0x35, 0x6d, 0x72, 0x8a, 0xa5, 0x35, 0xef, 0xe7, 0xa9, 0xae, 0x91, 0x06, 0x2e, 0xb9, 0xdc, 0xaa,
+	0xba, 0xf7, 0x05, 0xc0, 0x9d, 0x3f, 0xd6, 0x42, 0x4f, 0x61, 0xfb, 0x25, 0xe1, 0x34, 0xe6, 0xe2,
+	0x05, 0xac, 0xee, 0xdf, 0x6b, 0xba, 0xbf, 0xa0, 0xe3, 0x43, 0x16, 0x04, 0x3e, 0x0f, 0x68, 0xc8,
+	0x4d, 0x98, 0xa7, 0x7a, 0x7b, 0x28, 0xe8, 0x56, 0x25, 0x43, 0xa7, 0x50, 0x7d, 0x1d, 0xd1, 0x73,
+	0x9f, 0x25, 0xb1, 0x78, 0x21, 0x7f, 0x29, 0x21, 0x72, 0x1d, 0x55, 0x02, 0x39, 0xd7, 0xba, 0xc8,
+	0xde, 0x18, 0xde, 0xfd, 0x9d, 0x12, 0x75, 0xa1, 0xfa, 0xc6, 0xf6, 0x68, 0x40, 0x8f, 0x8f, 0x44,
+	0xaf, 0xeb, 0xe6, 0x5a, 0x9e, 0xea, 0x6a, 0x5c, 0x61, 0xd6, 0xcd, 0x2d, 0x7a, 0x04, 0xd7, 0x1b,
+	0xd2, 0xea, 0xe5, 0x6e, 0xe6, 0xa9, 0xbe, 0xfe, 0x41, 0xbe, 0xb0, 0x9a, 0x3c, 0xd3, 0x9c, 0xcc,
+	0xb0, 0x32, 0x9d, 0x61, 0xe5, 0x7a, 0x86, 0xc1, 0xc7, 0x0c, 0x83, 0x4f, 0x19, 0x06, 0x5f, 0x33,
+	0x0c, 0x26, 0x19, 0x06, 0xd3, 0x0c, 0x83, 0xef, 0x19, 0x06, 0x3f, 0x32, 0xac, 0x5c, 0x67, 0x18,
+	0x5c, 0xcd, 0xb1, 0x32, 0x99, 0x63, 0x65, 0x3a, 0xc7, 0xca, 0x3b, 0x95, 0x94, 0x2d, 0xc7, 0x83,
+	0xb6, 0x18, 0xfe, 0xe1, 0xaf, 0x00, 0x00, 0x00, 0xff, 0xff, 0xa1, 0x40, 0x98, 0x71, 0xbb, 0x04,
+	0x00, 0x00,
 }
 
 func (this *UserAccountData) Equal(that interface{}) bool {
@@ -222,13 +336,70 @@ func (this *UserAccountData) Equal(that interface{}) bool {
 	if !bytes.Equal(this.CodeMetadata, that1.CodeMetadata) {
 		return false
 	}
+	if !this.Authentication.Equal(that1.Authentication) {
+		return false
+	}
+	return true
+}
+func (this *AccountAuthenticationData) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*AccountAuthenticationData)
+	if !ok {
+		that2, ok := that.(AccountAuthenticationData)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if !this.Latest.Equal(that1.Latest) {
+		return false
+	}
+	if !this.Previous.Equal(that1.Previous) {
+		return false
+	}
+	return true
+}
+func (this *AccountKeyCommitment) Equal(that interface{}) bool {
+	if that == nil {
+		return this == nil
+	}
+
+	that1, ok := that.(*AccountKeyCommitment)
+	if !ok {
+		that2, ok := that.(AccountKeyCommitment)
+		if ok {
+			that1 = &that2
+		} else {
+			return false
+		}
+	}
+	if that1 == nil {
+		return this == nil
+	} else if this == nil {
+		return false
+	}
+	if this.SchemeID != that1.SchemeID {
+		return false
+	}
+	if !bytes.Equal(this.KeyCommitment, that1.KeyCommitment) {
+		return false
+	}
 	return true
 }
 func (this *UserAccountData) GoString() string {
 	if this == nil {
 		return "nil"
 	}
-	s := make([]string, 0, 13)
+	s := make([]string, 0, 14)
 	s = append(s, "&accounts.UserAccountData{")
 	s = append(s, "Nonce: "+fmt.Sprintf("%#v", this.Nonce)+",\n")
 	s = append(s, "Balance: "+fmt.Sprintf("%#v", this.Balance)+",\n")
@@ -239,6 +410,35 @@ func (this *UserAccountData) GoString() string {
 	s = append(s, "OwnerAddress: "+fmt.Sprintf("%#v", this.OwnerAddress)+",\n")
 	s = append(s, "UserName: "+fmt.Sprintf("%#v", this.UserName)+",\n")
 	s = append(s, "CodeMetadata: "+fmt.Sprintf("%#v", this.CodeMetadata)+",\n")
+	if this.Authentication != nil {
+		s = append(s, "Authentication: "+fmt.Sprintf("%#v", this.Authentication)+",\n")
+	}
+	s = append(s, "}")
+	return strings.Join(s, "")
+}
+func (this *AccountAuthenticationData) GoString() string {
+	if this == nil {
+		return "nil"
+	}
+	s := make([]string, 0, 6)
+	s = append(s, "&accounts.AccountAuthenticationData{")
+	if this.Latest != nil {
+		s = append(s, "Latest: "+fmt.Sprintf("%#v", this.Latest)+",\n")
+	}
+	if this.Previous != nil {
+		s = append(s, "Previous: "+fmt.Sprintf("%#v", this.Previous)+",\n")
+	}
+	s = append(s, "}")
+	return strings.Join(s, "")
+}
+func (this *AccountKeyCommitment) GoString() string {
+	if this == nil {
+		return "nil"
+	}
+	s := make([]string, 0, 6)
+	s = append(s, "&accounts.AccountKeyCommitment{")
+	s = append(s, "SchemeID: "+fmt.Sprintf("%#v", this.SchemeID)+",\n")
+	s = append(s, "KeyCommitment: "+fmt.Sprintf("%#v", this.KeyCommitment)+",\n")
 	s = append(s, "}")
 	return strings.Join(s, "")
 }
@@ -270,6 +470,18 @@ func (m *UserAccountData) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	_ = i
 	var l int
 	_ = l
+	if m.Authentication != nil {
+		{
+			size, err := m.Authentication.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintUserAccountData(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x52
+	}
 	if len(m.CodeMetadata) > 0 {
 		i -= len(m.CodeMetadata)
 		copy(dAtA[i:], m.CodeMetadata)
@@ -342,6 +554,88 @@ func (m *UserAccountData) MarshalToSizedBuffer(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *AccountAuthenticationData) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *AccountAuthenticationData) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *AccountAuthenticationData) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.Previous != nil {
+		{
+			size, err := m.Previous.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintUserAccountData(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Latest != nil {
+		{
+			size, err := m.Latest.MarshalToSizedBuffer(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = encodeVarintUserAccountData(dAtA, i, uint64(size))
+		}
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *AccountKeyCommitment) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *AccountKeyCommitment) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *AccountKeyCommitment) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.KeyCommitment) > 0 {
+		i -= len(m.KeyCommitment)
+		copy(dAtA[i:], m.KeyCommitment)
+		i = encodeVarintUserAccountData(dAtA, i, uint64(len(m.KeyCommitment)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.SchemeID != 0 {
+		i = encodeVarintUserAccountData(dAtA, i, uint64(m.SchemeID))
+		i--
+		dAtA[i] = 0x8
+	}
+	return len(dAtA) - i, nil
+}
+
 func encodeVarintUserAccountData(dAtA []byte, offset int, v uint64) int {
 	offset -= sovUserAccountData(v)
 	base := offset
@@ -396,6 +690,43 @@ func (m *UserAccountData) Size() (n int) {
 	if l > 0 {
 		n += 1 + l + sovUserAccountData(uint64(l))
 	}
+	if m.Authentication != nil {
+		l = m.Authentication.Size()
+		n += 1 + l + sovUserAccountData(uint64(l))
+	}
+	return n
+}
+
+func (m *AccountAuthenticationData) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Latest != nil {
+		l = m.Latest.Size()
+		n += 1 + l + sovUserAccountData(uint64(l))
+	}
+	if m.Previous != nil {
+		l = m.Previous.Size()
+		n += 1 + l + sovUserAccountData(uint64(l))
+	}
+	return n
+}
+
+func (m *AccountKeyCommitment) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.SchemeID != 0 {
+		n += 1 + sovUserAccountData(uint64(m.SchemeID))
+	}
+	l = len(m.KeyCommitment)
+	if l > 0 {
+		n += 1 + l + sovUserAccountData(uint64(l))
+	}
 	return n
 }
 
@@ -419,6 +750,29 @@ func (this *UserAccountData) String() string {
 		`OwnerAddress:` + fmt.Sprintf("%v", this.OwnerAddress) + `,`,
 		`UserName:` + fmt.Sprintf("%v", this.UserName) + `,`,
 		`CodeMetadata:` + fmt.Sprintf("%v", this.CodeMetadata) + `,`,
+		`Authentication:` + strings.Replace(this.Authentication.String(), "AccountAuthenticationData", "AccountAuthenticationData", 1) + `,`,
+		`}`,
+	}, "")
+	return s
+}
+func (this *AccountAuthenticationData) String() string {
+	if this == nil {
+		return "nil"
+	}
+	s := strings.Join([]string{`&AccountAuthenticationData{`,
+		`Latest:` + strings.Replace(this.Latest.String(), "AccountKeyCommitment", "AccountKeyCommitment", 1) + `,`,
+		`Previous:` + strings.Replace(this.Previous.String(), "AccountKeyCommitment", "AccountKeyCommitment", 1) + `,`,
+		`}`,
+	}, "")
+	return s
+}
+func (this *AccountKeyCommitment) String() string {
+	if this == nil {
+		return "nil"
+	}
+	s := strings.Join([]string{`&AccountKeyCommitment{`,
+		`SchemeID:` + fmt.Sprintf("%v", this.SchemeID) + `,`,
+		`KeyCommitment:` + fmt.Sprintf("%v", this.KeyCommitment) + `,`,
 		`}`,
 	}, "")
 	return s
@@ -757,6 +1111,273 @@ func (m *UserAccountData) Unmarshal(dAtA []byte) error {
 			m.CodeMetadata = append(m.CodeMetadata[:0], dAtA[iNdEx:postIndex]...)
 			if m.CodeMetadata == nil {
 				m.CodeMetadata = []byte{}
+			}
+			iNdEx = postIndex
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Authentication", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowUserAccountData
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Authentication == nil {
+				m.Authentication = &AccountAuthenticationData{}
+			}
+			if err := m.Authentication.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipUserAccountData(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if skippy < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if (iNdEx + skippy) < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *AccountAuthenticationData) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowUserAccountData
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: AccountAuthenticationData: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: AccountAuthenticationData: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Latest", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowUserAccountData
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Latest == nil {
+				m.Latest = &AccountKeyCommitment{}
+			}
+			if err := m.Latest.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Previous", wireType)
+			}
+			var msglen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowUserAccountData
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				msglen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if msglen < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			if m.Previous == nil {
+				m.Previous = &AccountKeyCommitment{}
+			}
+			if err := m.Previous.Unmarshal(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipUserAccountData(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if skippy < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if (iNdEx + skippy) < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *AccountKeyCommitment) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowUserAccountData
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: AccountKeyCommitment: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: AccountKeyCommitment: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field SchemeID", wireType)
+			}
+			m.SchemeID = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowUserAccountData
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.SchemeID |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field KeyCommitment", wireType)
+			}
+			var byteLen int
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowUserAccountData
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				byteLen |= int(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			if byteLen < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			postIndex := iNdEx + byteLen
+			if postIndex < 0 {
+				return ErrInvalidLengthUserAccountData
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.KeyCommitment = append(m.KeyCommitment[:0], dAtA[iNdEx:postIndex]...)
+			if m.KeyCommitment == nil {
+				m.KeyCommitment = []byte{}
 			}
 			iNdEx = postIndex
 		default:

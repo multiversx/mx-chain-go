@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -79,7 +80,7 @@ func TestStorageEpochStartMetaBlockProcessor_Validate(t *testing.T) {
 		&mock.MarshalizerMock{},
 		&hashingMocks.HasherMock{},
 	)
-	assert.Nil(t, sesmbp.Validate(nil, ""))
+	assert.Nil(t, sesmbp.Validate(nil, "", p2p.Broadcast))
 }
 
 func TestStorageEpochStartMetaBlockProcessor_RegisterHandlerShouldNotPanic(t *testing.T) {

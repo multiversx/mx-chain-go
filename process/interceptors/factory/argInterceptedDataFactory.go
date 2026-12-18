@@ -46,6 +46,7 @@ type interceptedDataCryptoComponentsHolder interface {
 // ArgInterceptedDataFactory holds all dependencies required by the shard and meta intercepted data factory in order to create
 // new instances
 type ArgInterceptedDataFactory struct {
+	AccountAuthorizer                       process.AccountAuthorizer
 	CoreComponents                          interceptedDataCoreComponentsHolder
 	CryptoComponents                        interceptedDataCryptoComponentsHolder
 	ShardCoordinator                        sharding.Coordinator

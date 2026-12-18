@@ -630,6 +630,7 @@ func TestExecuteTransactionAndTimeToProcessChange(t *testing.T) {
 
 	_, _ = vm.CreateAccount(accnts, ownerAddressBytes, ownerNonce, ownerBalance)
 	argsNewTxProcessor := processTransaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            accnts,
 		Hasher:              testHasher,
 		PubkeyConv:          pubkeyConv,
@@ -648,6 +649,8 @@ func TestExecuteTransactionAndTimeToProcessChange(t *testing.T) {
 		EnableEpochsHandler: &enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		TxLogsProcessor:     &mock.TxLogsProcessorStub{},
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	txProc, _ := processTransaction.NewTxProcessor(argsNewTxProcessor)
 
 	alice := []byte("12345678901234567890123456789111")

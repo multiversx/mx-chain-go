@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/multiversx/mx-chain-core-go/data/stateChange"
+	"github.com/multiversx/mx-chain-go/state"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 )
 
@@ -61,6 +62,11 @@ func getAccountChanges(oldAcc, newAcc vmcommon.AccountHandler) uint32 {
 
 	if !bytes.Equal(baseNewAcc.GetCodeMetadata(), baseOldAccount.GetCodeMetadata()) {
 		accountChanges = stateChange.AddAccountChange(accountChanges, stateChange.CodeMetadataChanged)
+	}
+	oldKeys, oldErr := state.GetAccountAuthentication(oldAcc)
+	newKeys, newErr := state.GetAccountAuthentication(newAcc)
+	if oldErr != nil || newErr != nil || oldKeys != newKeys {
+		accountChanges = stateChange.AddAccountChange(accountChanges, stateChange.AccountAuthenticationChanged)
 	}
 
 	return accountChanges
