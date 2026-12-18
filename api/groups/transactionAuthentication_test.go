@@ -1,7 +1,6 @@
 package groups
 
 import (
-	"math"
 	"strings"
 	"testing"
 
@@ -9,8 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const normalAuthentication = `{"formatVersion":1,"policyVersion":"1","schemeID":2,"publicKey":"ab","operation":1}`
-const updateAuthentication = `{"formatVersion":1,"policyVersion":"0","schemeID":1,"publicKey":"ab","operation":2,` +
+const normalAuthentication = `{"formatVersion":1,"schemeID":2,"publicKey":"ab","operation":1}`
+const updateAuthentication = `{"formatVersion":1,"schemeID":1,"publicKey":"ab","operation":2,` +
 	`"requestedSchemeID":2,"requestedPublicKey":"cd","possessionSignature":"ef"}`
 
 func decodeTransactionJSON(body string) (transaction.FrontendTransaction, error) {
@@ -28,7 +27,7 @@ func TestDecodeTransactionAuthentication(t *testing.T) {
 	}{
 		{"legacy", `{"signature":"aa"}`, nil},
 		{"normal", prefix + normalAuthentication + "}", &transaction.AccountAuthentication{
-			FormatVersion: 1, PolicyVersion: 1, SchemeID: 2, PublicKey: []byte{0xab}, Operation: 1,
+			FormatVersion: 1, SchemeID: 2, PublicKey: []byte{0xab}, Operation: 1,
 		}},
 		{"registration", prefix + updateAuthentication + "}", &transaction.AccountAuthentication{
 			FormatVersion: 1, SchemeID: 1, PublicKey: []byte{0xab}, Operation: 2,
@@ -44,9 +43,7 @@ func TestDecodeTransactionAuthentication(t *testing.T) {
 			require.Equal(t, tc.want, auth)
 		})
 	}
-	tx, err := decodeTransactionJSON(prefix + strings.Replace(normalAuthentication, `"1"`, `"18446744073709551615"`, 1) + "}")
-	require.NoError(t, err)
-	require.Equal(t, uint64(math.MaxUint64), tx.Authentication.PolicyVersion)
+
 }
 
 func TestRejectInvalidAuthenticationJSON(t *testing.T) {
@@ -55,8 +52,7 @@ func TestRejectInvalidAuthenticationJSON(t *testing.T) {
 	edit := func(from, to string) string { return strings.Replace(normalAuthentication, from, to, 1) }
 	for _, input := range []string{
 		"null", "[]", "{}", "42", `"text"`,
-		edit(`"1"`, "null"), edit(`"1"`, "1"), edit(`"1"`, `"01"`), edit(`"1"`, `"-1"`),
-		edit(`"1"`, `"18446744073709551616"`), edit(`"policyVersion":"1",`, ""),
+		edit("}", `,"policyVersion":"0"}`),
 		edit(`"operation":1`, `"operation":2`), edit(`"operation":1`, `"operation":0`),
 		edit(`"schemeID":2`, `"schemeID":4294967296`), edit(`"publicKey":"ab"`, `"publicKey":null`),
 		edit(`"schemeID":2`, `"schemeID":2,"schemeID":3`),

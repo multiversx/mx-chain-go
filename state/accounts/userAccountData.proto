@@ -21,7 +21,11 @@ message UserAccountData {
 }
 
 message AccountAuthenticationData {
-    uint64 PolicyVersion = 1 [(gogoproto.jsontag) = "policyVersion"];
-    uint32 SchemeID = 2 [(gogoproto.jsontag) = "schemeID"];
-    bytes KeyCommitment = 3 [(gogoproto.jsontag) = "keyCommitment"];
+    AccountKeyCommitment Latest   = 1 [(gogoproto.jsontag) = "latest"];
+    AccountKeyCommitment Previous = 2 [(gogoproto.jsontag) = "previous,omitempty"];
+}
+
+message AccountKeyCommitment {
+    uint32 SchemeID     = 1 [(gogoproto.jsontag) = "schemeID"];
+    bytes KeyCommitment = 2 [(gogoproto.jsontag) = "keyCommitment"];
 }

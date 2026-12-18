@@ -18,68 +18,62 @@ func TestAccountAuthenticationJournalCommitAndReload(t *testing.T) {
 	require.NoError(t, adb.SaveAccount(account))
 	legacyRoot, err := adb.Commit()
 	require.NoError(t, err)
-	auth := account.(state.AccountAuthenticationHandler)
-	registrationSnapshot := adb.JournalLen()
-	require.NoError(t, auth.SetAccountAuthentication(1, 0xffff0002, bytes.Repeat([]byte{1}, 64)))
-	require.NoError(t, adb.SaveAccount(account))
-	require.NoError(t, adb.RevertToSnapshot(registrationSnapshot))
-	initialRestored, err := adb.LoadAccount(address)
-	require.NoError(t, err)
-	account = initialRestored.(state.UserAccountHandler)
-	initialVersion, initialScheme, initialCommitment := account.(state.AccountAuthenticationHandler).GetAccountAuthentication()
-	require.Zero(t, initialVersion)
-	require.Zero(t, initialScheme)
-	require.Nil(t, initialCommitment)
-	require.NoError(t, account.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, 0xffff0002, bytes.Repeat([]byte{1}, 64)))
-	require.NoError(t, adb.SaveAccount(account))
-	registeredRoot, err := adb.Commit()
-	require.NoError(t, err)
-	journalBeforeRemoval := adb.JournalLen()
-	require.ErrorIs(t, adb.RemoveAccount(address), state.ErrCannotRemoveAuthenticatedAccount)
-	require.Equal(t, journalBeforeRemoval, adb.JournalLen())
-	require.NotEqual(t, legacyRoot, registeredRoot)
-	loaded, err := adb.LoadAccount(address)
-	require.NoError(t, err)
-	version, _, commitment := loaded.(state.AccountAuthenticationHandler).GetAccountAuthentication()
-	require.Equal(t, uint64(1), version)
-	require.Equal(t, bytes.Repeat([]byte{1}, 64), commitment)
-	snapshot := adb.JournalLen()
-	require.NoError(t, loaded.(state.AccountAuthenticationHandler).SetAccountAuthentication(2, 0xffff0002, bytes.Repeat([]byte{2}, 64)))
-	require.NoError(t, adb.SaveAccount(loaded))
-	require.NoError(t, adb.RevertToSnapshot(snapshot))
-	loaded, err = adb.LoadAccount(address)
-	require.NoError(t, err)
-	version, _, commitment = loaded.(state.AccountAuthenticationHandler).GetAccountAuthentication()
-	require.Equal(t, uint64(1), version)
-	require.Equal(t, bytes.Repeat([]byte{1}, 64), commitment)
-	root, err := adb.RootHash()
-	require.NoError(t, err)
-	require.Equal(t, registeredRoot, root)
-	for _, checkpoint := range []struct {
-		root    []byte
-		version uint64
-	}{{legacyRoot, 0}, {registeredRoot, 1}} {
-		require.NoError(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(checkpoint.root)))
-		restored, e := adb.LoadAccount(address)
-		require.NoError(t, e)
-		v, _, _ := restored.(state.AccountAuthenticationHandler).GetAccountAuthentication()
-		require.Equal(t, checkpoint.version, v)
-		require.Zero(t, restored.(state.UserAccountHandler).GetBalance().Sign())
+	set := func(acct state.AccountAuthenticationHandler, id uint32) {
+		require.NoError(t, acct.SetAccountAuthentication(id, bytes.Repeat([]byte{byte(id)}, 64)))
+	}
+	roots := [][]byte{legacyRoot}
+	for id := uint32(1); id <= 3; id++ {
+		before, err := adb.LoadAccount(address)
+		require.NoError(t, err)
+		expect, err := state.GetAccountAuthentication(before)
+		require.NoError(t, err)
+		snapshot := adb.JournalLen()
+		set(before.(state.AccountAuthenticationHandler), id)
+		require.NoError(t, adb.SaveAccount(before))
+		require.NoError(t, adb.RevertToSnapshot(snapshot))
+		restored, err := adb.LoadAccount(address)
+		require.NoError(t, err)
+		keys, err := state.GetAccountAuthentication(restored)
+		require.NoError(t, err)
+		require.Equal(t, expect, keys)
+		root, err := adb.RootHash()
+		require.NoError(t, err)
+		require.Equal(t, roots[id-1], root)
+		set(restored.(state.AccountAuthenticationHandler), id)
+		require.NoError(t, adb.SaveAccount(restored))
+		root, err = adb.Commit()
+		require.NoError(t, err)
+		require.NotEqual(t, roots[id-1], root)
+		roots = append(roots, root)
+		snapshot = adb.JournalLen()
+		require.ErrorIs(t, adb.RemoveAccount(address), state.ErrCannotRemoveAuthenticatedAccount)
+		require.Equal(t, snapshot, adb.JournalLen())
+	}
+	for i, root := range roots {
+		require.NoError(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(root)))
+		loaded, err := adb.LoadAccount(address)
+		require.NoError(t, err)
+		keys, err := state.GetAccountAuthentication(loaded)
+		require.NoError(t, err)
+		require.Equal(t, uint32(i), keys.Latest.SchemeID)
+		require.Equal(t, uint32(max(0, i-1)), keys.Previous.SchemeID)
+		require.Equal(t, bytes.Repeat([]byte{byte(i)}, 64), keys.Latest.Commitment[:])
+		require.Zero(t, loaded.(state.UserAccountHandler).GetBalance().Sign())
 	}
 }
 
 func TestAccountAuthenticationCannotBeOverwrittenByGenericSave(t *testing.T) {
 	address, account, adb := integrationTests.GenerateAddressJournalAccountAccountsDB()
 	t.Cleanup(func() { _ = adb.Close() })
-	require.NoError(t, account.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, 1, bytes.Repeat([]byte{1}, 64)))
+	require.NoError(t, account.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, bytes.Repeat([]byte{1}, 64)))
 	require.NoError(t, adb.SaveAccount(account))
 	root, err := adb.Commit()
 	require.NoError(t, err)
 	for _, replacement := range []*accounts.AccountAuthenticationData{
 		nil,
-		{PolicyVersion: 1, SchemeID: 2, KeyCommitment: bytes.Repeat([]byte{2}, 64)},
-		{PolicyVersion: 3, SchemeID: 2, KeyCommitment: bytes.Repeat([]byte{2}, 64)},
-		{PolicyVersion: 2, SchemeID: 1, KeyCommitment: bytes.Repeat([]byte{1}, 64)},
+		{Latest: &accounts.AccountKeyCommitment{SchemeID: 2, KeyCommitment: bytes.Repeat([]byte{2}, 64)}},
+		{Latest: &accounts.AccountKeyCommitment{SchemeID: 1, KeyCommitment: bytes.Repeat([]byte{2}, 64)}},
+		{},
 	} {
 		candidate, createErr := accounts.NewUserAccount(address, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
 		require.NoError(t, createErr)
@@ -93,24 +87,24 @@ func TestAccountAuthenticationCannotBeOverwrittenByGenericSave(t *testing.T) {
 	}
 }
 
-func TestAccountAuthenticationImportPreservesExistingVersion(t *testing.T) {
+func TestAccountAuthenticationImportPreservesBothKeys(t *testing.T) {
 	address, _, adb := integrationTests.GenerateAddressJournalAccountAccountsDB()
 	t.Cleanup(func() { _ = adb.Close() })
 	account, err := accounts.NewUserAccount(address, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
 	require.NoError(t, err)
-	account.Authentication = &accounts.AccountAuthenticationData{
-		PolicyVersion: 17, SchemeID: 1, KeyCommitment: bytes.Repeat([]byte{1}, 64),
-	}
+	require.NoError(t, account.SetAccountAuthentication(1, bytes.Repeat([]byte{1}, 64)))
+	require.NoError(t, account.SetAccountAuthentication(2, bytes.Repeat([]byte{2}, 64)))
 	require.NoError(t, adb.ImportAccount(account))
 	root, err := adb.Commit()
 	require.NoError(t, err)
 	require.NoError(t, adb.RecreateTrie(holders.NewDefaultRootHashesHolder(root)))
 	loaded, err := adb.LoadAccount(address)
 	require.NoError(t, err)
-	version, scheme, commitment := state.GetAccountAuthentication(loaded)
-	require.Equal(t, uint64(17), version)
-	require.Equal(t, uint32(1), scheme)
-	require.Equal(t, account.Authentication.KeyCommitment, commitment)
+	keys, err := state.GetAccountAuthentication(loaded)
+	require.NoError(t, err)
+	want, err := account.GetAccountAuthentication()
+	require.NoError(t, err)
+	require.Equal(t, want, keys)
 	require.NoError(t, adb.SaveAccount(loaded))
 	after, err := adb.RootHash()
 	require.NoError(t, err)

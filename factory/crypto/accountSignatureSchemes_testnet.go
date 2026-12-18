@@ -11,6 +11,7 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
+	"github.com/multiversx/mx-chain-go/config"
 )
 
 const (
@@ -33,6 +34,17 @@ func accountSchemeByName(name string) (cryptoCommon.SignatureSchemeID, cryptoCom
 		return 0, nil, ErrUnsupportedAccountSignatureScheme
 	}
 	return cryptoCommon.AccountSecp256k1TestScheme, accountSecp256k1Verifier{}, nil
+}
+
+// NewAccountSignatureRegistryForTests keeps synthetic schemes out of the node's resolver.
+func NewAccountSignatureRegistryForTests(entries []config.AccountSchemeTransition, resolveExtra schemeResolver) (*accountSignatureRegistry, error) {
+	return newAccountRegistry(entries, func(name string) (cryptoCommon.SignatureSchemeID, cryptoCommon.AccountSignatureVerifier, error) {
+		id, verifier, err := accountSchemeByName(name)
+		if err == ErrUnsupportedAccountSignatureScheme && resolveExtra != nil {
+			return resolveExtra(name)
+		}
+		return id, verifier, err
+	})
 }
 
 type accountSecp256k1Verifier struct{}

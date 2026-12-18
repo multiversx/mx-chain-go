@@ -12,29 +12,25 @@ import (
 
 func TestLoadEpochConfigAccountSignatureFields(t *testing.T) {
 	t.Parallel()
-	const valid = `[EnableEpochs]
-AccountKeyRegistrationEnableEpoch = 0
-AccountConfiguredKeyEnforceEpoch = 20
-AccountSignatureSchemesByEpoch = [{ EnableEpoch = 0, Schemes = [] }]
-`
+	const entry = `{ Scheme = "test", RegistrationEpoch = 0, EnforcementEpoch = 20 }`
+	const prefix = "[EnableEpochs]\nAccountSchemeTransitions = "
+	const valid = prefix + "[" + entry + "]"
 	for _, tc := range []struct {
 		name, content string
 		valid         bool
 	}{
 		{"explicit_zero", valid, true},
-		{"missing_all", "[EnableEpochs]\n", false},
-		{"missing_registration", strings.ReplaceAll(valid, "AccountKeyRegistrationEnableEpoch = 0\n", ""), false},
-		{"missing_enforcement", strings.ReplaceAll(valid, "AccountConfiguredKeyEnforceEpoch = 20\n", ""), false},
-		{"missing_schedule", strings.Split(valid, "AccountSignatureSchemesByEpoch")[0], false},
-		{"negative_epoch", strings.ReplaceAll(valid, "EnableEpoch = 0", "EnableEpoch = -1"), false},
-		{"overflow_epoch", strings.ReplaceAll(valid, "EnableEpoch = 0", "EnableEpoch = 4294967296"), false},
-		{"string_epoch", strings.ReplaceAll(valid, "EnableEpoch = 0", "EnableEpoch = \"0\""), false},
-		{"missing_entry_epoch", strings.ReplaceAll(valid, "{ EnableEpoch = 0,", "{"), false},
-		{"missing_schemes", strings.ReplaceAll(valid, ", Schemes = []", ""), false},
-		{"wrong_schemes_type", strings.ReplaceAll(valid, "Schemes = []", "Schemes = 1"), false},
-		{"empty_schedule", strings.ReplaceAll(valid, "[{ EnableEpoch = 0, Schemes = [] }]", "[]"), false},
-		{"too_many_schemes", strings.ReplaceAll(valid, "Schemes = []", "Schemes = ["+strings.Repeat("\"x\",", 33)+"]"), false},
-		{"too_many_entries", strings.ReplaceAll(valid, "[{ EnableEpoch = 0, Schemes = [] }]", "["+strings.Repeat("{ EnableEpoch = 0, Schemes = [] },", 1025)+"]"), false},
+		{"disabled", prefix + "[]", true},
+		{"missing", "[EnableEpochs]\n", false},
+		{"missing_registration", strings.ReplaceAll(valid, "RegistrationEpoch = 0, ", ""), false},
+		{"missing_enforcement", strings.ReplaceAll(valid, ", EnforcementEpoch = 20", ""), false},
+		{"negative", strings.ReplaceAll(valid, "= 0", "= -1"), false},
+		{"overflow", strings.ReplaceAll(valid, "= 20", "= 4294967296"), false},
+		{"wrong_type", strings.ReplaceAll(valid, "= 0", `= "0"`), false},
+		{"empty_scheme", strings.ReplaceAll(valid, "test", ""), false},
+		{"bad_array", prefix + "[1]", false},
+		{"too_many", prefix + "[" + strings.Repeat(entry+",", 33) + "]", false},
+		{"invalid_other_epoch", valid + "\nSCDeployEnableEpoch = []", false},
 		{"invalid_toml", "[", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,9 +43,32 @@ AccountSignatureSchemesByEpoch = [{ EnableEpoch = 0, Schemes = [] }]
 				return
 			}
 			require.NoError(t, err)
-			require.Zero(t, cfg.EnableEpochs.AccountKeyRegistrationEnableEpoch)
+			require.NotNil(t, cfg.EnableEpochs.AccountSchemeTransitions)
+			if tc.name == "explicit_zero" {
+				require.Equal(t, "test", cfg.EnableEpochs.AccountSchemeTransitions[0].Scheme)
+			}
 		})
 	}
 	_, err := common.LoadEpochConfig("../cmd/node/config/enableEpochs.toml")
 	require.NoError(t, err)
+}
+
+func TestLoadEpochConfigRejectsObsoleteAccountSettings(t *testing.T) {
+	t.Parallel()
+	for field, value := range map[string]string{
+		"AccountKeyRegistrationEnableEpoch": "3",
+		"AccountConfiguredKeyEnforceEpoch":  "10",
+		"AccountSignatureSchemesByEpoch":    `[{ EnableEpoch = 3, Schemes = ["account-secp256k1-test-v1"] }]`,
+	} {
+		t.Run(field, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "epochs.toml")
+			for _, schedule := range []string{"[]", `[{ Scheme = "test", RegistrationEpoch = 3, EnforcementEpoch = 10 }]`} {
+				content := "[EnableEpochs]\nAccountSchemeTransitions = " + schedule + "\n" + field + " = " + value
+				require.NoError(t, os.WriteFile(file, []byte(content), 0600))
+				cfg, err := common.LoadEpochConfig(file)
+				require.ErrorContains(t, err, field)
+				require.Nil(t, cfg)
+			}
+		})
+	}
 }

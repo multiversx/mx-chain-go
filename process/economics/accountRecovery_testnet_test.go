@@ -59,9 +59,7 @@ func TestAccountRecoveryWithRealFees(t *testing.T) {
 	fees, err := economics.NewEconomicsData(args)
 	require.NoError(t, err)
 	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}},
-	})
+		AccountSchemeTransitions: []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}})
 	require.NoError(t, err)
 	authorizer, err := accountAuthentication.NewAuthorizer(registry, args.EnableEpochsHandler, &guardianMocks.GuardedAccountHandlerStub{}, []byte("T"))
 	require.NoError(t, err)

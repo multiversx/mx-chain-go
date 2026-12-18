@@ -98,14 +98,18 @@ func (a *authorizer) CheckPolicy(tx *transaction.Transaction, epoch uint32) (boo
 		return false, ErrInvalidAuthority
 	}
 	auth := tx.Authentication
+	active, target := a.registry.AccountSchemes(epoch)
 	if !enforced {
-		if auth.Operation != transaction.AccountOperationUpdate || auth.SchemeID != uint32(cryptoCommon.AccountEd25519ApprovalScheme) || !bytes.Equal(auth.PublicKey, tx.SndAddr) {
+		if auth.Operation != transaction.AccountOperationUpdate || active != cryptoCommon.AccountEd25519ApprovalScheme || !bytes.Equal(auth.PublicKey, tx.SndAddr) {
 			return false, ErrInvalidAuthority
 		}
-	} else if auth.PolicyVersion == 0 || !a.registry.IsAllowedForAccounts(cryptoCommon.SignatureSchemeID(auth.SchemeID), epoch) {
+	} else if active == cryptoCommon.AccountEd25519ApprovalScheme {
 		return false, ErrConfiguredKeyRequired
 	}
-	if auth.Operation == transaction.AccountOperationUpdate && (auth.PolicyVersion == math.MaxUint64 || !a.registry.IsAllowedForAccounts(cryptoCommon.SignatureSchemeID(auth.RequestedSchemeID), epoch)) {
+	if uint32(active) != auth.SchemeID {
+		return false, ErrConfiguredKeyRequired
+	}
+	if auth.Operation == transaction.AccountOperationUpdate && (target == 0 || auth.RequestedSchemeID != uint32(target)) {
 		return false, ErrInvalidKeyUpdate
 	}
 	return true, nil
@@ -113,12 +117,13 @@ func (a *authorizer) CheckPolicy(tx *transaction.Transaction, epoch uint32) (boo
 
 // CheckAuthority applies source-shard policy without verifying signatures.
 func (a *authorizer) CheckAuthority(tx *transaction.Transaction, account state.UserAccountHandler, epoch uint32) ([]byte, error) {
-	if _, err := a.CheckPolicy(tx, epoch); err != nil {
+	needsAccount, err := a.CheckPolicy(tx, epoch)
+	if err != nil || !needsAccount {
 		return nil, err
 	}
 	if tx.Authentication == nil {
-		version, _, _ := state.GetAccountAuthentication(account)
-		if version != 0 && isGuardianOperation(tx.Data) {
+		keys, err := state.GetAccountAuthentication(account)
+		if err != nil || keys.Latest.SchemeID != 0 {
 			return nil, ErrUnsupportedAccount
 		}
 		return nil, nil
@@ -134,17 +139,52 @@ func (a *authorizer) CheckAuthority(tx *transaction.Transaction, account state.U
 	if account.GetNonce() == math.MaxUint64 {
 		return nil, ErrInvalidAuthority
 	}
-	if _, ok := account.(state.AccountAuthenticationHandler); !ok {
+	handler, ok := account.(state.AccountAuthenticationHandler)
+	if !ok {
 		return nil, ErrUnsupportedAccount
 	}
-	version, scheme, commitment := state.GetAccountAuthentication(account)
-	if auth.PolicyVersion != version || !state.IsValidAccountAuthentication(version, scheme, commitment) {
+	keys, err := handler.GetAccountAuthentication()
+	if err != nil {
 		return nil, ErrInvalidAuthority
 	}
-	if err := a.validateCurrentAuthority(tx, epoch, scheme, commitment); err != nil {
+	if auth.Operation == transaction.AccountOperationUpdate && keys.HasScheme(auth.RequestedSchemeID) {
+		return nil, ErrInvalidKeyUpdate
+	}
+	if err = checkSigningKey(tx, &keys); err != nil {
 		return nil, err
 	}
-	return a.validateKeyUpdate(tx, scheme, commitment)
+	if auth.Operation != transaction.AccountOperationUpdate {
+		return nil, nil
+	}
+	target, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, auth.RequestedSchemeID, auth.RequestedPublicKey)
+	if err != nil {
+		return nil, ErrInvalidKeyUpdate
+	}
+	return target, nil
+}
+
+func checkSigningKey(tx *transaction.Transaction, keys *state.AccountAuthentication) error {
+	auth := tx.Authentication
+	if auth.SchemeID == uint32(cryptoCommon.AccountEd25519ApprovalScheme) {
+		if keys.Latest.SchemeID != 0 {
+			return ErrInvalidKeyUpdate
+		}
+		return nil
+	}
+
+	// Registering a key shifts Latest into Previous, so only Latest can approve it.
+	key := &keys.Latest
+	if key.SchemeID != auth.SchemeID && auth.Operation == transaction.AccountOperationNormal {
+		key = &keys.Previous
+	}
+	if key.SchemeID != auth.SchemeID {
+		return ErrConfiguredKeyRequired
+	}
+	provided, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, auth.SchemeID, auth.PublicKey)
+	if err != nil || !bytes.Equal(key.Commitment[:], provided) {
+		return ErrInvalidAuthority
+	}
+	return nil
 }
 
 // VerifySignatures is independent of the current epoch and account state.
@@ -175,33 +215,6 @@ func (a *authorizer) VerifySignatures(tx *transaction.Transaction) error {
 		return possessionVerifier.Verify(auth.RequestedPublicKey, possession, auth.PossessionSignature)
 	}
 	return nil
-}
-
-func (a *authorizer) validateCurrentAuthority(tx *transaction.Transaction, epoch uint32, scheme uint32, commitment []byte) error {
-	if !a.epochs.IsFlagEnabledInEpoch(common.AccountConfiguredKeyEnforceFlag, epoch) {
-		return nil
-	}
-	auth := tx.Authentication
-	if scheme != auth.SchemeID {
-		return ErrConfiguredKeyRequired
-	}
-	provided, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, scheme, auth.PublicKey)
-	if err != nil || !bytes.Equal(provided, commitment) {
-		return ErrInvalidAuthority
-	}
-	return nil
-}
-
-func (a *authorizer) validateKeyUpdate(tx *transaction.Transaction, scheme uint32, commitment []byte) ([]byte, error) {
-	auth := tx.Authentication
-	if auth.Operation != transaction.AccountOperationUpdate {
-		return nil, nil
-	}
-	target, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, auth.RequestedSchemeID, auth.RequestedPublicKey)
-	if err != nil || (scheme == auth.RequestedSchemeID && bytes.Equal(target, commitment)) {
-		return nil, ErrInvalidKeyUpdate
-	}
-	return target, nil
 }
 
 func (a *authorizer) verifyApproval(tx *transaction.Transaction, approval []byte) error {

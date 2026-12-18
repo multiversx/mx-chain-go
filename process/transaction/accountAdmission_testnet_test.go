@@ -17,9 +17,7 @@ import (
 	"github.com/multiversx/mx-chain-crypto-go/signing/ed25519/singlesig"
 	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
-	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/dataRetriever/shardedData"
-	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	"github.com/multiversx/mx-chain-go/integrationTests"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
@@ -59,20 +57,13 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 				(flag == common.AccountConfiguredKeyEnforceFlag && at >= 20)
 		},
 	}
-	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{
-			{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30},
-		},
-	})
-	require.NoError(t, err)
 	args := createArgsForTxProcessor()
 	args.Accounts = adb
 	args.EnableEpochsHandler = flags
 	args.AccountAuthenticationEpoch = flags.GetCurrentEpoch
 	args.PubkeyConv = integrationTests.TestAddressPubkeyConverter
 	args.TxVersionChecker = versioning.NewTxVersionChecker(1)
-	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(registry, flags, args.GuardianChecker, []byte("T"))
+	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(newTransitionRegistry(t), flags, args.GuardianChecker, []byte("T"))
 	require.NoError(t, err)
 	executor, err := txproc.NewTxProcessor(args)
 	require.NoError(t, err)
@@ -155,10 +146,10 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	}
 	first := secp.PrivKeyFromBytes([]byte{1})
 	second := secp.PrivKeyFromBytes([]byte{2})
-	update := func(key ed25519.PrivateKey, nonce, policy uint64) *transaction.Transaction {
+	update := func(key ed25519.PrivateKey, nonce uint64) *transaction.Transaction {
 		tx := base(key, nonce)
 		tx.Version = transaction.AccountAuthenticationTransactionVersion
-		tx.Authentication = &transaction.AccountAuthentication{FormatVersion: 1, PolicyVersion: policy,
+		tx.Authentication = &transaction.AccountAuthentication{FormatVersion: 1,
 			Operation: transaction.AccountOperationUpdate, SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme),
 			PublicKey: tx.SndAddr, RequestedSchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), RequestedPublicKey: first.PubKey().SerializeCompressed()}
 		approval, possession, signErr := tx.AccountAuthenticationSigningData()
@@ -167,7 +158,7 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 		tx.Authentication.PossessionSignature = signRegistrationSecp(first, possession)
 		return tx
 	}
-	registration := update(legacy, 0, 0)
+	registration := update(legacy, 0)
 	require.False(t, canSelect(registration, 9))
 	require.True(t, canSelect(registration, 10))
 	require.ErrorIs(t, accept(registration), accountAuthentication.ErrAuthenticationDisabled)
@@ -189,8 +180,14 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	require.NoError(t, err)
 	registeredAccount, err := adb.GetExistingAccount(registration.SndAddr)
 	require.NoError(t, err)
-	policy, _, _ := state.GetAccountAuthentication(registeredAccount)
-	require.Equal(t, uint64(1), policy)
+	keys, err := state.GetAccountAuthentication(registeredAccount)
+	require.NoError(t, err)
+	require.Equal(t, uint32(cryptoCommon.AccountSecp256k1TestScheme), keys.Latest.SchemeID)
+	duplicate := update(legacy, 1)
+	require.ErrorIs(t, accept(duplicate), accountAuthentication.ErrInvalidKeyUpdate)
+	require.False(t, canSelect(duplicate, 19))
+	_, err = executor.ProcessTransaction(duplicate)
+	require.ErrorIs(t, err, accountAuthentication.ErrInvalidKeyUpdate)
 	epoch = 19
 	queuedRegistered := legacyTx(legacy, 1)
 	queuedUnregistered := legacyTx(unregistered, 0)
@@ -209,11 +206,11 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 		require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)
 		require.True(t, process.IsNotExecutableTransactionError(err))
 	}
-	require.Error(t, accept(update(unregistered, 0, 0)))
+	require.Error(t, accept(update(unregistered, 0)))
 	requested = false
 	configured := base(legacy, 1)
 	configured.Version = transaction.AccountAuthenticationTransactionVersion
-	configured.Authentication = &transaction.AccountAuthentication{FormatVersion: 1, PolicyVersion: 1,
+	configured.Authentication = &transaction.AccountAuthentication{FormatVersion: 1,
 		Operation: transaction.AccountOperationNormal, SchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), PublicKey: first.PubKey().SerializeCompressed()}
 	signConfigured := func(tx *transaction.Transaction) {
 		approval, _, signErr := tx.AccountAuthenticationSigningData()
@@ -227,12 +224,10 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	configured.Signature[0] ^= 1
 	configured.SndAddr = unregistered.Public().(ed25519.PublicKey)
 	configured.RcvAddr = configured.SndAddr
-	configured.Authentication.PolicyVersion = 0
 	signConfigured(configured)
 	require.ErrorIs(t, accept(configured), accountAuthentication.ErrConfiguredKeyRequired)
 	configured.SndAddr = legacy.Public().(ed25519.PublicKey)
 	configured.RcvAddr = configured.SndAddr
-	configured.Authentication.PolicyVersion = 1
 	signConfigured(configured)
 	require.ErrorIs(t, executor.CheckSelectionAuthority(configured, nil, 20), process.ErrNilAccountsAdapter)
 	require.True(t, canSelect(configured, 20))
@@ -241,35 +236,36 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	require.NoError(t, err)
 	stale := base(legacy, 2)
 	stale.Version = configured.Version
-	stale.Authentication = &transaction.AccountAuthentication{FormatVersion: 1, PolicyVersion: 1,
+	stale.Authentication = &transaction.AccountAuthentication{FormatVersion: 1,
 		Operation: transaction.AccountOperationNormal, SchemeID: configured.Authentication.SchemeID, PublicKey: first.PubKey().SerializeCompressed()}
 	stale.RcvAddr = recvAddress
 	signConfigured(stale)
 	require.NoError(t, accept(stale))
 	_, err = executor.ProcessTransaction(stale)
 	require.NoError(t, err)
-	rotation := update(legacy, 3, 1)
-	rotation.Authentication.SchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
-	rotation.Authentication.PublicKey = first.PubKey().SerializeCompressed()
-	rotation.Authentication.RequestedPublicKey = second.PubKey().SerializeCompressed()
-	approval, possession, err := rotation.AccountAuthenticationSigningData()
+	forbidden := update(legacy, 3)
+	forbidden.Authentication.SchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
+	forbidden.Authentication.PublicKey = first.PubKey().SerializeCompressed()
+	forbidden.Authentication.RequestedPublicKey = second.PubKey().SerializeCompressed()
+	approval, possession, err := forbidden.AccountAuthenticationSigningData()
 	require.NoError(t, err)
-	rotation.Signature = signRegistrationSecp(first, approval)
-	rotation.Authentication.PossessionSignature = signRegistrationSecp(second, possession)
-	require.NoError(t, accept(rotation))
-	_, err = executor.ProcessTransaction(rotation)
-	require.NoError(t, err)
+	forbidden.Signature = signRegistrationSecp(first, approval)
+	forbidden.Authentication.PossessionSignature = signRegistrationSecp(second, possession)
+	require.ErrorIs(t, accept(forbidden), accountAuthentication.ErrInvalidKeyUpdate)
+	_, err = executor.ProcessTransaction(forbidden)
+	require.ErrorIs(t, err, accountAuthentication.ErrInvalidKeyUpdate)
+	epoch = 30
 	requested = true
-	require.ErrorIs(t, accept(stale), accountAuthentication.ErrInvalidAuthority)
-	require.False(t, canSelect(stale, 20))
+	require.ErrorIs(t, accept(stale), accountAuthentication.ErrConfiguredKeyRequired)
+	require.False(t, canSelect(stale, 30))
 	recovered := intercept(stale)
 	require.NoError(t, policyVerifier.Verify(recovered, "transactions_0", p2p.Direct))
 	require.NoError(t, admission.Validate(recovered, "peer", p2p.Direct))
 	_, err = admission.Save(recovered, "peer", "transactions_0", p2p.Direct)
 	require.NoError(t, err)
 	_, err = executor.ProcessTransaction(stale)
-	require.ErrorIs(t, err, accountAuthentication.ErrInvalidAuthority)
-	require.ErrorIs(t, accept(stale), accountAuthentication.ErrInvalidAuthority)
+	require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)
+	require.ErrorIs(t, accept(stale), accountAuthentication.ErrConfiguredKeyRequired)
 	crossCache, err := storageunit.NewCache(storageunit.CacheConfig{Type: storageunit.LRUCache, Capacity: 100})
 	require.NoError(t, err)
 	crossSignatures, err := interceptors.NewInterceptedDataVerifier(crossCache)
@@ -277,12 +273,11 @@ func TestAccountAdmissionRegistrationActivationAndCachedAuthority(t *testing.T) 
 	crossVerifier, err := interceptors.NewTransactionPolicyVerifier(crossSignatures, validator, whitelist, true)
 	require.NoError(t, err)
 	require.NoError(t, crossVerifier.Verify(recovered, "transactions_0_1", p2p.Broadcast))
-	require.ErrorIs(t, admission.Validate(recovered, "peer", p2p.Broadcast), accountAuthentication.ErrInvalidAuthority)
+	require.ErrorIs(t, admission.Validate(recovered, "peer", p2p.Broadcast), accountAuthentication.ErrConfiguredKeyRequired)
 	requested = false
-	require.ErrorIs(t, policyVerifier.Verify(recovered, "transactions_0", p2p.Direct), accountAuthentication.ErrInvalidAuthority)
-	require.ErrorIs(t, admission.Validate(recovered, "peer", p2p.Direct), accountAuthentication.ErrInvalidAuthority)
+	require.ErrorIs(t, policyVerifier.Verify(recovered, "transactions_0", p2p.Direct), accountAuthentication.ErrConfiguredKeyRequired)
+	require.ErrorIs(t, admission.Validate(recovered, "peer", p2p.Direct), accountAuthentication.ErrConfiguredKeyRequired)
 
-	epoch = 30
 	coordinator.CurrentShard = 1
 	destinationTx := intercept(stale)
 	require.NoError(t, destinationTx.CheckValidity())

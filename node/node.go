@@ -41,7 +41,6 @@ import (
 	"github.com/multiversx/mx-chain-go/process/smartContract"
 	procTx "github.com/multiversx/mx-chain-go/process/transaction"
 	"github.com/multiversx/mx-chain-go/state"
-	"github.com/multiversx/mx-chain-go/state/accounts"
 	"github.com/multiversx/mx-chain-go/trie"
 	"github.com/multiversx/mx-chain-go/vm"
 	"github.com/multiversx/mx-chain-go/vm/systemSmartContracts"
@@ -1146,20 +1145,18 @@ func (n *Node) getAccountInfo(address string, options api.AccountQueryOptions) (
 	}, nil
 }
 
-func accountAuthenticationResponse(account state.UserAccountHandler) (*api.AccountAuthenticationResponse, error) {
-	version, scheme, commitment := state.GetAccountAuthentication(account)
-	if !state.IsValidAccountAuthentication(version, scheme, commitment) {
-		return nil, accounts.ErrInvalidAccountAuthentication
+func accountAuthenticationResponse(account state.UserAccountHandler) ([]api.AccountAuthenticationResponse, error) {
+	keys, err := state.GetAccountAuthentication(account)
+	if err != nil || keys.Latest.SchemeID == 0 {
+		return nil, err
 	}
-	if version == 0 {
-		return nil, nil
+	var result []api.AccountAuthenticationResponse
+	for _, key := range []state.AccountKey{keys.Previous, keys.Latest} {
+		if key.SchemeID != 0 {
+			result = append(result, api.AccountAuthenticationResponse{SchemeID: key.SchemeID, KeyCommitment: hex.EncodeToString(key.Commitment[:])})
+		}
 	}
-
-	return &api.AccountAuthenticationResponse{
-		PolicyVersion: version,
-		SchemeID:      scheme,
-		KeyCommitment: hex.EncodeToString(commitment),
-	}, nil
+	return result, nil
 }
 
 // GetCode returns the code for the given code hash

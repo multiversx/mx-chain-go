@@ -135,7 +135,7 @@ func NewCryptoComponentsFactory(args CryptoComponentsFactoryArgs) (*cryptoCompon
 	if err != nil {
 		return nil, err
 	}
-	err = registry.checkGasConfiguration(args.EnableEpochs, args.CoreComponentsHolder.EconomicsData())
+	err = registry.checkGasConfiguration(args.CoreComponentsHolder.EconomicsData())
 	if err != nil {
 		return nil, err
 	}

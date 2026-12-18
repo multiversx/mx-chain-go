@@ -48,9 +48,7 @@ func newAuthFixture(t *testing.T) authFixture {
 	account, err := accounts.NewUserAccount(address, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
 	require.NoError(t, err)
 	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30}},
-	})
+		AccountSchemeTransitions: []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}})
 	require.NoError(t, err)
 	flags := &enableEpochsHandlerMock.EnableEpochsHandlerStub{IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, epoch uint32) bool {
 		return (flag == common.AccountKeyRegistrationFlag && epoch >= 10) || (flag == common.AccountConfiguredKeyEnforceFlag && epoch >= 20)
@@ -65,12 +63,11 @@ func newAuthFixture(t *testing.T) authFixture {
 
 func (f authFixture) update(t *testing.T, epoch uint32, current, target *secp.PrivateKey) *transaction.Transaction {
 	t.Helper()
-	version, _, _ := state.GetAccountAuthentication(f.account)
 	tx := &transaction.Transaction{
 		Nonce: f.account.GetNonce(), Value: big.NewInt(0), SndAddr: bytes.Clone(f.account.AddressBytes()), RcvAddr: bytes.Clone(f.account.AddressBytes()),
 		ChainID: []byte("T"), Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1000000000, GasLimit: 1000000,
 		Authentication: &transaction.AccountAuthentication{
-			FormatVersion: 1, PolicyVersion: version, Operation: transaction.AccountOperationUpdate,
+			FormatVersion: 1, Operation: transaction.AccountOperationUpdate,
 			SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: bytes.Clone(f.account.AddressBytes()),
 			RequestedSchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), RequestedPublicKey: target.PubKey().SerializeCompressed(),
 		},
@@ -107,14 +104,25 @@ func signSecp(key *secp.PrivateKey, message []byte) []byte {
 	return result
 }
 
-func (f authFixture) install(t *testing.T, version uint64, key *secp.PrivateKey) {
+func (f authFixture) install(t *testing.T, key *secp.PrivateKey) {
 	t.Helper()
 	commitment, err := transaction.AccountKeyCommitment([]byte("T"), f.account.AddressBytes(), uint32(cryptoCommon.AccountSecp256k1TestScheme), key.PubKey().SerializeCompressed())
 	require.NoError(t, err)
-	require.NoError(t, f.account.(state.AccountAuthenticationHandler).SetAccountAuthentication(version, uint32(cryptoCommon.AccountSecp256k1TestScheme), commitment))
+	require.NoError(t, f.account.(state.AccountAuthenticationHandler).SetAccountAuthentication(uint32(cryptoCommon.AccountSecp256k1TestScheme), commitment))
 }
 
-func TestAuthorizerTransitionAndReplacement(t *testing.T) {
+func (f authFixture) spend(t *testing.T, key *secp.PrivateKey) *transaction.Transaction {
+	t.Helper()
+	tx := f.update(t, 20, key, f.first)
+	tx.Authentication.Operation = transaction.AccountOperationNormal
+	tx.Authentication.RequestedSchemeID = 0
+	tx.Authentication.RequestedPublicKey = nil
+	tx.Authentication.PossessionSignature = nil
+	f.sign(t, tx, key, nil)
+	return tx
+}
+
+func TestAuthorizerTransition(t *testing.T) {
 	t.Parallel()
 	f := newAuthFixture(t)
 	tx := f.update(t, 10, nil, f.first)
@@ -123,36 +131,44 @@ func TestAuthorizerTransitionAndReplacement(t *testing.T) {
 	commitment, err := f.authorizer.Authorize(tx, f.account, 10)
 	require.NoError(t, err)
 	require.Len(t, commitment, 64)
-	version, _, _ := state.GetAccountAuthentication(f.account)
-	require.Zero(t, version)
-	f.install(t, 1, f.first)
-	_, err = f.authorizer.Authorize(tx, f.account, 10)
-	require.ErrorIs(t, err, ErrInvalidAuthority)
-	replacement := f.update(t, 19, nil, f.second)
-	_, err = f.authorizer.Authorize(replacement, f.account, 19)
+	before, err := state.GetAccountAuthentication(f.account)
 	require.NoError(t, err)
-	_, err = f.authorizer.Authorize(replacement, f.account, 20)
+	require.Zero(t, before)
+	f.install(t, f.first)
+	for _, target := range []*secp.PrivateKey{f.first, f.second} {
+		_, err = f.authorizer.Authorize(f.update(t, 19, nil, target), f.account, 19)
+		require.ErrorIs(t, err, ErrInvalidKeyUpdate)
+		_, err = f.authorizer.Authorize(f.update(t, 20, f.first, target), f.account, 20)
+		require.ErrorIs(t, err, ErrInvalidKeyUpdate)
+	}
+	_, err = f.authorizer.Authorize(tx, f.account, 20)
 	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
-	replacement = f.update(t, 20, f.first, f.second)
-	_, err = f.authorizer.Authorize(replacement, f.account, 20)
-	require.NoError(t, err)
-	f.install(t, 2, f.second)
-	stale := f.update(t, 20, f.first, f.first)
-	_, err = f.authorizer.Authorize(stale, f.account, 20)
+	normal := f.spend(t, f.first)
+	_, err = f.authorizer.Authorize(normal, f.account, 19)
 	require.ErrorIs(t, err, ErrInvalidAuthority)
-	normal := f.update(t, 20, f.second, f.first)
-	normal.Authentication.Operation = transaction.AccountOperationNormal
-	normal.Authentication.RequestedSchemeID = 0
-	normal.Authentication.RequestedPublicKey = nil
-	normal.Authentication.PossessionSignature = nil
-	f.sign(t, normal, f.second, nil)
 	result, err := f.authorizer.Authorize(normal, f.account, 20)
 	require.NoError(t, err)
 	require.Nil(t, result)
-	_, err = f.authorizer.Authorize(normal, f.account, 19)
+	_, err = f.authorizer.Authorize(f.spend(t, f.second), f.account, 20)
 	require.ErrorIs(t, err, ErrInvalidAuthority)
-	_, err = f.authorizer.Authorize(normal, f.account, 30)
+}
+
+func TestAuthorizerRejectsImplicitSignerIfEnforcementAndScheduleDisagree(t *testing.T) {
+	t.Parallel()
+	f := newAuthFixture(t)
+	empty, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{AccountSchemeTransitions: []config.AccountSchemeTransition{}})
+	require.NoError(t, err)
+	f.authorizer.registry = empty
+	_, err = f.authorizer.CheckPolicy(f.update(t, 10, nil, f.first), 20)
 	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
+}
+
+func TestAuthorizerFirstRegistrationRequiresEmptyState(t *testing.T) {
+	t.Parallel()
+	f := newAuthFixture(t)
+	require.NoError(t, f.account.(state.AccountAuthenticationHandler).SetAccountAuthentication(101, make([]byte, 64)))
+	_, err := f.authorizer.Authorize(f.update(t, 10, nil, f.first), f.account, 10)
+	require.ErrorIs(t, err, ErrInvalidKeyUpdate)
 }
 
 func TestAuthorizerRejectsBadRegistrationWithoutChangingState(t *testing.T) {
@@ -178,7 +194,6 @@ func TestAuthorizerRejectsBadRegistrationWithoutChangingState(t *testing.T) {
 			tx.Authentication.RequestedPublicKey = f.second.PubKey().SerializeCompressed()
 		}},
 		{"unknown_target", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.RequestedSchemeID = 42 }},
-		{"wrong_version", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.PolicyVersion++ }},
 		{"wrong_format", func(_ *authFixture, tx *transaction.Transaction) { tx.Authentication.FormatVersion++ }},
 		{"missing_approval", func(_ *authFixture, tx *transaction.Transaction) { tx.Signature = nil }},
 		{"guardian", func(_ *authFixture, tx *transaction.Transaction) { tx.GuardianAddr = make([]byte, 32) }},
@@ -202,10 +217,9 @@ func TestAuthorizerRejectsBadRegistrationWithoutChangingState(t *testing.T) {
 			result, err := f.authorizer.Authorize(tx, f.account, 10)
 			require.Error(t, err)
 			require.Nil(t, result)
-			version, scheme, commitment := state.GetAccountAuthentication(f.account)
-			require.Zero(t, version)
-			require.Zero(t, scheme)
-			require.Nil(t, commitment)
+			keys, keyErr := state.GetAccountAuthentication(f.account)
+			require.NoError(t, keyErr)
+			require.Zero(t, keys)
 			require.Equal(t, beforeNonce, f.account.GetNonce())
 			require.Equal(t, beforeBalance, f.account.GetBalance())
 		})
@@ -224,10 +238,13 @@ func TestAuthorizerLegacyAndUnsupportedOperations(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.authorizer.Authorize(legacy, f.account, 20)
 	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
-	late := f.update(t, 20, f.first, f.second)
+	legacy.Data = []byte(core.BuiltInFunctionSetGuardian + "@01")
+	_, err = f.authorizer.Authorize(legacy, f.account, 19)
+	require.NoError(t, err)
+	late := f.spend(t, f.first)
 	_, err = f.authorizer.Authorize(late, f.account, 20)
 	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
-	f.install(t, 1, f.first)
+	f.install(t, f.first)
 	noOp := f.update(t, 20, f.first, f.first)
 	_, err = f.authorizer.Authorize(noOp, f.account, 20)
 	require.ErrorIs(t, err, ErrInvalidKeyUpdate)
@@ -237,11 +254,7 @@ func TestAuthorizerLegacyAndUnsupportedOperations(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnsupportedAccount)
 	}
 	for _, name := range []string{core.RelayedTransaction, core.RelayedTransactionV2, core.BuiltInFunctionGuardAccount} {
-		tx := f.update(t, 20, f.first, f.second)
-		tx.Authentication.Operation = transaction.AccountOperationNormal
-		tx.Authentication.RequestedSchemeID = 0
-		tx.Authentication.RequestedPublicKey = nil
-		tx.Authentication.PossessionSignature = nil
+		tx := f.spend(t, f.first)
 		tx.Data = []byte(name + "@01")
 		f.sign(t, tx, f.first, nil)
 		_, err = f.authorizer.Authorize(tx, f.account, 20)
@@ -279,57 +292,23 @@ func TestAuthorizerConstructorDependencies(t *testing.T) {
 
 type accountWithoutAuthentication struct{ state.UserAccountHandler }
 
-type accountWithAuthenticationRecord struct {
-	state.UserAccountHandler
-	version    uint64
-	scheme     uint32
-	commitment []byte
-}
-
-func (a *accountWithAuthenticationRecord) GetAccountAuthentication() (uint64, uint32, []byte) {
-	return a.version, a.scheme, bytes.Clone(a.commitment)
-}
-
-func (a *accountWithAuthenticationRecord) SetAccountAuthentication(uint64, uint32, []byte) error {
-	return state.ErrInvalidAccountAuthenticationChange
-}
-
 func TestAuthorizerRejectsUnsupportedAndCorruptAccountState(t *testing.T) {
 	t.Parallel()
 	f := newAuthFixture(t)
 	tx := f.update(t, 10, nil, f.first)
 	_, err := f.authorizer.Authorize(tx, &accountWithoutAuthentication{f.account}, 10)
 	require.ErrorIs(t, err, ErrUnsupportedAccount)
-	for _, tc := range []struct {
-		name       string
-		version    uint64
-		scheme     uint32
-		commitment []byte
-	}{
-		{"empty_version_with_key", 0, 1, make([]byte, 64)},
-		{"missing_scheme", 1, 0, make([]byte, 64)},
-		{"missing_commitment", 1, 1, nil},
-		{"short_commitment", 1, 1, make([]byte, 63)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			account := &accountWithAuthenticationRecord{f.account, tc.version, tc.scheme, tc.commitment}
-			tx.Authentication.PolicyVersion = tc.version
-			_, err = f.authorizer.Authorize(tx, account, 10)
-			require.ErrorIs(t, err, ErrInvalidAuthority)
-		})
-	}
-	account := &accountWithAuthenticationRecord{f.account, math.MaxUint64, uint32(cryptoCommon.AccountSecp256k1TestScheme), make([]byte, 64)}
-	tx.Authentication.PolicyVersion = math.MaxUint64
-	_, err = f.authorizer.Authorize(tx, account, 10)
-	require.ErrorIs(t, err, ErrInvalidKeyUpdate)
-
+	corrupt, err := accounts.NewUserAccount(tx.SndAddr, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
+	require.NoError(t, err)
+	corrupt.Authentication = &accounts.AccountAuthenticationData{}
+	_, err = f.authorizer.Authorize(tx, corrupt, 10)
+	require.ErrorIs(t, err, ErrInvalidAuthority)
 	scAddress := make([]byte, 32)
 	scAddress[8] = 5
 	sc, err := accounts.NewUserAccount(scAddress, &testTrie.DataTrieTrackerStub{}, &testTrie.TrieLeafParserStub{})
 	require.NoError(t, err)
 	tx.SndAddr, tx.RcvAddr = scAddress, scAddress
 	tx.Authentication.PublicKey = scAddress
-	tx.Authentication.PolicyVersion = 0
 	_, err = f.authorizer.Authorize(tx, sc, 10)
 	require.ErrorIs(t, err, ErrUnsupportedAccount)
 }
@@ -337,8 +316,8 @@ func TestAuthorizerRejectsUnsupportedAndCorruptAccountState(t *testing.T) {
 func TestAuthorizerRejectsConfiguredSignatureForgery(t *testing.T) {
 	t.Parallel()
 	f := newAuthFixture(t)
-	f.install(t, 1, f.first)
-	tx := f.update(t, 20, f.first, f.second)
+	f.install(t, f.first)
+	tx := f.spend(t, f.first)
 	approval, _, err := tx.AccountAuthenticationSigningData()
 	require.NoError(t, err)
 	tx.Signature = signSecp(f.second, approval)
@@ -350,21 +329,22 @@ func TestAuthorizerRejectsConfiguredSignatureForgery(t *testing.T) {
 func TestAuthorizerConcurrentReadOnlyVerification(t *testing.T) {
 	t.Parallel()
 	f := newAuthFixture(t)
-	f.install(t, 1, f.first)
-	tx := f.update(t, 20, f.first, f.second)
+	f.install(t, f.first)
+	tx := f.spend(t, f.first)
 	var workers sync.WaitGroup
 	for range 8 {
 		workers.Go(func() {
 			for range 10 {
 				commitment, err := f.authorizer.Authorize(tx, f.account, 20)
 				assert.NoError(t, err)
-				assert.Len(t, commitment, 64)
+				assert.Nil(t, commitment)
 			}
 		})
 	}
 	workers.Wait()
-	version, _, _ := state.GetAccountAuthentication(f.account)
-	require.Equal(t, uint64(1), version)
+	keys, err := state.GetAccountAuthentication(f.account)
+	require.NoError(t, err)
+	require.Equal(t, uint32(cryptoCommon.AccountSecp256k1TestScheme), keys.Latest.SchemeID)
 }
 
 func TestVerifySignaturesIndependentOfSourcePolicy(t *testing.T) {
@@ -374,17 +354,17 @@ func TestVerifySignaturesIndependentOfSourcePolicy(t *testing.T) {
 	_, err := f.authorizer.CheckAuthority(registration, f.account, 9)
 	require.ErrorIs(t, err, ErrAuthenticationDisabled)
 	require.NoError(t, f.authorizer.VerifySignatures(registration))
-	f.install(t, 1, f.first)
-	rotation := f.update(t, 20, f.first, f.second)
-	require.NoError(t, f.authorizer.VerifySignatures(rotation))
-	_, err = f.authorizer.CheckAuthority(rotation, f.account, 30)
-	require.ErrorIs(t, err, ErrConfiguredKeyRequired)
-	require.NoError(t, f.authorizer.VerifySignatures(rotation))
-	rotation.Signature[0] ^= 1
-	require.Error(t, f.authorizer.VerifySignatures(rotation))
-	rotation.Signature[0] ^= 1
-	rotation.Authentication.PossessionSignature[0] ^= 1
-	require.Error(t, f.authorizer.VerifySignatures(rotation))
+	f.install(t, f.first)
+	duplicate := f.update(t, 20, f.first, f.second)
+	require.NoError(t, f.authorizer.VerifySignatures(duplicate))
+	_, err = f.authorizer.CheckAuthority(duplicate, f.account, 30)
+	require.ErrorIs(t, err, ErrInvalidKeyUpdate)
+	require.NoError(t, f.authorizer.VerifySignatures(duplicate))
+	duplicate.Signature[0] ^= 1
+	require.Error(t, f.authorizer.VerifySignatures(duplicate))
+	duplicate.Signature[0] ^= 1
+	duplicate.Authentication.PossessionSignature[0] ^= 1
+	require.Error(t, f.authorizer.VerifySignatures(duplicate))
 	require.Error(t, f.authorizer.VerifySignatures(nil))
 	require.Error(t, f.authorizer.VerifySignatures(&transaction.Transaction{}))
 	registration.Authentication.PublicKey = []byte{1}

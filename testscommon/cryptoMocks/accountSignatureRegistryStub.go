@@ -8,8 +8,8 @@ import (
 
 type AccountSignatureRegistryStub struct{}
 
-func (s *AccountSignatureRegistryStub) IsAllowedForAccounts(cryptoCommon.SignatureSchemeID, uint32) bool {
-	return false
+func (s *AccountSignatureRegistryStub) AccountSchemes(uint32) (cryptoCommon.SignatureSchemeID, cryptoCommon.SignatureSchemeID) {
+	return cryptoCommon.AccountEd25519ApprovalScheme, 0
 }
 func (s *AccountSignatureRegistryStub) GetAccountVerifier(cryptoCommon.SignatureSchemeID) (cryptoCommon.AccountSignatureVerifier, error) {
 	return nil, errors.New("no account schemes in this fixture")

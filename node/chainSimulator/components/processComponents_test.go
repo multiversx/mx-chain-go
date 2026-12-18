@@ -66,9 +66,7 @@ var (
 func createArgsProcessComponentsHolder(t *testing.T) ArgsProcessComponentsHolder {
 	t.Helper()
 	accountRegistry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: config.AccountAuthenticationDisabledEpoch,
-		AccountConfiguredKeyEnforceEpoch:  config.AccountAuthenticationDisabledEpoch,
-		AccountSignatureSchemesByEpoch:    []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}},
+		AccountSchemeTransitions: []config.AccountSchemeTransition{},
 	})
 	require.NoError(t, err)
 	var nodesConfig config.NodesConfig

@@ -63,9 +63,9 @@ func getAccountChanges(oldAcc, newAcc vmcommon.AccountHandler) uint32 {
 	if !bytes.Equal(baseNewAcc.GetCodeMetadata(), baseOldAccount.GetCodeMetadata()) {
 		accountChanges = stateChange.AddAccountChange(accountChanges, stateChange.CodeMetadataChanged)
 	}
-	oldVersion, oldScheme, oldCommitment := state.GetAccountAuthentication(oldAcc)
-	newVersion, newScheme, newCommitment := state.GetAccountAuthentication(newAcc)
-	if oldVersion != newVersion || oldScheme != newScheme || !bytes.Equal(oldCommitment, newCommitment) {
+	oldKeys, oldErr := state.GetAccountAuthentication(oldAcc)
+	newKeys, newErr := state.GetAccountAuthentication(newAcc)
+	if oldErr != nil || newErr != nil || oldKeys != newKeys {
 		accountChanges = stateChange.AddAccountChange(accountChanges, stateChange.AccountAuthenticationChanged)
 	}
 

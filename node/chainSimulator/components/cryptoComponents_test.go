@@ -28,9 +28,7 @@ func createArgsCryptoComponentsHolder() ArgsCryptoComponentsHolder {
 			},
 		},
 		EnableEpochsConfig: config.EnableEpochs{
-			AccountKeyRegistrationEnableEpoch: config.AccountAuthenticationDisabledEpoch,
-			AccountConfiguredKeyEnforceEpoch:  config.AccountAuthenticationDisabledEpoch,
-			AccountSignatureSchemesByEpoch:    []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}},
+			AccountSchemeTransitions: []config.AccountSchemeTransition{},
 			BLSMultiSignerEnableEpoch: []config.MultiSignerConfig{
 				{
 					EnableEpoch: 0,

@@ -39,7 +39,74 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
+// Two additional test-only IDs exercise consecutive transitions without enabling network schemes.
+const (
+	secondScheme cryptoCommon.SignatureSchemeID = 101
+	thirdScheme  cryptoCommon.SignatureSchemeID = 102
+)
+
+func newTransitionRegistry(t testing.TB) cryptoCommon.AccountSignatureRegistry {
+	t.Helper()
+	const second, third = "test-second", "test-third"
+	entries := []config.AccountSchemeTransition{
+		{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20},
+		{Scheme: second, RegistrationEpoch: 20, EnforcementEpoch: 30},
+		{Scheme: third, RegistrationEpoch: 30, EnforcementEpoch: 40},
+	}
+	registry, err := cryptoFactory.NewAccountSignatureRegistryForTests(entries, func(name string) (cryptoCommon.SignatureSchemeID, cryptoCommon.AccountSignatureVerifier, error) {
+		switch name {
+		case second:
+			return secondScheme, testEdVerifier{}, nil
+		case third:
+			return thirdScheme, testEdVerifier{}, nil
+		default:
+			return 0, nil, cryptoFactory.ErrUnsupportedAccountSignatureScheme
+		}
+	})
+	require.NoError(t, err)
+	return registry
+}
+
+type testEdVerifier struct{}
+
+func (testEdVerifier) Verify(key, msg, sig []byte) error {
+	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, msg, sig) {
+		return cryptoCommon.ErrInvalidAccountSignature
+	}
+	return nil
+}
+
+type transitionSigner struct {
+	id     cryptoCommon.SignatureSchemeID
+	public []byte
+	sign   func([]byte) []byte
+}
+
+func (s transitionSigner) payment(t *testing.T, update *transaction.Transaction, fees process.EconomicsDataHandler) *transaction.Transaction {
+	t.Helper()
+	tx := &transaction.Transaction{
+		Nonce: update.Nonce + 1, SndAddr: update.SndAddr, RcvAddr: update.SndAddr, Value: big.NewInt(1),
+		ChainID: update.ChainID, Version: update.Version, GasPrice: update.GasPrice,
+		Authentication: &transaction.AccountAuthentication{
+			FormatVersion: 1, Operation: transaction.AccountOperationNormal, SchemeID: uint32(s.id), PublicKey: s.public,
+		},
+	}
+	tx.GasLimit = fees.ComputeGasLimit(tx)
+	message, _, err := tx.AccountAuthenticationSigningData()
+	require.NoError(t, err)
+	tx.Signature = s.sign(message)
+	return tx
+}
+
+func signTransition(t *testing.T, tx *transaction.Transaction, current, next transitionSigner) {
+	t.Helper()
+	approval, possession, err := tx.AccountAuthenticationSigningData()
+	require.NoError(t, err)
+	tx.Signature = current.sign(approval)
+	tx.Authentication.PossessionSignature = next.sign(possession)
+}
+
+func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 	_, _, adb := integrationTests.GenerateAddressJournalAccountAccountsDB()
 	t.Cleanup(func() { require.NoError(t, adb.Close()) })
 	legacyKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -64,12 +131,7 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 	}
 	args.EnableEpochsHandler = flags
 	args.AccountAuthenticationEpoch = flags.GetCurrentEpoch
-	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30}},
-	})
-	require.NoError(t, err)
-	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(registry, flags, args.GuardianChecker, []byte("T"))
+	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(newTransitionRegistry(t), flags, args.GuardianChecker, []byte("T"))
 	require.NoError(t, err)
 	feesConfig, err := common.LoadEconomicsConfig("../../cmd/node/config/economics.toml")
 	require.NoError(t, err)
@@ -77,6 +139,8 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 		feesConfig.FeeSettings.GasLimitSettings[i].AccountSignatureSurcharges = []config.AccountSignatureSurcharge{
 			{SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme), ExtraGas: "50000"},
 			{SchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), ExtraGas: "90000"},
+			{SchemeID: uint32(secondScheme), ExtraGas: "80000"},
+			{SchemeID: uint32(thirdScheme), ExtraGas: "70000"},
 		}
 	}
 	fees, err := economics.NewEconomicsData(economics.ArgsNewEconomicsData{
@@ -95,36 +159,39 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 	simulationArgs := args
 	simulationArgs.Accounts = simulationDB
 	evaluator := accountUpdateEvaluator(t, simulationArgs, fees, chain)
-	keys := []*secp.PrivateKey{secp.PrivKeyFromBytes([]byte{1}), secp.PrivKeyFromBytes([]byte{2}), secp.PrivKeyFromBytes([]byte{3})}
-	for step, at := range []uint32{10, 19, 20} {
+	first := secp.PrivKeyFromBytes([]byte{1})
+	second := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32))
+	third := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
+	edSigner := func(id cryptoCommon.SignatureSchemeID, key ed25519.PrivateKey) transitionSigner {
+		return transitionSigner{id, key.Public().(ed25519.PublicKey), func(msg []byte) []byte { return ed25519.Sign(key, msg) }}
+	}
+	signers := []transitionSigner{
+		edSigner(cryptoCommon.AccountEd25519ApprovalScheme, legacyKey),
+		{cryptoCommon.AccountSecp256k1TestScheme, first.PubKey().SerializeCompressed(), func(msg []byte) []byte { return signRegistrationSecp(first, msg) }},
+		edSigner(secondScheme, second), edSigner(thirdScheme, third),
+	}
+	for step, at := range []uint32{10, 20, 30} {
 		epoch = at
+		current, next := signers[step], signers[step+1]
 		tx := &transaction.Transaction{
 			Nonce: uint64(step), SndAddr: address, RcvAddr: address, Value: big.NewInt(0), ChainID: []byte("T"),
 			Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1_000_000_000,
 			Authentication: &transaction.AccountAuthentication{
-				FormatVersion: 1, PolicyVersion: uint64(step), Operation: transaction.AccountOperationUpdate,
-				SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: address,
-				RequestedSchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), RequestedPublicKey: keys[step].PubKey().SerializeCompressed(),
+				FormatVersion: 1, Operation: transaction.AccountOperationUpdate,
+				SchemeID: uint32(current.id), PublicKey: current.public,
+				RequestedSchemeID: uint32(next.id), RequestedPublicKey: next.public,
 			},
 		}
-		if epoch >= 20 {
-			tx.Authentication.SchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
-			tx.Authentication.PublicKey = keys[step-1].PubKey().SerializeCompressed()
-		}
 		tx.GasLimit = fees.ComputeGasLimit(tx)
-		if step < 2 {
-			require.Equal(t, uint64(190000), tx.GasLimit)
-		} else {
-			require.Equal(t, uint64(230000), tx.GasLimit)
+		require.Equal(t, []uint64{190000, 220000, 200000}[step], tx.GasLimit)
+		signTransition(t, tx, current, next)
+		var payment, nextPayment *transaction.Transaction
+		if step > 0 {
+			_, err = args.AccountAuthorizer.Authorize(tx, account.(state.UserAccountHandler), at)
+			require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)
+			payment = current.payment(t, tx, fees)
+			nextPayment = next.payment(t, tx, fees)
 		}
-		approval, possession, signingErr := tx.AccountAuthenticationSigningData()
-		require.NoError(t, signingErr)
-		if epoch < 20 {
-			tx.Signature = ed25519.Sign(legacyKey, approval)
-		} else {
-			tx.Signature = signRegistrationSecp(keys[step-1], approval)
-		}
-		tx.Authentication.PossessionSignature = signRegistrationSecp(keys[step], possession)
 		checkUpdateSimulation(t, evaluator, chain, simulationDB, tx, at)
 		before, rootErr := adb.RootHash()
 		require.NoError(t, rootErr)
@@ -142,17 +209,76 @@ func TestAccountKeyUpdateRealSignaturesFeesAndReplacement(t *testing.T) {
 		require.Equal(t, vmcommon.Ok, code)
 		loaded, loadErr := adb.LoadAccount(address)
 		require.NoError(t, loadErr)
-		version, _, commitment := state.GetAccountAuthentication(loaded)
-		require.Equal(t, uint64(step+1), version)
+		keys, keyErr := state.GetAccountAuthentication(loaded)
+		require.NoError(t, keyErr)
+		require.Equal(t, uint32(next.id), keys.Latest.SchemeID)
+		if step > 0 {
+			require.Equal(t, uint32(current.id), keys.Previous.SchemeID)
+		}
 		require.Equal(t, uint64(step+1), loaded.GetNonce())
 		expected, commitmentErr := transaction.AccountKeyCommitment(tx.ChainID, address, tx.Authentication.RequestedSchemeID, tx.Authentication.RequestedPublicKey)
 		require.NoError(t, commitmentErr)
-		require.Equal(t, expected, commitment)
+		require.Equal(t, expected, keys.Latest.Commitment[:])
 		require.Equal(t, new(big.Int).Sub(initialBalance, totalCharged), loaded.(state.UserAccountHandler).GetBalance())
 		_, err = processor.ProcessTransaction(tx)
 		require.Error(t, err)
+		tx.Nonce++
+		signTransition(t, tx, current, next)
+		_, err = processor.ProcessTransaction(tx)
+		require.ErrorIs(t, err, accountAuthentication.ErrInvalidKeyUpdate)
+		unchanged, loadErr := adb.LoadAccount(address)
+		require.NoError(t, loadErr)
+		require.Equal(t, tx.Nonce, unchanged.GetNonce())
+		afterKeys, keyErr := state.GetAccountAuthentication(unchanged)
+		require.NoError(t, keyErr)
+		require.Equal(t, keys, afterKeys)
+
+		if payment != nil {
+			epoch = at + 9
+			checkPaymentAuthority(t, processor, adb, totalCharged, payment, nextPayment)
+			epoch = at + 10
+			checkPaymentAuthority(t, processor, adb, totalCharged, nextPayment, payment)
+		}
 	}
 	require.Equal(t, big.NewInt(610_000_000_000_000), totalCharged)
+}
+
+func checkPaymentAuthority(t *testing.T, processor process.TransactionProcessor, adb state.AccountsAdapter, totalCharged *big.Int, active, inactive *transaction.Transaction) {
+	t.Helper()
+	before, err := adb.RootHash()
+	require.NoError(t, err)
+	snapshot := adb.JournalLen()
+	fees := new(big.Int).Set(totalCharged)
+
+	_, err = processor.ProcessTransaction(inactive)
+	require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)
+	require.Equal(t, snapshot, adb.JournalLen())
+	require.Equal(t, fees, totalCharged)
+	rejectedRoot, err := adb.RootHash()
+	require.NoError(t, err)
+	require.Equal(t, before, rejectedRoot)
+
+	expectedGas := map[uint32]uint64{
+		uint32(cryptoCommon.AccountSecp256k1TestScheme): 140_000,
+		uint32(secondScheme):                            130_000,
+		uint32(thirdScheme):                             120_000,
+	}[active.Authentication.SchemeID]
+	require.Equal(t, expectedGas, active.GasLimit)
+	expectedFee := new(big.Int).SetUint64(expectedGas * active.GasPrice)
+	code, err := processor.ProcessTransaction(active)
+	require.NoError(t, err)
+	require.Equal(t, vmcommon.Ok, code)
+	account, err := adb.GetExistingAccount(active.SndAddr)
+	require.NoError(t, err)
+	require.Equal(t, active.Nonce+1, account.GetNonce())
+	require.Equal(t, expectedFee, new(big.Int).Sub(totalCharged, fees))
+
+	// Replay the same nonce on the other side of activation.
+	require.NoError(t, adb.RevertToSnapshot(snapshot))
+	totalCharged.Set(fees)
+	after, err := adb.RootHash()
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 }
 
 func signRegistrationSecp(key *secp.PrivateKey, message []byte) []byte {
@@ -219,7 +345,8 @@ func checkUpdateSimulation(t *testing.T, evaluator factory.TransactionEvaluator,
 	require.NoError(t, err)
 	balance := new(big.Int).Set(before.(state.UserAccountHandler).GetBalance())
 	nonce := before.GetNonce()
-	version, scheme, commitment := state.GetAccountAuthentication(before)
+	beforeKeys, keyErr := state.GetAccountAuthentication(before)
+	require.NoError(t, keyErr)
 	root, err := db.RootHash()
 	require.NoError(t, err)
 	signed, err := tx.Marshal()
@@ -230,10 +357,9 @@ func checkUpdateSimulation(t *testing.T, evaluator factory.TransactionEvaluator,
 		require.NoError(t, err)
 		require.Equal(t, nonce, actual.GetNonce())
 		require.Equal(t, balance, actual.(state.UserAccountHandler).GetBalance())
-		v, s, c := state.GetAccountAuthentication(actual)
-		require.Equal(t, version, v)
-		require.Equal(t, scheme, s)
-		require.Equal(t, commitment, c)
+		actualKeys, keyErr := state.GetAccountAuthentication(actual)
+		require.NoError(t, keyErr)
+		require.Equal(t, beforeKeys, actualKeys)
 		after, err := db.RootHash()
 		require.NoError(t, err)
 		require.Equal(t, root, after)
@@ -242,10 +368,7 @@ func checkUpdateSimulation(t *testing.T, evaluator factory.TransactionEvaluator,
 		require.Equal(t, signed, wire)
 	}
 
-	rejectedEpoch := uint32(20)
-	if epoch >= 20 {
-		rejectedEpoch = 30
-	}
+	rejectedEpoch := epoch + 10
 	require.NoError(t, chain.SetCurrentBlockHeaderAndRootHash(&block.Header{Epoch: rejectedEpoch}, nil))
 	quote, err := evaluator.ComputeTransactionGasLimit(tx)
 	require.ErrorIs(t, err, accountAuthentication.ErrConfiguredKeyRequired)

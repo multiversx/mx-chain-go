@@ -161,7 +161,7 @@ func TestAccountSignatureGasRejectsMalformedConfiguration(t *testing.T) {
 			f.GasLimitSettings[0].AccountSignatureSurcharges[1].SchemeID = approvalScheme
 		}, "duplicate surcharge for scheme"},
 		{"too_many_schemes", func(f *config.FeeSettings) {
-			f.GasLimitSettings[0].AccountSignatureSurcharges = make([]config.AccountSignatureSurcharge, config.MaxAccountSchemesPerEpoch+2)
+			f.GasLimitSettings[0].AccountSignatureSurcharges = make([]config.AccountSignatureSurcharge, config.MaxAccountSchemeTransitions+2)
 		}, "at most 33 signature surcharges are allowed"},
 		{"no_baseline", func(f *config.FeeSettings) { f.GasLimitSettings[0].EnableEpoch = 1 }, "missing epoch-zero gas baseline"},
 		{"duplicate_epoch", func(f *config.FeeSettings) { f.GasLimitSettings = append(f.GasLimitSettings, f.GasLimitSettings[0]) }, "duplicate gas schedule epoch 0"},

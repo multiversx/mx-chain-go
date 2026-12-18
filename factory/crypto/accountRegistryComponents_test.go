@@ -14,7 +14,7 @@ import (
 func TestCryptoComponentsRejectInvalidAccountSchedule(t *testing.T) {
 	t.Parallel()
 	args := componentsMock.GetCryptoArgs(componentsMock.GetCoreComponents())
-	args.EnableEpochs.AccountSignatureSchemesByEpoch = nil
+	args.EnableEpochs.AccountSchemeTransitions = nil
 	f, err := cryptoComp.NewCryptoComponentsFactory(args)
 	require.Nil(t, f)
 	require.ErrorIs(t, err, cryptoComp.ErrInvalidAccountSignatureConfig)
@@ -25,7 +25,6 @@ func TestAccountRegistryComponentLifecycle(t *testing.T) {
 	args := componentsMock.GetCryptoArgs(componentsMock.GetCoreComponents())
 	f, err := cryptoComp.NewCryptoComponentsFactory(args)
 	require.NoError(t, err)
-	args.EnableEpochs.AccountSignatureSchemesByEpoch[0].Schemes = []string{"unknown"}
 	m, err := cryptoComp.NewManagedCryptoComponents(f)
 	require.NoError(t, err)
 	require.Nil(t, m.AccountSignatureRegistry())
@@ -34,7 +33,9 @@ func TestAccountRegistryComponentLifecycle(t *testing.T) {
 	require.NoError(t, m.CheckSubcomponents())
 	r := m.AccountSignatureRegistry()
 	require.NotNil(t, r)
-	require.False(t, r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 0))
+	active, target := r.AccountSchemes(0)
+	require.Equal(t, cryptoCommon.AccountEd25519ApprovalScheme, active)
+	require.Zero(t, target)
 	clone := m.Clone().(factory.CryptoComponentsHolder)
 	require.Same(t, r, clone.AccountSignatureRegistry())
 	var wg sync.WaitGroup
@@ -54,7 +55,8 @@ func TestAccountRegistryComponentLifecycle(t *testing.T) {
 	wg.Wait()
 	require.Nil(t, m.AccountSignatureRegistry())
 	require.Same(t, r, clone.AccountSignatureRegistry())
-	require.False(t, r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 20))
+	_, target = r.AccountSchemes(20)
+	require.Zero(t, target)
 	require.NoError(t, m.Create())
 	require.Same(t, r, m.AccountSignatureRegistry())
 	require.NoError(t, m.Close())

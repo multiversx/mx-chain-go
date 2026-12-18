@@ -1996,8 +1996,8 @@ func TestCreateTransaction_AccountAuthentication(t *testing.T) {
 		Version: transaction.AccountAuthenticationTransactionVersion, Value: "1", ChainID: components.ChainID(),
 		SignatureHex: strings.Repeat("ab", transaction.MaxAccountAuthenticationSignatureBytes),
 		Authentication: &transaction.AccountAuthentication{
-			FormatVersion: transaction.AccountAuthenticationFormatVersion, PolicyVersion: 1,
-			SchemeID: 2, PublicKey: []byte{1}, Operation: transaction.AccountOperationNormal,
+			FormatVersion: transaction.AccountAuthenticationFormatVersion,
+			SchemeID:      2, PublicKey: []byte{1}, Operation: transaction.AccountOperationNormal,
 		},
 	}
 	tx, hash, err := n.CreateTransaction(&args)
@@ -3687,11 +3687,11 @@ func TestNode_GetAccountAuthenticationAtRequestedRoot(t *testing.T) {
 	require.NoError(t, err)
 	first, err := transaction.AccountKeyCommitment([]byte("T"), address, scheme, []byte("first"))
 	require.NoError(t, err)
-	second, err := transaction.AccountKeyCommitment([]byte("T"), address, scheme, []byte("second"))
+	second, err := transaction.AccountKeyCommitment([]byte("T"), address, scheme+1, []byte("second"))
 	require.NoError(t, err)
-	require.NoError(t, previous.SetAccountAuthentication(1, scheme, first))
-	require.NoError(t, current.SetAccountAuthentication(1, scheme, first))
-	require.NoError(t, current.SetAccountAuthentication(2, scheme, second))
+	require.NoError(t, previous.SetAccountAuthentication(scheme, first))
+	require.NoError(t, current.SetAccountAuthentication(scheme, first))
+	require.NoError(t, current.SetAccountAuthentication(scheme+1, second))
 	previous.IncreaseNonce(7)
 	current.IncreaseNonce(8)
 
@@ -3709,8 +3709,9 @@ func TestNode_GetAccountAuthenticationAtRequestedRoot(t *testing.T) {
 	account, _, err := n.GetAccount(testscommon.TestAddressBob, api.AccountQueryOptions{})
 	require.NoError(t, err)
 	require.Equal(t, uint64(8), account.Nonce)
-	require.Equal(t, &api.AccountAuthenticationResponse{
-		PolicyVersion: 2, SchemeID: scheme, KeyCommitment: hex.EncodeToString(second),
+	require.Equal(t, []api.AccountAuthenticationResponse{
+		{SchemeID: scheme, KeyCommitment: hex.EncodeToString(first)},
+		{SchemeID: scheme + 1, KeyCommitment: hex.EncodeToString(second)},
 	}, account.Authentication)
 
 	options := api.AccountQueryOptions{WithKeys: true, BlockRootHash: root}
@@ -3718,12 +3719,12 @@ func TestNode_GetAccountAuthenticationAtRequestedRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ab", info.RootHash)
 	require.Equal(t, uint64(7), account.Nonce)
-	require.Equal(t, &api.AccountAuthenticationResponse{
-		PolicyVersion: 1, SchemeID: scheme, KeyCommitment: hex.EncodeToString(first),
+	require.Equal(t, []api.AccountAuthenticationResponse{
+		{SchemeID: scheme, KeyCommitment: hex.EncodeToString(first)},
 	}, account.Authentication)
 	require.Equal(t, 2, reads)
 
-	current.Authentication.KeyCommitment = nil
+	current.Authentication.Latest.KeyCommitment = nil
 	_, _, err = n.GetAccount(testscommon.TestAddressBob, api.AccountQueryOptions{})
 	require.ErrorIs(t, err, accounts.ErrInvalidAccountAuthentication)
 }

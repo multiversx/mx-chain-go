@@ -17,8 +17,6 @@ import (
 	"github.com/multiversx/mx-chain-crypto-go/signing/ed25519/singlesig"
 	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
-	"github.com/multiversx/mx-chain-go/config"
-	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
 	"github.com/multiversx/mx-chain-go/integrationTests"
 	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
@@ -47,7 +45,7 @@ func BenchmarkAccountPolicyAdmission(b *testing.B) {
 	account, err := adb.LoadAccount(address)
 	require.NoError(b, err)
 	require.NoError(b, account.(state.UserAccountHandler).AddToBalance(big.NewInt(1000000000)))
-	require.NoError(b, account.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, scheme, commitment))
+	require.NoError(b, account.(state.AccountAuthenticationHandler).SetAccountAuthentication(scheme, commitment))
 	require.NoError(b, adb.SaveAccount(account))
 	_, err = adb.Commit()
 	require.NoError(b, err)
@@ -55,16 +53,14 @@ func BenchmarkAccountPolicyAdmission(b *testing.B) {
 	flags := &enableEpochsHandlerMock.EnableEpochsHandlerStub{GetCurrentEpochCalled: func() uint32 { return epoch }, IsFlagEnabledInEpochCalled: func(flag core.EnableEpochFlag, at uint32) bool {
 		return flag == common.AccountKeyRegistrationFlag && at >= 10 || flag == common.AccountConfiguredKeyEnforceFlag && at >= 20
 	}}
-	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20, AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30}}})
-	require.NoError(b, err)
 	args := createArgsForTxProcessor()
-	authorizer, err := accountAuthentication.NewAuthorizer(registry, flags, args.GuardianChecker, []byte("T"))
+	authorizer, err := accountAuthentication.NewAuthorizer(newTransitionRegistry(b), flags, args.GuardianChecker, []byte("T"))
 	require.NoError(b, err)
 	coordinator := mock.NewOneShardCoordinatorMock()
 	whitelist := &testscommon.WhiteListHandlerStub{}
 	validator, err := dataValidators.NewTxValidator(adb, coordinator, whitelist, integrationTests.TestAddressPubkeyConverter, versioning.NewTxVersionChecker(1), flags, 100, authorizer)
 	require.NoError(b, err)
-	tx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte("T"), Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000, Authentication: &transaction.AccountAuthentication{FormatVersion: 1, PolicyVersion: 1, Operation: transaction.AccountOperationNormal, SchemeID: scheme, PublicKey: key.PubKey().SerializeCompressed()}}
+	tx := &transaction.Transaction{Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte("T"), Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000, Authentication: &transaction.AccountAuthentication{FormatVersion: 1, Operation: transaction.AccountOperationNormal, SchemeID: scheme, PublicKey: key.PubKey().SerializeCompressed()}}
 	message, _, err := tx.AccountAuthenticationSigningData()
 	require.NoError(b, err)
 	tx.Signature = signRegistrationSecp(key, message)

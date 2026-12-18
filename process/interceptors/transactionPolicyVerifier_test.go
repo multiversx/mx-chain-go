@@ -137,7 +137,7 @@ func TestTransactionPolicyVerifierDoesNotCacheAuthority(t *testing.T) {
 	require.NoError(t, filter.Verify(tx, "transactions_0", p2p.Broadcast))
 	filter.MarkVerified(tx, p2p.Broadcast)
 	require.Equal(t, 1, signatureCalls)
-	policyErr = errors.New("key rotated")
+	policyErr = errors.New("signing scheme retired")
 	require.ErrorIs(t, filter.Verify(tx, "transactions_0", p2p.Broadcast), policyErr)
 	require.Equal(t, 1, signatureCalls)
 	require.NoError(t, filter.Verify(tx, "transactions_0", p2p.Direct))
