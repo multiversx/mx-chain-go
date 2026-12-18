@@ -1,5 +1,3 @@
-//go:build accountcryptotest
-
 package crypto
 
 import (
@@ -12,6 +10,7 @@ import (
 	"testing"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
 	"github.com/stretchr/testify/require"
 )
@@ -26,6 +25,20 @@ func TestAccountSignatureRegistryIsolatesTestSchemes(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
 	_, err = NewAccountSignatureRegistry(cfg)
 	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+}
+
+func TestAccountSignatureRegistryTestnetSchedule(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := common.LoadEpochConfig("../../cmd/node/config/enableEpochs.toml")
+	require.NoError(t, err)
+	registry, err := NewAccountSignatureRegistry(cfg.EnableEpochs)
+	require.NoError(t, err)
+	for _, epoch := range []uint32{0, 2, 3, 9, 10, 11} {
+		active, target := registry.AccountSchemes(epoch)
+		require.Equal(t, epoch >= 10, active == cryptoCommon.AccountSecp256k1TestScheme)
+		require.Equal(t, epoch >= 3 && epoch < 10, target == cryptoCommon.AccountSecp256k1TestScheme)
+	}
 }
 
 func TestAccountSignatureRegistryActiveLookupAndOwnership(t *testing.T) {

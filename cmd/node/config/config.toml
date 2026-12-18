@@ -884,7 +884,7 @@
     # pool. 0 means unlimited
     MaxBytesInPoolResponse = 20971520
     # MaxTransactionsPerSendMultiple represents the maximum number of transactions accepted by one /transaction/send-multiple request. 0 means unlimited
-    MaxTransactionsPerSendMultiple = 100
+    MaxTransactionsPerSendMultiple = 0
     # MaxSendMultipleBodyBytes represents the maximum size in bytes of one /transaction/send-multiple request body. 0 means unlimited
     MaxSendMultipleBodyBytes = 16777216
     # VmQueryDelayAfterStartInSec represents the number of seconds to wait when starting node before accepting vm query requests

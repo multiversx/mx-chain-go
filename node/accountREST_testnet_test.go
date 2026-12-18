@@ -1,5 +1,3 @@
-//go:build accountcryptotest
-
 package node_test
 
 import (
