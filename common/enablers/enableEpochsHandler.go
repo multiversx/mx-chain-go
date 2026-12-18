@@ -48,21 +48,23 @@ func NewEnableEpochsHandler(enableEpochsConfig config.EnableEpochs, epochNotifie
 }
 
 func (handler *enableEpochsHandler) createAllFlagsMap() {
+	registration, enforcement := config.AccountAuthenticationDisabledEpoch, config.AccountAuthenticationDisabledEpoch
+	if transitions := handler.enableEpochsConfig.AccountSchemeTransitions; len(transitions) > 0 {
+		registration, enforcement = transitions[0].RegistrationEpoch, transitions[0].EnforcementEpoch
+	}
 	handler.allFlagsDefined = map[core.EnableEpochFlag]flagHandler{
 		common.AccountKeyRegistrationFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
-				activation := handler.enableEpochsConfig.AccountKeyRegistrationEnableEpoch
-				return activation != config.AccountAuthenticationDisabledEpoch && epoch >= activation
+				return registration != config.AccountAuthenticationDisabledEpoch && epoch >= registration
 			},
-			activationEpoch:     handler.enableEpochsConfig.AccountKeyRegistrationEnableEpoch,
+			activationEpoch:     registration,
 			activationEpochName: "AccountKeyRegistrationEnableEpoch",
 		},
 		common.AccountConfiguredKeyEnforceFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
-				activation := handler.enableEpochsConfig.AccountConfiguredKeyEnforceEpoch
-				return activation != config.AccountAuthenticationDisabledEpoch && epoch >= activation
+				return enforcement != config.AccountAuthenticationDisabledEpoch && epoch >= enforcement
 			},
-			activationEpoch:     handler.enableEpochsConfig.AccountConfiguredKeyEnforceEpoch,
+			activationEpoch:     enforcement,
 			activationEpochName: "AccountConfiguredKeyEnforceEpoch",
 		},
 		common.SCDeployFlag: {

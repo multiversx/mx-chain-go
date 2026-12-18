@@ -3,7 +3,6 @@ package accounts
 import (
 	"bytes"
 	"errors"
-	"math"
 
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
 	"github.com/multiversx/mx-chain-go/state"
@@ -13,21 +12,39 @@ var ErrInvalidAccountAuthentication = errors.New("invalid account authentication
 
 var _ state.AccountAuthenticationHandler = (*userAccount)(nil)
 
-func (a *userAccount) GetAccountAuthentication() (uint64, uint32, []byte) {
-	if a.Authentication == nil {
-		return 0, 0, nil
+func (a *userAccount) GetAccountAuthentication() (state.AccountAuthentication, error) {
+	var keys state.AccountAuthentication
+	record := a.Authentication
+	if record == nil {
+		return keys, nil
 	}
-	return a.Authentication.PolicyVersion, a.Authentication.SchemeID, bytes.Clone(a.Authentication.KeyCommitment)
+	if !readAccountKey(record.Latest, &keys.Latest) {
+		return state.AccountAuthentication{}, ErrInvalidAccountAuthentication
+	}
+	if record.Previous != nil && (!readAccountKey(record.Previous, &keys.Previous) || keys.Previous.SchemeID == keys.Latest.SchemeID) {
+		return state.AccountAuthentication{}, ErrInvalidAccountAuthentication
+	}
+	return keys, nil
 }
 
-func (a *userAccount) SetAccountAuthentication(version uint64, scheme uint32, commitment []byte) error {
-	previous := uint64(0)
-	if a.Authentication != nil {
-		previous = a.Authentication.PolicyVersion
+func readAccountKey(key *AccountKeyCommitment, out *state.AccountKey) bool {
+	if key == nil || key.SchemeID == 0 || len(key.KeyCommitment) != len(out.Commitment) {
+		return false
 	}
-	if previous == math.MaxUint64 || version != previous+1 || scheme == 0 || len(commitment) != cryptoCommon.AccountKeyCommitmentSize {
+	out.SchemeID = key.SchemeID
+	copy(out.Commitment[:], key.KeyCommitment)
+	return true
+}
+
+func (a *userAccount) SetAccountAuthentication(scheme uint32, commitment []byte) error {
+	keys, err := a.GetAccountAuthentication()
+	if err != nil || scheme == 0 || keys.HasScheme(scheme) || len(commitment) != cryptoCommon.AccountKeyCommitmentSize {
 		return ErrInvalidAccountAuthentication
 	}
-	a.Authentication = &AccountAuthenticationData{PolicyVersion: version, SchemeID: scheme, KeyCommitment: bytes.Clone(commitment)}
+	next := &AccountAuthenticationData{Latest: &AccountKeyCommitment{SchemeID: scheme, KeyCommitment: bytes.Clone(commitment)}}
+	if a.Authentication != nil {
+		next.Previous = &AccountKeyCommitment{SchemeID: keys.Latest.SchemeID, KeyCommitment: bytes.Clone(keys.Latest.Commitment[:])}
+	}
+	a.Authentication = next
 	return nil
 }

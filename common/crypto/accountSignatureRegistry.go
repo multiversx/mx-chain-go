@@ -21,7 +21,7 @@ type AccountSignatureVerifier interface {
 }
 
 type AccountSignatureRegistry interface {
-	IsAllowedForAccounts(scheme SignatureSchemeID, sourceEpoch uint32) bool
+	AccountSchemes(sourceEpoch uint32) (active, registration SignatureSchemeID)
 	GetAccountVerifier(scheme SignatureSchemeID) (AccountSignatureVerifier, error)
 	IsInterfaceNil() bool
 }

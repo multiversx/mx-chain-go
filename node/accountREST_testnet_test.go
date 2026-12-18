@@ -42,7 +42,7 @@ func (f *admissionFixture) requestBody(t *testing.T, tx *transaction.Transaction
 	}
 	if auth := tx.Authentication; auth != nil {
 		request.Authentication = &transaction.FrontendAccountAuthentication{
-			FormatVersion: auth.FormatVersion, PolicyVersion: auth.PolicyVersion, Operation: auth.Operation,
+			FormatVersion: auth.FormatVersion, Operation: auth.Operation,
 			SchemeID: auth.SchemeID, PublicKey: hex.EncodeToString(auth.PublicKey),
 			RequestedSchemeID: auth.RequestedSchemeID, RequestedPublicKey: hex.EncodeToString(auth.RequestedPublicKey),
 			PossessionSignature: hex.EncodeToString(auth.PossessionSignature),
@@ -149,7 +149,7 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 		check(f.registration, false)
 		signature[0] ^= 1
 	}
-	f.installKey(t, 1, f.key)
+	f.installKey(t, f.key)
 	check(f.registration, false)
 	f.epoch = 19
 	registered := f.legacySpend(t, f.legacy)
@@ -157,10 +157,9 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 	check(registered, true)
 	check(unregistered, true)
 	second := secp.PrivKeyFromBytes([]byte{2})
-	replacement := f.signedTransaction(t, 1, nil, second)
-	check(replacement, true)
-	f.installKey(t, 2, second)
-	spend := f.signedTransaction(t, 2, second, nil)
+	duplicate := f.signedTransaction(t, nil, second)
+	check(duplicate, false)
+	spend := f.signedTransaction(t, f.key, nil)
 	check(spend, false)
 	f.epoch = 20
 	for _, legacy := range []*transaction.Transaction{registered, unregistered} {
@@ -168,23 +167,18 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 		post("send", body, http.StatusBadRequest, nil)
 		post("simulate?checkSignature=false", body, http.StatusBadRequest, nil)
 	}
-	check(replacement, false)
+	check(duplicate, false)
 	check(spend, true)
-	check(f.signedTransaction(t, 2, f.key, nil), false)
-	rotate := f.signedTransaction(t, 2, second, f.key)
-	check(rotate, true)
-	f.installKey(t, 3, f.key)
-	check(spend, false)
-	check(f.signedTransaction(t, 3, second, nil), false)
-	current := f.signedTransaction(t, 3, f.key, nil)
-	check(current, true)
-	oldBody := f.requestBody(t, spend)
-	newBody := f.requestBody(t, current)
+	wrong := f.signedTransaction(t, second, nil)
+	check(wrong, false)
+	check(f.signedTransaction(t, f.key, second), false)
+	oldBody := f.requestBody(t, wrong)
+	newBody := f.requestBody(t, spend)
 	badHex := bytes.Replace(newBody, []byte(`"publicKey":"`), []byte(`"publicKey":"zz`), 1)
 	batch := func(items ...[]byte) []byte {
 		return bytes.Join([][]byte{[]byte("["), bytes.Join(items, []byte(",")), []byte("]")}, nil)
 	}
-	result := post("send-multiple", batch(oldBody, badHex, newBody), http.StatusOK, current)
+	result := post("send-multiple", batch(oldBody, badHex, newBody), http.StatusOK, spend)
 	require.Contains(t, result, `"txsHashes":{"2":`)
 	post("send-multiple", batch(newBody, []byte(`{"authentication":null}`)), http.StatusBadRequest, nil)
 	post("send-multiple", batch(oldBody, badHex), http.StatusBadRequest, nil)

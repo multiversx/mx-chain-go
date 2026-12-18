@@ -20,10 +20,14 @@ func TestAuthenticationChangeIsCollected(t *testing.T) {
 	}
 	oldAccount, newAcc := newAccount(), newAccount()
 	require.Equal(t, stateChange.NoChange, getAccountChanges(oldAccount, newAcc))
-	require.NoError(t, newAcc.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, 1, make([]byte, 64)))
+	require.NoError(t, newAcc.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, make([]byte, 64)))
 	require.Equal(t, stateChange.AccountAuthenticationChanged, getAccountChanges(oldAccount, newAcc))
-	require.NoError(t, oldAccount.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, 1, make([]byte, 64)))
+	require.NoError(t, oldAccount.(state.AccountAuthenticationHandler).SetAccountAuthentication(1, make([]byte, 64)))
 	require.Equal(t, stateChange.NoChange, getAccountChanges(oldAccount, newAcc))
-	require.NoError(t, newAcc.(state.AccountAuthenticationHandler).SetAccountAuthentication(2, 1, bytes.Repeat([]byte{1}, 64)))
+	require.NoError(t, newAcc.(state.AccountAuthenticationHandler).SetAccountAuthentication(2, bytes.Repeat([]byte{1}, 64)))
 	require.Equal(t, stateChange.AccountAuthenticationChanged, getAccountChanges(oldAccount, newAcc))
+
+	sameLatest := newAccount()
+	require.NoError(t, sameLatest.(state.AccountAuthenticationHandler).SetAccountAuthentication(2, bytes.Repeat([]byte{1}, 64)))
+	require.Equal(t, stateChange.AccountAuthenticationChanged, getAccountChanges(sameLatest, newAcc))
 }

@@ -3850,10 +3850,8 @@ func (tpn *TestProcessorNode) createHeartbeatWithHardforkTrigger() {
 }
 
 func withAccountAuthenticationDefaults(cfg config.EnableEpochs) config.EnableEpochs {
-	if cfg.AccountSignatureSchemesByEpoch == nil && cfg.AccountKeyRegistrationEnableEpoch == 0 && cfg.AccountConfiguredKeyEnforceEpoch == 0 {
-		cfg.AccountKeyRegistrationEnableEpoch = config.AccountAuthenticationDisabledEpoch
-		cfg.AccountConfiguredKeyEnforceEpoch = config.AccountAuthenticationDisabledEpoch
-		cfg.AccountSignatureSchemesByEpoch = []config.AccountSignatureSchemesConfig{{EnableEpoch: 0}}
+	if cfg.AccountSchemeTransitions == nil {
+		cfg.AccountSchemeTransitions = []config.AccountSchemeTransition{}
 	}
 	return cfg
 }

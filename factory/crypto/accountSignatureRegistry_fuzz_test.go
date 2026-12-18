@@ -1,42 +1,45 @@
 package crypto
 
 import (
+	"testing"
+
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/stretchr/testify/require"
-	"testing"
 )
 
 func FuzzAccountSignatureRegistry(f *testing.F) {
-	f.Add(uint32(10), uint32(20), []byte{0, 0, 10, 1, 30, 0})
-	f.Add(config.AccountAuthenticationDisabledEpoch, config.AccountAuthenticationDisabledEpoch, []byte{0, 0})
-	f.Fuzz(func(t *testing.T, registration, enforcement uint32, data []byte) {
-		if len(data) > 128 {
-			t.Skip()
-		}
-		cfg := config.EnableEpochs{AccountKeyRegistrationEnableEpoch: registration, AccountConfiguredKeyEnforceEpoch: enforcement}
-		for i := 0; i+1 < len(data); i += 2 {
-			entry := config.AccountSignatureSchemesConfig{EnableEpoch: uint32(data[i])}
-			if data[i+1]&1 != 0 {
-				entry.Schemes = []string{"account-secp256k1-test-v1"}
-			}
-			cfg.AccountSignatureSchemesByEpoch = append(cfg.AccountSignatureSchemesByEpoch, entry)
-		}
-		r, err := NewAccountSignatureRegistry(cfg)
-		if err != nil {
-			require.Nil(t, r)
+	f.Add([]byte{0, 10, 10, 20, 25, 30}, uint32(10))
+	f.Add([]byte{1, 1}, uint32(1))
+	f.Fuzz(func(t *testing.T, data []byte, epoch uint32) {
+		if len(data) > config.MaxAccountSchemeTransitions*2 {
 			return
 		}
-		for _, epoch := range []uint32{0, 10, 20, 255, enforcement} {
-			var latest uint32
-			want := false
-			for _, entry := range cfg.AccountSignatureSchemesByEpoch {
-				if entry.EnableEpoch <= epoch && entry.EnableEpoch >= latest {
-					latest = entry.EnableEpoch
-					want = len(entry.Schemes) != 0
-				}
+		entries := make([]config.AccountSchemeTransition, 0, len(data)/2)
+		active := cryptoCommon.AccountEd25519ApprovalScheme
+		var target cryptoCommon.SignatureSchemeID
+		valid := true
+		for i := 0; i+1 < len(data); i += 2 {
+			start, end := uint32(data[i]), uint32(data[i+1])
+			if start >= end || (i > 0 && data[i-1] > data[i]) {
+				valid = false
 			}
-			require.Equal(t, want, r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, epoch))
+			id := byte(i + 1)
+			entries = append(entries, config.AccountSchemeTransition{Scheme: string([]byte{id}), RegistrationEpoch: start, EnforcementEpoch: end})
+			if epoch >= end {
+				active = cryptoCommon.SignatureSchemeID(id)
+			} else if epoch >= start {
+				target = cryptoCommon.SignatureSchemeID(id)
+			}
 		}
+		r, err := newAccountRegistry(entries, resolveTestScheme)
+		if !valid {
+			require.Error(t, err)
+			return
+		}
+		require.NoError(t, err)
+		got, requested := r.AccountSchemes(epoch)
+		require.Equal(t, active, got)
+		require.Equal(t, target, requested)
 	})
 }

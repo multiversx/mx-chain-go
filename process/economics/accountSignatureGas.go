@@ -67,8 +67,8 @@ func parseAccountSignatureSurcharges(entries []config.AccountSignatureSurcharge,
 	if len(entries) == 0 {
 		return nil, nil
 	}
-	if len(entries) > config.MaxAccountSchemesPerEpoch+1 {
-		return nil, fmt.Errorf("%w: at most %d signature surcharges are allowed", ErrInvalidAccountSignatureGasConfig, config.MaxAccountSchemesPerEpoch+1)
+	if len(entries) > config.MaxAccountSchemeTransitions+1 {
+		return nil, fmt.Errorf("%w: at most %d signature surcharges are allowed", ErrInvalidAccountSignatureGasConfig, config.MaxAccountSchemeTransitions+1)
 	}
 	prices := make(map[uint32]uint64, len(entries))
 	maxGas := min(gc.maxGasLimitPerTx, gc.maxGasLimitPerBlock, gc.maxGasLimitPerMiniBlock, gc.maxGasLimitPerMetaBlock, gc.maxGasLimitPerMetaMiniBlock)

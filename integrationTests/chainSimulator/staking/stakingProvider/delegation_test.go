@@ -59,16 +59,14 @@ var (
 func configureStakingV35(cfg *config.Configs) {
 	epochs := cfg.EpochConfig.EnableEpochs
 	cfg.EpochConfig.EnableEpochs = config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: epochs.AccountKeyRegistrationEnableEpoch,
-		AccountConfiguredKeyEnforceEpoch:  epochs.AccountConfiguredKeyEnforceEpoch,
-		AccountSignatureSchemesByEpoch:    epochs.AccountSignatureSchemesByEpoch,
-		MaxNodesChangeEnableEpoch:         epochs.MaxNodesChangeEnableEpoch,
-		BLSMultiSignerEnableEpoch:         epochs.BLSMultiSignerEnableEpoch,
-		StakingV4Step1EnableEpoch:         100,
-		StakingV4Step2EnableEpoch:         101,
-		StakingV4Step3EnableEpoch:         102,
-		AndromedaEnableEpoch:              1,
-		SupernovaEnableEpoch:              100,
+		AccountSchemeTransitions:  epochs.AccountSchemeTransitions,
+		MaxNodesChangeEnableEpoch: epochs.MaxNodesChangeEnableEpoch,
+		BLSMultiSignerEnableEpoch: epochs.BLSMultiSignerEnableEpoch,
+		StakingV4Step1EnableEpoch: 100,
+		StakingV4Step2EnableEpoch: 101,
+		StakingV4Step3EnableEpoch: 102,
+		AndromedaEnableEpoch:      1,
+		SupernovaEnableEpoch:      100,
 	}
 	cfg.EpochConfig.EnableEpochs.MaxNodesChangeEnableEpoch[2].EpochEnable = cfg.EpochConfig.EnableEpochs.StakingV4Step3EnableEpoch
 }

@@ -1,10 +1,7 @@
 [EnableEpochs]
     # Internal testnet only. Register secp256k1 keys before epoch 10.
-    AccountKeyRegistrationEnableEpoch = 3
-    AccountConfiguredKeyEnforceEpoch = 10
-    AccountSignatureSchemesByEpoch = [
-        { EnableEpoch = 0, Schemes = [] },
-        { EnableEpoch = 3, Schemes = ["account-secp256k1-test-v1"] },
+    AccountSchemeTransitions = [
+        { Scheme = "account-secp256k1-test-v1", RegistrationEpoch = 3, EnforcementEpoch = 6 },
     ]
 
     # SCDeployEnableEpoch represents the epoch when the deployment of smart contracts will be enabled

@@ -66,10 +66,7 @@ func newAdmissionFixture(t *testing.T) *admissionFixture {
 	cryptoComponents.TxKeyGen = signing.NewKeyGenerator(cryptoEd.NewEd25519())
 	cryptoComponents.TxSig = &singlesig.Ed25519Signer{}
 	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{{EnableEpoch: 0},
-			{EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}},
-	})
+		AccountSchemeTransitions: []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}})
 	require.NoError(t, err)
 	cryptoComponents.AccountRegistry = registry
 	legacy := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -102,17 +99,17 @@ func newAdmissionFixture(t *testing.T) *admissionFixture {
 	require.NoError(t, err)
 	fixture.node, fixture.components, fixture.account = n, coreComponents, account
 	fixture.legacy, fixture.key = legacy, key
-	fixture.registration = fixture.signedTransaction(t, 0, nil, key)
+	fixture.registration = fixture.signedTransaction(t, nil, key)
 	return fixture
 }
 
-func (f *admissionFixture) signedTransaction(t *testing.T, version uint64, current, target *secp.PrivateKey) *transaction.Transaction {
+func (f *admissionFixture) signedTransaction(t *testing.T, current, target *secp.PrivateKey) *transaction.Transaction {
 	t.Helper()
 	address := []byte(f.legacy.Public().(ed25519.PublicKey))
 	auth := &transaction.AccountAuthentication{
-		FormatVersion: transaction.AccountAuthenticationFormatVersion, PolicyVersion: version,
-		Operation: transaction.AccountOperationNormal,
-		SchemeID:  uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: address,
+		FormatVersion: transaction.AccountAuthenticationFormatVersion,
+		Operation:     transaction.AccountOperationNormal,
+		SchemeID:      uint32(cryptoCommon.AccountEd25519ApprovalScheme), PublicKey: address,
 	}
 	tx := &transaction.Transaction{
 		Value: big.NewInt(0), SndAddr: address, RcvAddr: address, ChainID: []byte(f.components.ChainID()),
@@ -143,13 +140,13 @@ func (f *admissionFixture) signedTransaction(t *testing.T, version uint64, curre
 	return tx
 }
 
-func (f *admissionFixture) installKey(t *testing.T, version uint64, key *secp.PrivateKey) {
+func (f *admissionFixture) installKey(t *testing.T, key *secp.PrivateKey) {
 	t.Helper()
 	tx := f.registration
 	scheme := tx.Authentication.RequestedSchemeID
 	commitment, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, scheme, key.PubKey().SerializeCompressed())
 	require.NoError(t, err)
-	require.NoError(t, f.account.SetAccountAuthentication(version, scheme, commitment))
+	require.NoError(t, f.account.SetAccountAuthentication(scheme, commitment))
 }
 
 func signAccountMessage(key *secp.PrivateKey, message []byte) []byte {
@@ -199,7 +196,7 @@ func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
 		legacyTx.Signature[0] ^= 1
 	}
 	fixture.lookupErr = nil
-	fixture.installKey(t, 1, fixture.key)
+	fixture.installKey(t, fixture.key)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, false), accountAuthentication.ErrUnsupportedAccount)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, true), accountAuthentication.ErrUnsupportedAccount)
 	fixture.lookupErr = state.ErrAccNotFound

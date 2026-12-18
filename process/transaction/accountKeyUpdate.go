@@ -26,7 +26,7 @@ func (txProc *txProcessor) processAccountKeyUpdate(tx *transaction.Transaction, 
 		txProc.receiptForwarder.RemoveProcessedResults(txHash)
 		err = errors.Join(err, txProc.accounts.RevertToSnapshot(snapshot))
 	}()
-	if err = handler.SetAccountAuthentication(tx.Authentication.PolicyVersion+1, tx.Authentication.RequestedSchemeID, commitment); err != nil {
+	if err = handler.SetAccountAuthentication(tx.Authentication.RequestedSchemeID, commitment); err != nil {
 		return vmcommon.UserError, err
 	}
 	fee, total, err := txProc.processTxFee(tx, sender, sender, process.MoveBalance, false)

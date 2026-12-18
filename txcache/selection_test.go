@@ -1055,12 +1055,12 @@ func TestSelectionDefersSenderUntilKeyUpdateResolves(t *testing.T) {
 	cache := newUnconstrainedCacheToTest(createMockTxBoundsConfig())
 	session := mempool.NewSelectionSessionMock()
 	options := createMockTxSelectionOptions(500_000, 10)
-	rotation := createTx([]byte("rotation"), "alice", 0).withValue(big.NewInt(0))
-	rotation.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationUpdate}
+	registration := createTx([]byte("registration"), "alice", 0).withValue(big.NewInt(0))
+	registration.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationUpdate}
 	next := createTx([]byte("next"), "alice", 1).withValue(big.NewInt(0))
 	next.Tx.(*transaction.Transaction).Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationNormal}
 	other := createTx([]byte("other"), "bob", 0).withValue(big.NewInt(0))
-	for _, tx := range []*WrappedTransaction{rotation, next, other} {
+	for _, tx := range []*WrappedTransaction{registration, next, other} {
 		_, added := cache.AddTx(tx)
 		require.True(t, added)
 	}
@@ -1070,19 +1070,19 @@ func TestSelectionDefersSenderUntilKeyUpdateResolves(t *testing.T) {
 		require.NoError(t, err)
 		require.ElementsMatch(t, expected, selected)
 	}
-	checkSelection(1, rotation, other)
+	checkSelection(1, registration, other)
 	header := &block.Header{Nonce: 1, PrevHash: []byte("parent")}
-	body := &block.Body{MiniBlocks: block.MiniBlockSlice{&block.MiniBlock{Type: block.TxBlock, TxHashes: [][]byte{rotation.TxHash}}}}
+	body := &block.Body{MiniBlocks: block.MiniBlockSlice{&block.MiniBlock{Type: block.TxBlock, TxHashes: [][]byte{registration.TxHash}}}}
 	require.NoError(t, cache.OnProposedBlock([]byte("proposed"), body, header, session, header.PrevHash))
 	checkSelection(2, other)
 	simulated, _, err := cache.SimulateSelectTransactions(session, options, 2)
 	require.NoError(t, err)
 	require.Equal(t, []*WrappedTransaction{other}, simulated)
 
-	checkSelection(1, rotation, other)
+	checkSelection(1, registration, other)
 	require.NoError(t, cache.OnBackfilledBlock([]byte("backfilled"), body, header))
 	checkSelection(2, other)
-	session.SetNonce(rotation.Tx.GetSndAddr(), 1)
+	session.SetNonce(registration.Tx.GetSndAddr(), 1)
 	require.NoError(t, cache.OnExecutedBlock(header, nil))
 	checkSelection(2, next, other)
 }

@@ -376,8 +376,8 @@ func TestAddressGroup_getAccounts(t *testing.T) {
 				Address: "erd1alice",
 				Balance: "100000000000000",
 				Nonce:   37,
-				Authentication: &api.AccountAuthenticationResponse{
-					PolicyVersion: 2, SchemeID: 1, KeyCommitment: strings.Repeat("ab", 64),
+				Authentication: []api.AccountAuthenticationResponse{
+					{SchemeID: 1, KeyCommitment: strings.Repeat("ab", 64)},
 				},
 			},
 		}

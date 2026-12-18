@@ -573,7 +573,7 @@ func TestTransactionGroup_AuthenticationSchemaErrors(t *testing.T) {
 	}
 }
 
-const authenticatedRequest = `{"signature":"aa","authentication":{"formatVersion":1,"policyVersion":"1","schemeID":2,"publicKey":"ab","operation":1}}`
+const authenticatedRequest = `{"signature":"aa","authentication":{"formatVersion":1,"schemeID":2,"publicKey":"ab","operation":1}}`
 
 func transactionRequestFacade(onCreate, onDispatch func()) *mock.FacadeStub {
 	return &mock.FacadeStub{

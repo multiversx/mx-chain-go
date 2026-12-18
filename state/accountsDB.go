@@ -660,8 +660,8 @@ func (adb *AccountsDB) RemoveAccount(address []byte) error {
 	if check.IfNil(acnt) {
 		return fmt.Errorf("%w in RemoveAccount for address %s", ErrAccNotFound, address)
 	}
-	version, scheme, commitment := GetAccountAuthentication(acnt)
-	if version != 0 || scheme != 0 || len(commitment) != 0 {
+	keys, authErr := GetAccountAuthentication(acnt)
+	if authErr != nil || keys.Latest.SchemeID != 0 {
 		return ErrCannotRemoveAuthenticatedAccount
 	}
 

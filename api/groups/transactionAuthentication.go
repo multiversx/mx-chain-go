@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strconv"
 
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 )
@@ -70,10 +69,8 @@ func (field *authenticationField) UnmarshalJSON(data []byte) error {
 	}
 
 	auth := &transaction.FrontendAccountAuthentication{}
-	var version string
 	fields := map[string]any{
 		"formatVersion":      &auth.FormatVersion,
-		"policyVersion":      &version,
 		"schemeID":           &auth.SchemeID,
 		"publicKey":          &auth.PublicKey,
 		"operation":          &auth.Operation,
@@ -98,14 +95,6 @@ func (field *authenticationField) UnmarshalJSON(data []byte) error {
 		return transaction.ErrInvalidAccountAuthentication
 	}
 	if auth.FormatVersion == 0 || auth.SchemeID == 0 || auth.PublicKey == "" || !validOperationFields(auth, fields) {
-		return transaction.ErrInvalidAccountAuthentication
-	}
-	const maxUint64Digits = 20
-	if version == "" || len(version) > maxUint64Digits || (len(version) > 1 && version[0] == '0') {
-		return transaction.ErrInvalidAccountAuthentication
-	}
-	auth.PolicyVersion, err = strconv.ParseUint(version, 10, 64)
-	if err != nil {
 		return transaction.ErrInvalidAccountAuthentication
 	}
 	field.value = auth
@@ -142,7 +131,6 @@ func decodeAuthenticationBytes(input *transaction.FrontendAccountAuthentication)
 	}
 	return &transaction.AccountAuthentication{
 		FormatVersion:       input.FormatVersion,
-		PolicyVersion:       input.PolicyVersion,
 		SchemeID:            input.SchemeID,
 		PublicKey:           publicKey,
 		Operation:           input.Operation,

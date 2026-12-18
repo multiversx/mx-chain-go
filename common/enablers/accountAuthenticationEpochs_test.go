@@ -15,14 +15,15 @@ import (
 func TestAccountAuthenticationEpochFlags(t *testing.T) {
 	t.Parallel()
 	for _, disabled := range []bool{false, true} {
-		cfg := config.EnableEpochs{AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20}
-		if disabled {
-			cfg.AccountKeyRegistrationEnableEpoch = config.AccountAuthenticationDisabledEpoch
-			cfg.AccountConfiguredKeyEnforceEpoch = config.AccountAuthenticationDisabledEpoch
+		cfg := config.EnableEpochs{}
+		registration, enforcement := config.AccountAuthenticationDisabledEpoch, config.AccountAuthenticationDisabledEpoch
+		if !disabled {
+			registration, enforcement = 10, 20
+			cfg.AccountSchemeTransitions = []config.AccountSchemeTransition{{RegistrationEpoch: registration, EnforcementEpoch: enforcement}, {RegistrationEpoch: 20, EnforcementEpoch: 30}}
 		}
 		h, err := NewEnableEpochsHandler(cfg, &epochNotifier.EpochNotifierStub{})
 		require.NoError(t, err)
-		for flag, activation := range map[core.EnableEpochFlag]uint32{common.AccountKeyRegistrationFlag: cfg.AccountKeyRegistrationEnableEpoch, common.AccountConfiguredKeyEnforceFlag: cfg.AccountConfiguredKeyEnforceEpoch} {
+		for flag, activation := range map[core.EnableEpochFlag]uint32{common.AccountKeyRegistrationFlag: registration, common.AccountConfiguredKeyEnforceFlag: enforcement} {
 			require.True(t, h.IsFlagDefined(flag))
 			require.Equal(t, activation, h.GetActivationEpoch(flag))
 			for _, epoch := range []uint32{0, 9, 10, 19, 20, math.MaxUint32} {

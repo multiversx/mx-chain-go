@@ -60,7 +60,7 @@ func TestSelectionAuthorityBeforeRegistrationAndOnLookupFailure(t *testing.T) {
 }
 
 func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
-	for _, failure := range []string{"none", "authorization", "nonce", "first_save", "second_save", "receipt", "rollback", "empty_commitment", "invalid_version"} {
+	for _, failure := range []string{"none", "authorization", "nonce", "first_save", "second_save", "receipt", "rollback", "empty_commitment", "invalid_scheme"} {
 		t.Run(failure, func(t *testing.T) {
 			address, account, adb := integrationTests.GenerateAddressJournalAccountAccountsDB()
 			t.Cleanup(func() { require.NoError(t, adb.Close()) })
@@ -130,8 +130,8 @@ func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
 			if failure == "nonce" {
 				tx.Nonce = 1
 			}
-			if failure == "invalid_version" {
-				tx.Authentication.PolicyVersion = 1
+			if failure == "invalid_scheme" {
+				tx.Authentication.RequestedSchemeID = 0
 			}
 			code, err := processor.ProcessTransaction(tx)
 			if failure == "none" {
@@ -142,10 +142,10 @@ func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
 				require.Zero(t, removed)
 				loaded, loadErr := adb.LoadAccount(address)
 				require.NoError(t, loadErr)
-				version, scheme, stored := state.GetAccountAuthentication(loaded)
-				require.Equal(t, uint64(1), version)
-				require.Equal(t, uint32(2), scheme)
-				require.Equal(t, commitment, stored)
+				keys, keyErr := state.GetAccountAuthentication(loaded)
+				require.NoError(t, keyErr)
+				require.Equal(t, uint32(2), keys.Latest.SchemeID)
+				require.Equal(t, commitment, keys.Latest.Commitment[:])
 				require.Equal(t, uint64(1), loaded.GetNonce())
 				require.Equal(t, big.NewInt(900), loaded.(state.UserAccountHandler).GetBalance())
 				return
@@ -154,7 +154,7 @@ func TestAccountKeyUpdateAtomicPersistence(t *testing.T) {
 			switch failure {
 			case "nonce":
 				require.ErrorIs(t, err, process.ErrHigherNonceInTransaction)
-			case "empty_commitment", "invalid_version":
+			case "empty_commitment", "invalid_scheme":
 				require.Error(t, err)
 			default:
 				require.ErrorIs(t, err, injected)

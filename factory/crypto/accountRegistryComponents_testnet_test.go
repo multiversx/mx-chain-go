@@ -24,11 +24,7 @@ func TestAccountRegistryNeverUsesDisabledImportSigner(t *testing.T) {
 	coreComponents := createAccountRegistryCore(t, coreArgs)
 	args := componentsMock.GetCryptoArgs(coreComponents)
 	args.ImportModeNoSigCheck = true
-	args.EnableEpochs.AccountKeyRegistrationEnableEpoch = 10
-	args.EnableEpochs.AccountConfiguredKeyEnforceEpoch = 20
-	args.EnableEpochs.AccountSignatureSchemesByEpoch = []config.AccountSignatureSchemesConfig{
-		{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}},
-	}
+	args.EnableEpochs.AccountSchemeTransitions = []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}
 	f, err := cryptoComp.NewCryptoComponentsFactory(args)
 	require.NoError(t, err)
 	m, err := cryptoComp.NewManagedCryptoComponents(f)
@@ -36,8 +32,10 @@ func TestAccountRegistryNeverUsesDisabledImportSigner(t *testing.T) {
 	require.NoError(t, m.Create())
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	r := m.AccountSignatureRegistry()
-	require.False(t, r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 9))
-	require.True(t, r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 10))
+	_, target := r.AccountSchemes(9)
+	require.Zero(t, target)
+	_, target = r.AccountSchemes(10)
+	require.Equal(t, cryptoCommon.AccountSecp256k1TestScheme, target)
 	v, err := r.GetAccountVerifier(cryptoCommon.AccountSecp256k1TestScheme)
 	require.NoError(t, err)
 	require.Error(t, v.Verify(nil, nil, nil))
@@ -47,11 +45,7 @@ func TestAccountRegistryFactoryRejectsMissingPrices(t *testing.T) {
 	t.Parallel()
 	coreComponents := createAccountRegistryCore(t, componentsMock.GetCoreArgs())
 	args := componentsMock.GetCryptoArgs(coreComponents)
-	args.EnableEpochs.AccountKeyRegistrationEnableEpoch = 10
-	args.EnableEpochs.AccountConfiguredKeyEnforceEpoch = 20
-	args.EnableEpochs.AccountSignatureSchemesByEpoch = []config.AccountSignatureSchemesConfig{
-		{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}},
-	}
+	args.EnableEpochs.AccountSchemeTransitions = []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}
 	factory, err := cryptoComp.NewCryptoComponentsFactory(args)
 	require.ErrorIs(t, err, cryptoComp.ErrInvalidAccountSignatureConfig)
 	require.Nil(t, factory)

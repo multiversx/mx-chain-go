@@ -18,7 +18,7 @@ require (
 	github.com/libp2p/go-libp2p-pubsub v0.16.0
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/multiversx/mx-chain-communication-go v1.4.2
-	github.com/multiversx/mx-chain-core-go v1.5.2-0.20261216165439-036ced87eb2b
+	github.com/multiversx/mx-chain-core-go v1.5.2-0.20261218131713-25125382e34b
 	github.com/multiversx/mx-chain-crypto-go v1.3.3
 	github.com/multiversx/mx-chain-es-indexer-go v1.10.3
 	github.com/multiversx/mx-chain-logger-go v1.2.0

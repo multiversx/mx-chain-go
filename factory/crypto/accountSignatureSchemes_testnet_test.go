@@ -12,53 +12,48 @@ import (
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
-	"github.com/multiversx/mx-chain-go/config"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAccountSignatureRegistryIsolatesTestSchemes(t *testing.T) {
+	t.Parallel()
+	cfg := testAccountSchedule()
+	cfg.AccountSchemeTransitions[0].Scheme = "A"
+	_, err := NewAccountSignatureRegistryForTests(cfg.AccountSchemeTransitions, resolveTestScheme)
+	require.NoError(t, err)
+	_, err = NewAccountSignatureRegistryForTests(cfg.AccountSchemeTransitions, nil)
+	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+	_, err = NewAccountSignatureRegistry(cfg)
+	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+}
 
 func TestAccountSignatureRegistryTestnetSchedule(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := common.LoadEpochConfig("../../cmd/node/config/enableEpochs.toml")
 	require.NoError(t, err)
-	require.Equal(t, uint32(3), cfg.EnableEpochs.AccountKeyRegistrationEnableEpoch)
-	require.Equal(t, uint32(10), cfg.EnableEpochs.AccountConfiguredKeyEnforceEpoch)
-
 	registry, err := NewAccountSignatureRegistry(cfg.EnableEpochs)
 	require.NoError(t, err)
 	for _, epoch := range []uint32{0, 2, 3, 9, 10, 11} {
-		require.Equal(t, epoch >= 3, registry.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, epoch))
-	}
-}
-
-func activeAccountConfig() config.EnableEpochs {
-	return config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10,
-		AccountConfiguredKeyEnforceEpoch:  20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{
-			{EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}},
-			{EnableEpoch: 0},
-			{EnableEpoch: 30},
-		},
+		active, target := registry.AccountSchemes(epoch)
+		require.Equal(t, epoch >= 10, active == cryptoCommon.AccountSecp256k1TestScheme)
+		require.Equal(t, epoch >= 3 && epoch < 10, target == cryptoCommon.AccountSecp256k1TestScheme)
 	}
 }
 
 func TestAccountSignatureRegistryActiveLookupAndOwnership(t *testing.T) {
-	cfg := activeAccountConfig()
+	cfg := testAccountSchedule()
 	r, err := NewAccountSignatureRegistry(cfg)
 	require.NoError(t, err)
-	cfg.AccountSignatureSchemesByEpoch[0].Schemes[0] = "mutated"
-	cfg.AccountSignatureSchemesByEpoch[0].EnableEpoch = 100
+	cfg.AccountSchemeTransitions[0].Scheme = "mutated"
+	cfg.AccountSchemeTransitions[0].RegistrationEpoch = 100
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Go(func() {
 			for _, epoch := range []uint32{0, 9, 10, 19, 20, 29, 30, math.MaxUint32, 10} {
-				want := epoch >= 10 && epoch < 30
-				if r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, epoch) != want {
+				active, target := r.AccountSchemes(epoch)
+				if (active == cryptoCommon.AccountSecp256k1TestScheme) != (epoch >= 20) || (target == cryptoCommon.AccountSecp256k1TestScheme) != (epoch >= 10 && epoch < 20) {
 					t.Errorf("wrong result at epoch %d", epoch)
-				}
-				if r.IsAllowedForAccounts(0, epoch) {
-					t.Error("accepted zero scheme")
 				}
 			}
 		})
@@ -69,41 +64,8 @@ func TestAccountSignatureRegistryActiveLookupAndOwnership(t *testing.T) {
 	require.NotNil(t, v)
 	_, err = r.GetAccountVerifier(42)
 	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
-	allocations := testing.AllocsPerRun(100, func() { r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 20) })
+	allocations := testing.AllocsPerRun(100, func() { r.AccountSchemes(20) })
 	require.Zero(t, allocations)
-}
-
-func TestAccountSignatureRegistryRejectsUnsafeTransitions(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		change func(*config.EnableEpochs)
-	}{
-		{"duplicate_scheme", func(c *config.EnableEpochs) {
-			c.AccountSignatureSchemesByEpoch[0].Schemes = append(c.AccountSignatureSchemesByEpoch[0].Schemes, "account-secp256k1-test-v1")
-		}},
-		{"removed_and_restored", func(c *config.EnableEpochs) {
-			c.AccountSignatureSchemesByEpoch = append(c.AccountSignatureSchemesByEpoch, config.AccountSignatureSchemesConfig{EnableEpoch: 15}, config.AccountSignatureSchemesConfig{EnableEpoch: 20, Schemes: []string{"account-secp256k1-test-v1"}})
-		}},
-		{"removed_at_enforcement", func(c *config.EnableEpochs) {
-			c.AccountSignatureSchemesByEpoch = append(c.AccountSignatureSchemesByEpoch, config.AccountSignatureSchemesConfig{EnableEpoch: 20})
-		}},
-		{"added_only_at_enforcement", func(c *config.EnableEpochs) { c.AccountSignatureSchemesByEpoch[0].EnableEpoch = 20 }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := activeAccountConfig()
-			tc.change(&cfg)
-			r, err := NewAccountSignatureRegistry(cfg)
-			require.Nil(t, r)
-			require.ErrorIs(t, err, ErrInvalidAccountSignatureConfig)
-		})
-	}
-	for _, registration := range []uint32{0, 5, 10} {
-		cfg := activeAccountConfig()
-		cfg.AccountKeyRegistrationEnableEpoch = registration
-		_, err := NewAccountSignatureRegistry(cfg)
-		require.NoError(t, err)
-	}
 }
 
 type accountVerifierVector struct{ key, message, signature []byte }
@@ -134,7 +96,7 @@ func loadAccountVerifierVectors(t testing.TB) []accountVerifierVector {
 
 func TestAccountSignatureVerifierVectors(t *testing.T) {
 	t.Parallel()
-	r, err := NewAccountSignatureRegistry(activeAccountConfig())
+	r, err := NewAccountSignatureRegistry(testAccountSchedule())
 	require.NoError(t, err)
 	v, err := r.GetAccountVerifier(cryptoCommon.AccountSecp256k1TestScheme)
 	require.NoError(t, err)
@@ -178,12 +140,12 @@ func FuzzAccountSignatureVerifier(f *testing.F) {
 }
 
 func BenchmarkAccountSignatureLookup(b *testing.B) {
-	r, err := NewAccountSignatureRegistry(activeAccountConfig())
+	r, err := NewAccountSignatureRegistry(testAccountSchedule())
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		r.IsAllowedForAccounts(cryptoCommon.AccountSecp256k1TestScheme, 20)
+		r.AccountSchemes(20)
 	}
 }

@@ -133,31 +133,45 @@ func LoadEpochConfig(filepath string) (*config.EpochConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, field := range []string{"AccountKeyRegistrationEnableEpoch", "AccountConfiguredKeyEnforceEpoch"} {
-		value, ok := tree.GetPath([]string{"EnableEpochs", field}).(int64)
-		if !ok || value < 0 || value > math.MaxUint32 {
-			return nil, fmt.Errorf("missing or invalid EnableEpochs.%s", field)
+	const schedule = "AccountSchemeTransitions"
+	for _, obsolete := range []string{
+		"AccountKeyRegistrationEnableEpoch",
+		"AccountConfiguredKeyEnforceEpoch",
+		"AccountSignatureSchemesByEpoch",
+	} {
+		if tree.HasPath([]string{"EnableEpochs", obsolete}) {
+			return nil, fmt.Errorf("obsolete EnableEpochs.%s, use EnableEpochs.%s", obsolete, schedule)
 		}
 	}
-	entries, ok := tree.GetPath([]string{"EnableEpochs", "AccountSignatureSchemesByEpoch"}).([]*toml.Tree)
-	if !ok || len(entries) == 0 || len(entries) > config.MaxAccountSignatureSchedules {
-		return nil, fmt.Errorf("missing or invalid EnableEpochs.AccountSignatureSchemesByEpoch")
-	}
-	for i, entry := range entries {
-		epoch, valid := entry.Get("EnableEpoch").(int64)
-		if !valid || epoch < 0 || epoch > math.MaxUint32 || !entry.Has("Schemes") {
-			return nil, fmt.Errorf("missing or invalid account scheme schedule entry %d", i)
+	switch entries := tree.GetPath([]string{"EnableEpochs", schedule}).(type) {
+	case []interface{}:
+		if len(entries) != 0 {
+			return nil, fmt.Errorf("invalid EnableEpochs.%s", schedule)
 		}
+		// Empty TOML arrays have no element type. The decoder expects a table slice.
+		tree.SetPath([]string{"EnableEpochs", schedule}, []*toml.Tree{})
+	case []*toml.Tree:
+		if len(entries) > config.MaxAccountSchemeTransitions {
+			return nil, fmt.Errorf("too many account scheme transitions")
+		}
+		for i, entry := range entries {
+			scheme, _ := entry.Get("Scheme").(string)
+			if scheme == "" || len(entry.Keys()) != 3 {
+				return nil, fmt.Errorf("invalid account scheme transition %d", i)
+			}
+			for _, field := range []string{"RegistrationEpoch", "EnforcementEpoch"} {
+				value, ok := entry.Get(field).(int64)
+				if !ok || value < 0 || value >= math.MaxUint32 {
+					return nil, fmt.Errorf("invalid %s in account scheme transition %d", field, i)
+				}
+			}
+		}
+	default:
+		return nil, fmt.Errorf("missing or invalid EnableEpochs.%s", schedule)
 	}
 	if err = tree.Unmarshal(cfg); err != nil {
 		return nil, err
 	}
-	for _, entry := range cfg.EnableEpochs.AccountSignatureSchemesByEpoch {
-		if len(entry.Schemes) > config.MaxAccountSchemesPerEpoch {
-			return nil, fmt.Errorf("too many account schemes at epoch %d", entry.EnableEpoch)
-		}
-	}
-
 	return cfg, nil
 }
 

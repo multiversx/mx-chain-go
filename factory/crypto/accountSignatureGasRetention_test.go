@@ -19,16 +19,7 @@ import (
 func TestAccountRegistryRequiresRetiredSchemePriceContinuity(t *testing.T) {
 	t.Parallel()
 	scheme := uint32(cryptoCommon.AccountSecp256k1TestScheme)
-	epochs := config.EnableEpochs{
-		AccountKeyRegistrationEnableEpoch: 10, AccountConfiguredKeyEnforceEpoch: 20,
-		AccountSignatureSchemesByEpoch: []config.AccountSignatureSchemesConfig{
-			{EnableEpoch: 0}, {EnableEpoch: 10, Schemes: []string{"account-secp256k1-test-v1"}}, {EnableEpoch: 30},
-		},
-	}
-	registry, err := NewAccountSignatureRegistry(epochs)
-	require.NoError(t, err)
-	require.True(t, registry.IsAllowedForAccounts(cryptoCommon.SignatureSchemeID(scheme), 29))
-	require.False(t, registry.IsAllowedForAccounts(cryptoCommon.SignatureSchemeID(scheme), 30))
+	registry := &accountSignatureRegistry{schedule: []accountTransition{{10, 20, cryptoCommon.AccountSecp256k1TestScheme}, {20, 30, 3}}}
 	for _, tc := range []struct {
 		name, price string
 		restore     bool
@@ -61,6 +52,10 @@ func TestAccountRegistryRequiresRetiredSchemePriceContinuity(t *testing.T) {
 				restored.EnableEpoch = 40
 				cfg.FeeSettings.GasLimitSettings = append(cfg.FeeSettings.GasLimitSettings, restored)
 			}
+			for i := range cfg.FeeSettings.GasLimitSettings {
+				setting := &cfg.FeeSettings.GasLimitSettings[i]
+				setting.AccountSignatureSurcharges = append(setting.AccountSignatureSurcharges, config.AccountSignatureSurcharge{SchemeID: 3, ExtraGas: "80000"})
+			}
 			converter, converterErr := pubkeyConverter.NewBech32PubkeyConverter(32, "erd")
 			require.NoError(t, converterErr)
 			coordinator, shardErr := sharding.NewMultiShardCoordinator(2, 0)
@@ -71,7 +66,7 @@ func TestAccountRegistryRequiresRetiredSchemePriceContinuity(t *testing.T) {
 				EnableEpochsHandler: &enableEpochsHandlerMock.EnableEpochsHandlerStub{}, EpochNotifier: &epochNotifier.EpochNotifierStub{},
 			})
 			require.NoError(t, feeErr)
-			validationErr := registry.checkGasConfiguration(epochs, fees)
+			validationErr := registry.checkGasConfiguration(fees)
 			if tc.expected == nil {
 				require.NoError(t, validationErr)
 			} else {
