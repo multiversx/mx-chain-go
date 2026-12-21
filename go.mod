@@ -1,6 +1,6 @@
 module github.com/multiversx/mx-chain-go
 
-go 1.26
+go 1.27
 
 require (
 	github.com/beevik/ntp v1.3.0
@@ -18,7 +18,7 @@ require (
 	github.com/mitchellh/mapstructure v1.5.0
 	github.com/multiversx/mx-chain-communication-go v1.4.2
 	github.com/multiversx/mx-chain-core-go v1.5.1
-	github.com/multiversx/mx-chain-crypto-go v1.3.3
+	github.com/multiversx/mx-chain-crypto-go v1.3.4-0.20261221141535-90bed3fa227f
 	github.com/multiversx/mx-chain-es-indexer-go v1.10.3
 	github.com/multiversx/mx-chain-logger-go v1.2.0
 	github.com/multiversx/mx-chain-scenario-go v1.8.0
