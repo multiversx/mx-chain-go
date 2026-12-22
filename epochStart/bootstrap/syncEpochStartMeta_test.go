@@ -20,6 +20,7 @@ import (
 	"github.com/multiversx/mx-chain-go/epochStart"
 	"github.com/multiversx/mx-chain-go/epochStart/mock"
 	"github.com/multiversx/mx-chain-go/p2p"
+	"github.com/multiversx/mx-chain-go/process/factory"
 	processMock "github.com/multiversx/mx-chain-go/process/mock"
 	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/cryptoMocks"
@@ -187,4 +188,18 @@ func getEpochStartSyncerArgs() ArgsNewEpochStartMetaSyncer {
 		PeerAuthCacher:                          cache.NewCacherStub(),
 		PeerAuthenticationTimeBetweenSendsInSec: 60,
 	}
+}
+
+func TestEpochStartMetaSubscriptions(t *testing.T) {
+	var created []string
+	syncer := &epochStartMetaSyncer{messenger: &p2pmocks.MessengerStub{
+		CreateTopicCalled: func(name string, withChannel bool) error {
+			require.True(t, withChannel)
+			created = append(created, name)
+			return nil
+		},
+	}}
+	require.NoError(t, syncer.initTopicForEpochStartMetaBlockInterceptor())
+	require.Equal(t, []string{"metachainBlocks", "equivalentProofs_ALL"}, created)
+	require.Subset(t, factory.GossipSubscriptionTopics(3), created)
 }

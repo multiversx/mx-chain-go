@@ -17,7 +17,15 @@ type throttlerGetter interface {
 // CreateEndpointThrottlerFromFacade will create a middleware-type of handler to be used in conjunction with special
 // REST API end points that need to be better protected
 func CreateEndpointThrottlerFromFacade(throttlerName string, getFacade func() interface{}) gin.HandlerFunc {
+	return CreateRequestThrottlerFromFacade(func(_ *gin.Context) string {
+		return throttlerName
+	}, getFacade)
+}
+
+// CreateRequestThrottlerFromFacade is CreateEndpointThrottlerFromFacade with the throttler chosen per request
+func CreateRequestThrottlerFromFacade(getThrottlerName func(c *gin.Context) string, getFacade func() interface{}) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		throttlerName := getThrottlerName(c)
 		tg, ok := getFacade().(throttlerGetter)
 		if !ok {
 			c.AbortWithStatusJSON(

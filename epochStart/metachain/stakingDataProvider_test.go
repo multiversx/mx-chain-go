@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"strings"
 	"sync"
@@ -12,12 +13,15 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
+	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/block"
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/epochStart"
 	"github.com/multiversx/mx-chain-go/epochStart/mock"
 	"github.com/multiversx/mx-chain-go/state"
 	"github.com/multiversx/mx-chain-go/testscommon"
+	"github.com/multiversx/mx-chain-go/testscommon/economicsmocks"
 	"github.com/multiversx/mx-chain-go/testscommon/enableEpochsHandlerMock"
 	"github.com/multiversx/mx-chain-go/vm"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
@@ -53,6 +57,14 @@ func TestNewStakingDataProvider_NilInputPointersShouldErr(t *testing.T) {
 		sdp, err := NewStakingDataProvider(args)
 		assert.True(t, check.IfNil(sdp))
 		assert.Equal(t, vm.ErrNilEnableEpochsHandler, err)
+	})
+
+	t.Run("invalid enable epochs handler", func(t *testing.T) {
+		args := createStakingDataProviderArgs()
+		args.EnableEpochsHandler = enableEpochsHandlerMock.NewEnableEpochsHandlerStubWithNoFlagsDefined()
+		sdp, err := NewStakingDataProvider(args)
+		assert.True(t, check.IfNil(sdp))
+		assert.True(t, errors.Is(err, core.ErrInvalidEnableEpochsHandler))
 	})
 
 	t.Run("should work", func(t *testing.T) {
@@ -846,4 +858,252 @@ func shardsMap(nbShards uint32) map[uint32]struct{} {
 		shardMap[i] = struct{}{}
 	}
 	return shardMap
+}
+
+func doUnStakeTokens(t *testing.T, systemVm vmcommon.VMExecutionHandler, accountsDB state.AccountsAdapter, owner []byte, value *big.Int) {
+	vmInput := &vmcommon.ContractCallInput{
+		VMInput: vmcommon.VMInput{
+			CallerAddr:  owner,
+			Arguments:   [][]byte{value.Bytes()},
+			CallValue:   big.NewInt(0),
+			GasProvided: math.MaxInt64,
+		},
+		RecipientAddr: vm.ValidatorSCAddress,
+		Function:      "unStakeTokens",
+	}
+
+	vmOutput, err := systemVm.RunSmartContractCall(vmInput)
+	require.NoError(t, err)
+	require.Equal(t, vmcommon.Ok, vmOutput.ReturnCode)
+
+	saveOutputAccounts(t, accountsDB, vmOutput)
+}
+
+func TestStakingDataProvider_PrepareStakingDataClampsNegativeEligibleTopUp(t *testing.T) {
+	t.Parallel()
+
+	ownerA := append([]byte("ownerA"), bytes.Repeat([]byte{1}, 26)...)
+	ownerB := append([]byte("ownerB"), bytes.Repeat([]byte{2}, 26)...)
+	blsA1 := []byte("blsKeyA1")
+	blsA2 := []byte("blsKeyA2")
+	blsB1 := []byte("blsKeyB1")
+
+	setupScenario := func(t *testing.T, fixEnableEpoch uint32) (epochStart.StakingDataProvider, state.ShardValidatorsInfoMapHandler) {
+		args, _ := createFullArgumentsForSystemSCProcessing(config.EnableEpochs{
+			StakingV2EnableEpoch:                  1,
+			StakingV4Step1EnableEpoch:             2,
+			StakingV4Step2EnableEpoch:             3,
+			DelegationManagerEnableEpoch:          1000,
+			FixSystemSCsResourceLimitsEnableEpoch: fixEnableEpoch,
+		}, testscommon.CreateMemUnit())
+		args.EpochNotifier.CheckEpoch(&testscommon.HeaderHandlerStub{
+			EpochField: 10,
+		})
+		s, err := NewSystemSCProcessor(args)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+
+		// Owner A stakes 2 nodes at 1000 each (2000 total), then unstakes 1000 tokens leaving 1000 (< 2 * 1000)
+		doStake(t, s.systemVM, s.userAccountsDB, ownerA, big.NewInt(1000), blsA1, blsA2)
+		doUnStakeTokens(t, s.systemVM, s.userAccountsDB, ownerA, big.NewInt(1000))
+
+		// Owner B stakes 1 node with 2500 total (1000 base + 1500 top-up)
+		doStake(t, s.systemVM, s.userAccountsDB, ownerB, big.NewInt(2500), blsB1)
+
+		validatorsMap := state.NewShardValidatorsInfoMap()
+		require.NoError(t, validatorsMap.Add(&state.ValidatorInfo{
+			PublicKey:     blsA1,
+			ShardId:       0,
+			List:          string(common.EligibleList),
+			RewardAddress: ownerA,
+		}))
+		require.NoError(t, validatorsMap.Add(&state.ValidatorInfo{
+			PublicKey:     blsA2,
+			ShardId:       0,
+			List:          string(common.EligibleList),
+			RewardAddress: ownerA,
+		}))
+		require.NoError(t, validatorsMap.Add(&state.ValidatorInfo{
+			PublicKey:     blsB1,
+			ShardId:       0,
+			List:          string(common.EligibleList),
+			RewardAddress: ownerB,
+		}))
+
+		return args.StakingDataProvider, validatorsMap
+	}
+
+	t.Run("flag disabled preserves legacy negative eligible top-up", func(t *testing.T) {
+		t.Parallel()
+
+		sdp, validatorsMap := setupScenario(t, 100)
+		require.NoError(t, sdp.PrepareStakingData(validatorsMap))
+
+		topUpA1, err := sdp.GetNodeStakedTopUp(blsA1)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(-500), topUpA1)
+
+		topUpB1, err := sdp.GetNodeStakedTopUp(blsB1)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(1500), topUpB1)
+
+		require.Equal(t, big.NewInt(500), sdp.GetTotalTopUpStakeEligibleNodes())
+		require.Equal(t, big.NewInt(3500), sdp.GetTotalStakeEligibleNodes())
+	})
+
+	t.Run("flag enabled clamps negative eligible top-up to zero", func(t *testing.T) {
+		t.Parallel()
+
+		sdp, validatorsMap := setupScenario(t, 1)
+		require.NoError(t, sdp.PrepareStakingData(validatorsMap))
+
+		topUpA1, err := sdp.GetNodeStakedTopUp(blsA1)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(0), topUpA1)
+
+		topUpA2, err := sdp.GetNodeStakedTopUp(blsA2)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(0), topUpA2)
+
+		topUpB1, err := sdp.GetNodeStakedTopUp(blsB1)
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(1500), topUpB1)
+
+		require.Equal(t, big.NewInt(1500), sdp.GetTotalTopUpStakeEligibleNodes())
+		require.Equal(t, big.NewInt(3500), sdp.GetTotalStakeEligibleNodes())
+	})
+}
+
+func TestStakingDataProvider_EpochStartRewardsConservationAfterUnStakeTokens(t *testing.T) {
+	t.Parallel()
+
+	ownerA := append([]byte("ownerA"), bytes.Repeat([]byte{1}, 26)...)
+	ownerB := append([]byte("ownerB"), bytes.Repeat([]byte{2}, 26)...)
+	blsA1 := []byte("blsKeyA1")
+	blsA2 := []byte("blsKeyA2")
+	blsB1 := []byte("blsKeyB1")
+
+	runEpochStartFlow := func(t *testing.T, fixEnableEpoch uint32) (*big.Int, *big.Int) {
+		argsSC, _ := createFullArgumentsForSystemSCProcessing(config.EnableEpochs{
+			StakingV2EnableEpoch:                  1,
+			StakingV4Step1EnableEpoch:             2,
+			StakingV4Step2EnableEpoch:             3,
+			DelegationManagerEnableEpoch:          1000,
+			FixSystemSCsResourceLimitsEnableEpoch: fixEnableEpoch,
+		}, testscommon.CreateMemUnit())
+		argsSC.EpochNotifier.CheckEpoch(&testscommon.HeaderHandlerStub{
+			EpochField: 10,
+		})
+		sysProc, err := NewSystemSCProcessor(argsSC)
+		require.NoError(t, err)
+
+		doStake(t, sysProc.systemVM, sysProc.userAccountsDB, ownerA, big.NewInt(1000), blsA1, blsA2)
+		doUnStakeTokens(t, sysProc.systemVM, sysProc.userAccountsDB, ownerA, big.NewInt(1000))
+		doStake(t, sysProc.systemVM, sysProc.userAccountsDB, ownerB, big.NewInt(2500), blsB1)
+
+		vInfo := state.NewShardValidatorsInfoMap()
+		for _, keyOwner := range []struct {
+			bls   []byte
+			owner []byte
+		}{
+			{blsA1, ownerA},
+			{blsA2, ownerA},
+			{blsB1, ownerB},
+		} {
+			require.NoError(t, vInfo.Add(&state.ValidatorInfo{
+				PublicKey:                  keyOwner.bls,
+				ShardId:                    0,
+				RewardAddress:              keyOwner.owner,
+				LeaderSuccess:              10,
+				ValidatorSuccess:           90,
+				NumSelectedInSuccessBlocks: 100,
+				AccumulatedFees:            big.NewInt(0),
+				List:                       string(common.EligibleList),
+			}))
+		}
+
+		metaBlock := &block.MetaBlock{
+			Epoch:                  10,
+			Round:                  1000,
+			Nonce:                  1000,
+			PrevRandSeed:           []byte("randSeed"),
+			DevFeesInEpoch:         big.NewInt(0),
+			AccumulatedFeesInEpoch: big.NewInt(0),
+			EpochStart: block.EpochStart{
+				Economics: block.Economics{
+					TotalSupply:                      big.NewInt(20_000_000),
+					TotalToDistribute:                big.NewInt(1_000_000),
+					TotalNewlyMinted:                 big.NewInt(1_000_000),
+					RewardsPerBlock:                  big.NewInt(10_000),
+					RewardsForProtocolSustainability: big.NewInt(100_000),
+					NodePrice:                        big.NewInt(1000),
+				},
+			},
+		}
+
+		require.NoError(t, sysProc.ProcessSystemSmartContract(vInfo, metaBlock))
+
+		rwdArgs := getRewardsCreatorV2Arguments()
+		rwdArgs.StakingDataProvider = argsSC.StakingDataProvider
+		rwdArgs.RewardsHandler = &economicsmocks.EconomicsHandlerMock{
+			RewardsTopUpGradientPointInEpochCalled: func(_ uint32) *big.Int {
+				return big.NewInt(100)
+			},
+			RewardsTopUpFactorInEpochCalled: func(_ uint32) float64 {
+				return 0.5
+			},
+		}
+		rwdArgs.EconomicsDataProvider.SetNumberOfBlocks(100)
+		rwdArgs.EconomicsDataProvider.SetNumberOfBlocksPerShard(map[uint32]uint64{0: 100})
+		rwdArgs.EconomicsDataProvider.SetRewardsToBeDistributed(big.NewInt(1_000_000))
+		rwdArgs.EconomicsDataProvider.SetRewardsToBeDistributedForBlocks(big.NewInt(900_000))
+		rwdArgs.EconomicsDataProvider.SetRewardsForProtocolSustainability(big.NewInt(100_000))
+
+		rwdCreator, err := NewRewardsCreatorV2(rwdArgs)
+		require.NoError(t, err)
+
+		miniBlocks, err := rwdCreator.CreateRewardsMiniBlocks(metaBlock, vInfo, &metaBlock.EpochStart.Economics)
+		require.NoError(t, err)
+
+		sumCreated := big.NewInt(0)
+		for _, mb := range miniBlocks {
+			for _, txHash := range mb.TxHashes {
+				var tx data.TransactionHandler
+				tx, err = rwdCreator.currTxs.GetTx(txHash)
+				require.NoError(t, err)
+				sumCreated.Add(sumCreated, tx.GetValue())
+			}
+		}
+
+		metaBlock.MiniBlockHeaders = make([]block.MiniBlockHeader, len(miniBlocks))
+		for i, mb := range miniBlocks {
+			mbHash, errHash := core.CalculateHash(rwdArgs.Marshalizer, rwdArgs.Hasher, mb)
+			require.NoError(t, errHash)
+			metaBlock.MiniBlockHeaders[i] = block.MiniBlockHeader{
+				Hash:            mbHash,
+				SenderShardID:   mb.SenderShardID,
+				ReceiverShardID: mb.ReceiverShardID,
+				TxCount:         uint32(len(mb.TxHashes)),
+				Type:            mb.Type,
+			}
+		}
+		rwdCreator.economicsDataProvider.SetRewardsForProtocolSustainability(big.NewInt(100_000))
+		require.NoError(t, rwdCreator.VerifyRewardsMiniBlocks(metaBlock, vInfo, &metaBlock.EpochStart.Economics))
+
+		return sumCreated, metaBlock.EpochStart.Economics.TotalToDistribute
+	}
+
+	t.Run("flag disabled over-mints beyond TotalToDistribute", func(t *testing.T) {
+		t.Parallel()
+
+		sumCreated, totalToDistribute := runEpochStartFlow(t, 100)
+		require.Greater(t, sumCreated.Cmp(totalToDistribute), 0)
+	})
+
+	t.Run("flag enabled conserves TotalToDistribute exactly", func(t *testing.T) {
+		t.Parallel()
+
+		sumCreated, totalToDistribute := runEpochStartFlow(t, 1)
+		require.Equal(t, totalToDistribute, sumCreated)
+	})
 }

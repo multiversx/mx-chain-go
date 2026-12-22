@@ -107,6 +107,17 @@ func (txMap *txListBySenderMap) testGetListForSender(sender string) *txListForSe
 	return list
 }
 
+func (listForSender *txListForSender) IsEmpty() bool {
+	return listForSender.countTxWithLock() == 0
+}
+
+func (listForSender *txListForSender) countTxWithLock() uint64 {
+	listForSender.mutex.RLock()
+	defer listForSender.mutex.RUnlock()
+
+	return listForSender.countTx()
+}
+
 func (listForSender *txListForSender) getTxHashesAsStrings() []string {
 	hashes := listForSender.getTxsHashes()
 	return hashesAsStrings(hashes)
@@ -129,6 +140,15 @@ func hashesAsStrings(hashes [][]byte) []string {
 	result := make([]string, len(hashes))
 	for i := 0; i < len(hashes); i++ {
 		result[i] = string(hashes[i])
+	}
+
+	return result
+}
+
+func txHashesAsStrings(txs []*WrappedTransaction) []string {
+	result := make([]string, len(txs))
+	for i, tx := range txs {
+		result[i] = string(tx.TxHash)
 	}
 
 	return result

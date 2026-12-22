@@ -152,13 +152,14 @@ func CreateApiResolver(args *ApiResolverArgs) (facade.ApiResolver, error) {
 		return nil, errDecode
 	}
 
+	enableEpochsHandler := args.CoreComponents.EnableEpochsHandler()
 	builtInFuncFactory, err := createBuiltinFuncs(
 		args.GasScheduleNotifier,
 		args.CoreComponents.InternalMarshalizer(),
 		args.StateComponents.AccountsAdapterAPI(),
 		args.BootstrapComponents.ShardCoordinator(),
 		args.CoreComponents.EpochNotifier(),
-		args.CoreComponents.EnableEpochsHandler(),
+		enableEpochsHandler,
 		args.BootstrapComponents.GuardedAccountHandler(),
 		convertedAddresses,
 		args.Configs.GeneralConfig.BuiltInFunctions.MaxNumAddressesInTransferRole,
@@ -168,7 +169,7 @@ func CreateApiResolver(args *ApiResolverArgs) (facade.ApiResolver, error) {
 		return nil, err
 	}
 
-	esdtTransferParser, err := parsers.NewESDTTransferParser(args.CoreComponents.InternalMarshalizer())
+	esdtTransferParser, err := parsers.NewESDTTransferParserWithEnableEpochs(args.CoreComponents.InternalMarshalizer(), enableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +227,7 @@ func CreateApiResolver(args *ApiResolverArgs) (facade.ApiResolver, error) {
 		AddressLength:                       args.CoreComponents.AddressPubKeyConverter().Len(),
 		Marshalizer:                         args.CoreComponents.InternalMarshalizer(),
 		RelayedTransactionsV1V2DisableEpoch: args.CoreComponents.EnableEpochsHandler().GetActivationEpoch(common.RelayedTransactionsV1V2DisableFlag),
+		EnableEpochsHandler:                 args.CoreComponents.EnableEpochsHandler(),
 	}
 	dataFieldParser, err := datafield.NewOperationDataFieldParser(argsDataFieldParser)
 	if err != nil {
@@ -257,6 +259,8 @@ func CreateApiResolver(args *ApiResolverArgs) (facade.ApiResolver, error) {
 		ChainHandler:             args.DataComponents.Blockchain(),
 		TxProcessor:              args.ProcessComponents.TransactionProcessor(),
 		RoundExclusionHandler:    roundExclusionHandler,
+		MaxNumTxsInPoolResponse:  args.Configs.GeneralConfig.WebServerAntiflood.MaxNumTxsInPoolResponse,
+		MaxBytesInPoolResponse:   args.Configs.GeneralConfig.WebServerAntiflood.MaxBytesInPoolResponse,
 	}
 	apiTransactionProcessor, err := transactionAPI.NewAPITransactionProcessor(argsAPITransactionProc)
 	if err != nil {
@@ -524,7 +528,8 @@ func createMetaVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBlo
 
 func createShardVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBlockChainHook) (process.VirtualMachinesContainerFactory, error) {
 	queryVirtualMachineConfig := args.generalConfig.VirtualMachine.Querying.VirtualMachineConfig
-	esdtTransferParser, errParser := parsers.NewESDTTransferParser(args.coreComponents.InternalMarshalizer())
+	enableEpochsHandler := args.coreComponents.EnableEpochsHandler()
+	esdtTransferParser, errParser := parsers.NewESDTTransferParserWithEnableEpochs(args.coreComponents.InternalMarshalizer(), enableEpochsHandler)
 	if errParser != nil {
 		return nil, errParser
 	}
@@ -541,7 +546,7 @@ func createShardVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBl
 		BlockGasLimit:       args.coreComponents.EconomicsData().MaxGasLimitPerBlock(args.processComponents.ShardCoordinator().SelfId()),
 		GasSchedule:         args.gasScheduleNotifier,
 		EpochNotifier:       args.coreComponents.EpochNotifier(),
-		EnableEpochsHandler: args.coreComponents.EnableEpochsHandler(),
+		EnableEpochsHandler: enableEpochsHandler,
 		WasmVMChangeLocker:  args.coreComponents.WasmVMChangeLocker(),
 		ESDTTransferParser:  esdtTransferParser,
 		Hasher:              args.coreComponents.Hasher(),
@@ -561,11 +566,12 @@ func createShardVmContainerFactory(args scQueryElementArgs, argsHook hooks.ArgBl
 }
 
 func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.ChainHandler) (state.AccountsAdapterAPI, common.StorageManager, error) {
+	stateAccessesCollector := disabledState.NewDisabledStateAccessesCollector()
 	argsAccCreator := factoryState.ArgsAccountCreator{
 		Hasher:                 args.coreComponents.Hasher(),
 		Marshaller:             args.coreComponents.InternalMarshalizer(),
 		EnableEpochsHandler:    args.coreComponents.EnableEpochsHandler(),
-		StateAccessesCollector: args.stateComponents.StateAccessesCollector(),
+		StateAccessesCollector: stateAccessesCollector,
 	}
 	accountFactory, err := factoryState.NewAccountCreator(argsAccCreator)
 	if err != nil {
@@ -616,7 +622,8 @@ func createNewAccountsAdapterApi(args scQueryElementArgs, chainHandler data.Chai
 		StoragePruningManager:  storagePruning,
 		AddressConverter:       args.coreComponents.AddressPubKeyConverter(),
 		SnapshotsManager:       disabledState.NewDisabledSnapshotsManager(),
-		StateAccessesCollector: disabledState.NewDisabledStateAccessesCollector(),
+		StateAccessesCollector: stateAccessesCollector,
+		ReadOnly:               true,
 	}
 
 	provider, err := blockInfoProviders.NewCurrentBlockInfo(chainHandler)

@@ -7,6 +7,7 @@ import (
 // BlocksCacheMock is a mock implementation of the BlocksCache interface
 type BlocksCacheMock struct {
 	AddOrReplaceCalled           func(pair cache.HeaderBodyPair) error
+	RemoveCalled                 func(nonce uint64)
 	RemoveAtNonceAndHigherCalled func(nonce uint64) []uint64
 	CleanCalled                  func()
 	GetByNonceCalled             func(nonce uint64) (cache.HeaderBodyPair, bool)
@@ -22,7 +23,10 @@ func (bqm *BlocksCacheMock) GetByNonce(nonce uint64) (cache.HeaderBodyPair, bool
 }
 
 // Remove -
-func (bqm *BlocksCacheMock) Remove(_ uint64) {
+func (bqm *BlocksCacheMock) Remove(nonce uint64) {
+	if bqm.RemoveCalled != nil {
+		bqm.RemoveCalled(nonce)
+	}
 }
 
 // AddOrReplace -

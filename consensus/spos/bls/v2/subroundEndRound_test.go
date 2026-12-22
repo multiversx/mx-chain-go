@@ -2014,7 +2014,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, []byte{})
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, []byte{})
 		require.Equal(t, expectedErr, err)
 	})
 
@@ -2050,7 +2050,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Equal(t, expectedErr, err)
 	})
 
@@ -2087,7 +2087,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Equal(t, v2.ErrPublicKeyMismatch, err)
 	})
 
@@ -2128,7 +2128,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Equal(t, spos.ErrInvalidMessageType, err)
 		require.False(t, wasCalled)
 	})
@@ -2161,7 +2161,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Equal(t, v2.ErrSignerNotInConsensusGroup, err)
 	})
 
@@ -2203,7 +2203,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Nil(t, err)
 		require.True(t, wasCalled)
 	})
@@ -2251,7 +2251,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		_, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Equal(t, v2.ErrValidSignatureFromInvalidSigner, err)
 		require.True(t, wasCalled)
 	})
@@ -2287,7 +2287,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
-		retPubKey, err := sr.VerifyInvalidSigners(headerHash, invalidSignersBytes)
+		retPubKey, err := sr.VerifyInvalidSigners("sender", headerHash, invalidSignersBytes)
 		require.Nil(t, err)
 		require.Equal(t, pubKey, []byte(retPubKey[0]))
 	})
@@ -2316,7 +2316,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
 
 		otherHash := []byte("otherHash")
-		retPubKey, err := sr.VerifyInvalidSigners(otherHash, invalidSignersBytes)
+		retPubKey, err := sr.VerifyInvalidSigners("sender", otherHash, invalidSignersBytes)
 		require.Equal(t, v2.ErrHeaderHashMismatch, err)
 		require.Nil(t, retPubKey)
 	})
@@ -2337,7 +2337,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 		})
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
-		_, err := sr.VerifyInvalidSigners(headerHash, []byte("any"))
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, []byte("any"))
 		require.Equal(t, v2.ErrOutOfBoundsInvalidSignersMessage, err)
 	})
 
@@ -2360,7 +2360,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 		})
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
-		_, err := sr.VerifyInvalidSigners(headerHash, []byte("any"))
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, []byte("any"))
 		require.Equal(t, v2.ErrOutOfBoundsInvalidSignersMessage, err)
 	})
 
@@ -2380,7 +2380,7 @@ func TestVerifyInvalidSigners(t *testing.T) {
 		})
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
-		_, err := sr.VerifyInvalidSigners(headerHash, []byte("any"))
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, []byte("any"))
 		require.Equal(t, v2.ErrOutOfBoundsInvalidSignersMessage, err)
 	})
 
@@ -2407,8 +2407,199 @@ func TestVerifyInvalidSigners(t *testing.T) {
 		})
 
 		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
-		_, err := sr.VerifyInvalidSigners(headerHash, []byte("any"))
+		_, err := sr.VerifyInvalidSigners("sender", headerHash, []byte("any"))
 		require.Equal(t, v2.ErrOutOfBoundsInvalidSignersMessage, err)
+	})
+}
+
+func createInvalidSignersMessages(t *testing.T, container *spos.ConsensusCore, headerHash []byte, pubKeys ...string) []p2p.MessageP2P {
+	messages := make([]p2p.MessageP2P, 0, len(pubKeys))
+	for i, pk := range pubKeys {
+		cnsMsg := &consensus.Message{
+			BlockHeaderHash: headerHash,
+			PubKey:          []byte(pk),
+			MsgType:         int64(bls.MtSignature),
+		}
+		cnsMsgBytes, err := container.Marshalizer().Marshal(cnsMsg)
+		require.Nil(t, err)
+
+		messages = append(messages, &factory.Message{
+			FromField: []byte(fmt.Sprintf("pid%d", i)),
+			DataField: cnsMsgBytes,
+		})
+	}
+
+	return messages
+}
+
+type cryptoCallsCounter struct {
+	numP2PVerify      atomic.Counter
+	numPeerSigVerify  atomic.Counter
+	numSigShareVerify atomic.Counter
+	sigShareVerifyErr error
+}
+
+func (counter *cryptoCallsCounter) total() int64 {
+	return counter.numP2PVerify.Get() + counter.numPeerSigVerify.Get() + counter.numSigShareVerify.Get()
+}
+
+func setCountingCryptoHandlers(container *spos.ConsensusCore, messages []p2p.MessageP2P, counter *cryptoCallsCounter) {
+	container.SetMessageSigningHandler(&mock.MessageSigningHandlerStub{
+		DeserializeCalled: func(_ []byte) ([]p2p.MessageP2P, error) {
+			return messages, nil
+		},
+		VerifyCalled: func(_ p2p.MessageP2P) error {
+			counter.numP2PVerify.Increment()
+			return nil
+		},
+	})
+	container.SetPeerSignatureHandler(&cryptoMocks.PeerSignatureHandlerStub{
+		VerifyPeerSignatureCalled: func(_ []byte, _ core.PeerID, _ []byte) error {
+			counter.numPeerSigVerify.Increment()
+			return nil
+		},
+	})
+	container.SetSigningHandler(&consensusMocks.SigningHandlerStub{
+		VerifySingleSignatureCalled: func(_ []byte, _ []byte, _ []byte) error {
+			counter.numSigShareVerify.Increment()
+			return counter.sigShareVerifyErr
+		},
+	})
+}
+
+func TestVerifyInvalidSigners_ShouldRejectAbusiveMessagesBeforeAnySignatureVerification(t *testing.T) {
+	t.Parallel()
+
+	headerHash := []byte("headerHash")
+
+	t.Run("duplicated signer should error without verifying signatures", func(t *testing.T) {
+		t.Parallel()
+
+		container := consensusMocks.InitConsensusCore()
+		messages := createInvalidSignersMessages(t, container, headerHash, "B", "C", "B")
+		counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+		setCountingCryptoHandlers(container, messages, counter)
+
+		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+		pubKeys, err := sr.VerifyInvalidSigners("A", headerHash, []byte("invalid signers"))
+		require.Equal(t, v2.ErrDuplicatedInvalidSigner, err)
+		require.Nil(t, pubKeys)
+		require.Zero(t, counter.total())
+	})
+	t.Run("signer equal to the message sender should error without verifying signatures", func(t *testing.T) {
+		t.Parallel()
+
+		container := consensusMocks.InitConsensusCore()
+		messages := createInvalidSignersMessages(t, container, headerHash, "B", "A")
+		counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+		setCountingCryptoHandlers(container, messages, counter)
+
+		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+		pubKeys, err := sr.VerifyInvalidSigners("A", headerHash, []byte("invalid signers"))
+		require.Equal(t, v2.ErrSelfReportedInvalidSigner, err)
+		require.Nil(t, pubKeys)
+		require.Zero(t, counter.total())
+	})
+	t.Run("invalid last entry should error without verifying the previous entries", func(t *testing.T) {
+		t.Parallel()
+
+		container := consensusMocks.InitConsensusCore()
+		messages := createInvalidSignersMessages(t, container, headerHash, "B", "C", "unknown key")
+		counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+		setCountingCryptoHandlers(container, messages, counter)
+
+		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+		pubKeys, err := sr.VerifyInvalidSigners("A", headerHash, []byte("invalid signers"))
+		require.Equal(t, v2.ErrSignerNotInConsensusGroup, err)
+		require.Nil(t, pubKeys)
+		require.Zero(t, counter.total())
+	})
+	t.Run("signer already confirmed for the header should not be verified again", func(t *testing.T) {
+		t.Parallel()
+
+		container := consensusMocks.InitConsensusCore()
+		messages := createInvalidSignersMessages(t, container, headerHash, "B", "C")
+		counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+		setCountingCryptoHandlers(container, messages, counter)
+		container.SetInvalidSignersCache(&consensusMocks.InvalidSignersCacheMock{
+			IsKnownInvalidSignerCalled: func(hash []byte, pubKey string) bool {
+				return bytes.Equal(hash, headerHash) && pubKey == "B"
+			},
+		})
+
+		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+		pubKeys, err := sr.VerifyInvalidSigners("A", headerHash, []byte("invalid signers"))
+		require.Nil(t, err)
+		require.Equal(t, []string{"B", "C"}, pubKeys)
+		require.Equal(t, int64(1), counter.numP2PVerify.Get())
+		require.Equal(t, int64(1), counter.numPeerSigVerify.Get())
+		require.Equal(t, int64(1), counter.numSigShareVerify.Get())
+	})
+	t.Run("distinct invalid signers should work", func(t *testing.T) {
+		t.Parallel()
+
+		container := consensusMocks.InitConsensusCore()
+		messages := createInvalidSignersMessages(t, container, headerHash, "B", "C")
+		counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+		setCountingCryptoHandlers(container, messages, counter)
+
+		sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+		pubKeys, err := sr.VerifyInvalidSigners("A", headerHash, []byte("invalid signers"))
+		require.Nil(t, err)
+		require.Equal(t, []string{"B", "C"}, pubKeys)
+		require.Equal(t, int64(2), counter.numSigShareVerify.Get())
+	})
+}
+
+func TestSubroundEndRound_ReceivedInvalidSignersInfoAbusiveMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("self reported or duplicated signers should penalize the sender", func(t *testing.T) {
+		t.Parallel()
+
+		testPenalty := func(pubKeys ...string) {
+			container := consensusMocks.InitConsensusCore()
+			messages := createInvalidSignersMessages(t, container, []byte("X"), pubKeys...)
+			counter := &cryptoCallsCounter{sigShareVerifyErr: expectedErr}
+			setCountingCryptoHandlers(container, messages, counter)
+
+			scoreChanges := make(map[string]int)
+			container.SetPeerHonestyHandler(&testscommon.PeerHonestyHandlerStub{
+				ChangeScoreCalled: func(pk string, _ string, units int) {
+					scoreChanges[pk] += units
+				},
+			})
+			blacklistedPeers := make([]core.PeerID, 0)
+			container.SetPeerBlacklistHandler(&mock.PeerBlacklistHandlerStub{
+				BlacklistPeerCalled: func(peer core.PeerID, _ time.Duration) {
+					blacklistedPeers = append(blacklistedPeers, peer)
+				},
+			})
+			wasAddInvalidSignersCalled := false
+			container.SetInvalidSignersCache(&consensusMocks.InvalidSignersCacheMock{
+				AddInvalidSignersCalled: func(_ []byte, _ []byte, _ []string) {
+					wasAddInvalidSignersCalled = true
+				},
+			})
+
+			sr := initSubroundEndRoundWithContainer(container, &statusHandler.AppStatusHandlerStub{})
+			cnsData := consensus.Message{
+				BlockHeaderHash: []byte("X"),
+				PubKey:          []byte("A"),
+				InvalidSigners:  []byte("invalid signers"),
+				OriginatorPid:   []byte("sender pid"),
+			}
+
+			res := sr.ReceivedInvalidSignersInfo(&cnsData)
+			require.False(t, res)
+			require.False(t, wasAddInvalidSignersCalled)
+			require.Zero(t, counter.total())
+			require.Equal(t, spos.ValidatorPeerHonestyDecreaseFactor, scoreChanges["A"])
+			require.Equal(t, []core.PeerID{"sender pid"}, blacklistedPeers)
+		}
+
+		testPenalty("B", "A")
+		testPenalty("B", "B")
 	})
 }
 

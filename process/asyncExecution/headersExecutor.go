@@ -11,6 +11,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data"
 	logger "github.com/multiversx/mx-chain-logger-go"
 
+	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/asyncExecution/cache"
 )
@@ -28,6 +29,7 @@ type ArgsHeadersExecutor struct {
 	ExecutionTracker            ExecutionResultsHandler
 	BlockProcessor              BlockProcessor
 	BlockChain                  data.ChainHandler
+	ProcessConfigsHandler       common.ProcessConfigsHandler
 	SignalProcessCompletionChan chan uint64
 }
 
@@ -36,9 +38,13 @@ type headersExecutor struct {
 	executionTracker            ExecutionResultsHandler
 	blockProcessor              BlockProcessor
 	blockChain                  data.ChainHandler
+	processConfigsHandler       common.ProcessConfigsHandler
 	cancelFunc                  context.CancelFunc
 	mutPaused                   sync.Mutex
 	isPaused                    bool
+	inFlightNonce               uint64
+	inFlightRound               uint64
+	cancelInFlight              context.CancelFunc
 	pauseRequested              chan struct{}
 	processingDone              chan struct{}
 	signalProcessCompletionChan chan uint64
@@ -58,12 +64,16 @@ func NewHeadersExecutor(args ArgsHeadersExecutor) (*headersExecutor, error) {
 	if check.IfNil(args.BlockChain) {
 		return nil, process.ErrNilBlockChain
 	}
+	if check.IfNil(args.ProcessConfigsHandler) {
+		return nil, process.ErrNilProcessConfigsHandler
+	}
 
 	instance := &headersExecutor{
 		blocksCache:                 args.BlocksCache,
 		executionTracker:            args.ExecutionTracker,
 		blockProcessor:              args.BlockProcessor,
 		blockChain:                  args.BlockChain,
+		processConfigsHandler:       args.ProcessConfigsHandler,
 		pauseRequested:              make(chan struct{}, 1),
 		signalProcessCompletionChan: args.SignalProcessCompletionChan,
 	}
@@ -81,9 +91,11 @@ func (he *headersExecutor) StartExecution() {
 }
 
 // PauseExecution pauses the execution and waits for any ongoing block processing to complete.
+// An in-flight block at or above fromNonce is canceled, as its result would be discarded.
+// One below it is given the block budget to complete, then canceled.
 // It returns only after the processing loop has acknowledged the pause, guaranteeing
 // that no block execution is in flight.
-func (he *headersExecutor) PauseExecution() {
+func (he *headersExecutor) PauseExecution(fromNonce uint64) {
 	log.Debug("headersExecutor.PauseExecution: pausing execution")
 
 	if he.cancelFunc == nil {
@@ -98,6 +110,14 @@ func (he *headersExecutor) PauseExecution() {
 	}
 
 	he.isPaused = true
+	maxWaitForInFlight := time.Duration(0)
+	if he.cancelInFlight != nil {
+		if he.inFlightNonce >= fromNonce {
+			he.cancelInFlight()
+		} else {
+			maxWaitForInFlight = he.processConfigsHandler.GetMaxBlockProcessingTime(he.inFlightRound)
+		}
+	}
 	ch := make(chan struct{})
 	he.processingDone = ch
 	select {
@@ -108,7 +128,35 @@ func (he *headersExecutor) PauseExecution() {
 
 	// Block until the processing loop acknowledges the pause by closing this channel.
 	// This guarantees no block execution is in flight when PauseExecution returns.
-	<-ch
+	he.waitForPauseAcknowledgement(ch, maxWaitForInFlight)
+}
+
+func (he *headersExecutor) waitForPauseAcknowledgement(acknowledged chan struct{}, maxWaitForInFlight time.Duration) {
+	if maxWaitForInFlight > 0 {
+		timer := time.NewTimer(maxWaitForInFlight)
+		defer timer.Stop()
+
+		select {
+		case <-acknowledged:
+			return
+		case <-timer.C:
+			he.cancelInFlightAttempt()
+		}
+	}
+
+	<-acknowledged
+}
+
+func (he *headersExecutor) cancelInFlightAttempt() {
+	he.mutPaused.Lock()
+	defer he.mutPaused.Unlock()
+
+	if he.cancelInFlight == nil {
+		return
+	}
+
+	log.Debug("headersExecutor: canceling the in-flight block, the pause waited for its whole budget", "nonce", he.inFlightNonce)
+	he.cancelInFlight()
 }
 
 // ResumeExecution resumes the execution
@@ -209,11 +257,14 @@ func (he *headersExecutor) start(ctx context.Context) {
 			}
 		}
 
-		err := he.process(headerBodyPair)
+		err := he.process(ctx, headerBodyPair)
 		if err != nil {
 			if errors.Is(err, ErrContextMismatch) {
 				he.acknowledgePause()
 				time.Sleep(timeToSleep)
+				continue
+			}
+			if errors.Is(err, errExecutionCanceled) {
 				continue
 			}
 			he.handleProcessError(ctx, headerBodyPair)
@@ -274,7 +325,10 @@ func (he *headersExecutor) handleProcessError(ctx context.Context, pair cache.He
 			}
 
 			// retry with the same pair
-			err := he.process(pair)
+			err := he.process(ctx, pair)
+			if errors.Is(err, errExecutionCanceled) {
+				return
+			}
 			if err == nil {
 				log.Debug("headersExecutor.handleProcessError - retry succeeded",
 					"nonce", pair.Header.GetNonce(),
@@ -309,13 +363,20 @@ func (he *headersExecutor) waitForRetry(ctx context.Context, retryTimer <-chan t
 	}
 }
 
-func (he *headersExecutor) process(pair cache.HeaderBodyPair) error {
+func (he *headersExecutor) process(ctx context.Context, pair cache.HeaderBodyPair) error {
 	ok := he.checkLastExecutionResultContext(pair.Header, pair.HeaderHash)
 	if !ok {
 		return ErrContextMismatch
 	}
 
-	executionResult, err := he.blockProcessor.ProcessBlockProposal(pair.Header, pair.HeaderHash, pair.Body)
+	attemptCtx, endAttempt := he.startAttempt(ctx, pair.Header)
+	executionResult, err := he.blockProcessor.ProcessBlockProposal(attemptCtx, pair.Header, pair.HeaderHash, pair.Body)
+	isCanceled := attemptCtx.Err() != nil
+	endAttempt()
+	if err != nil && isCanceled {
+		log.Debug("headersExecutor.process block execution canceled", "nonce", pair.Header.GetNonce(), "err", err)
+		return errExecutionCanceled
+	}
 	if err != nil {
 		log.Warn("headersExecutor.process process block failed",
 			"nonce", pair.Header.GetNonce(),
@@ -407,6 +468,28 @@ func (he *headersExecutor) process(pair cache.HeaderBodyPair) error {
 	)
 
 	return nil
+}
+
+// startAttempt registers the block execution as in flight, so that a pause can cancel it.
+// The attempt starts canceled if a pause is already pending.
+func (he *headersExecutor) startAttempt(ctx context.Context, header data.HeaderHandler) (context.Context, func()) {
+	attemptCtx, cancel := context.WithCancel(ctx)
+
+	he.mutPaused.Lock()
+	if he.isPaused {
+		cancel()
+	}
+	he.inFlightNonce = header.GetNonce()
+	he.inFlightRound = header.GetRound()
+	he.cancelInFlight = cancel
+	he.mutPaused.Unlock()
+
+	return attemptCtx, func() {
+		he.mutPaused.Lock()
+		he.cancelInFlight = nil
+		he.mutPaused.Unlock()
+		cancel()
+	}
 }
 
 func (he *headersExecutor) signalProcessCompletion(currentNonce uint64) {

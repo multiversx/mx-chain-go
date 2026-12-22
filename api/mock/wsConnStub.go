@@ -1,6 +1,9 @@
 package mock
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // WsConnStub -
 type WsConnStub struct {
@@ -9,6 +12,12 @@ type WsConnStub struct {
 	readMessageCalled  func() (messageType int, p []byte, err error)
 	writeMessageCalled func(messageType int, data []byte) error
 }
+
+func (wcs *WsConnStub) SetReadDeadline(_ time.Time) error { return nil }
+
+func (wcs *WsConnStub) SetWriteDeadline(_ time.Time) error { return nil }
+
+func (wcs *WsConnStub) SetReadLimit(_ int64) {}
 
 // Close -
 func (wcs *WsConnStub) Close() error {

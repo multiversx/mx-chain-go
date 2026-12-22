@@ -1,10 +1,12 @@
 package shared
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/multiversx/mx-chain-go/common"
 )
 
 // MiddlewarePosition is the type that specifies the position of a middleware relative to the base endpoint handler
@@ -66,13 +68,23 @@ func RespondWith(c *gin.Context, status int, dataField interface{}, errMessage s
 	)
 }
 
+// IsMaxBytesError returns true if the error chain contains an *http.MaxBytesError.
+func IsMaxBytesError(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	return errors.As(err, &maxBytesErr)
+}
+
 // RespondWithValidationError should be called when the request cannot be satisfied due to a (request) validation error
 func RespondWithValidationError(c *gin.Context, err error, innerErr error) {
 	errMessage := fmt.Sprintf("%s: %s", err.Error(), innerErr.Error())
+	status := http.StatusBadRequest
+	if IsMaxBytesError(innerErr) {
+		status = http.StatusRequestEntityTooLarge
+	}
 
 	RespondWith(
 		c,
-		http.StatusBadRequest,
+		status,
 		nil,
 		errMessage,
 		ReturnCodeRequestError,
@@ -82,6 +94,10 @@ func RespondWithValidationError(c *gin.Context, err error, innerErr error) {
 // RespondWithInternalError should be called when the request cannot be satisfied due to an internal error
 func RespondWithInternalError(c *gin.Context, err error, innerErr error) {
 	errMessage := fmt.Sprintf("%s: %s", err.Error(), innerErr.Error())
+	if errors.Is(innerErr, common.ErrTrieOperationsBusy) {
+		RespondWith(c, http.StatusTooManyRequests, nil, errMessage, ReturnCodeSystemBusy)
+		return
+	}
 
 	RespondWith(
 		c,

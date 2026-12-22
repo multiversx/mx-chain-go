@@ -9,8 +9,8 @@ import (
 
 // EpochValidatorInfoCreatorStub -
 type EpochValidatorInfoCreatorStub struct {
-	CreateValidatorInfoMiniBlocksCalled func(validatorsInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error)
-	VerifyValidatorInfoMiniBlocksCalled func(miniblocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler) error
+	CreateValidatorInfoMiniBlocksCalled func(validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error)
+	VerifyValidatorInfoMiniBlocksCalled func(miniblocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) error
 	GetLocalValidatorInfoCacheCalled    func() epochStart.ValidatorInfoCacher
 	CreateMarshalledDataCalled          func(body *block.Body) map[string][][]byte
 	GetValidatorInfoTxsCalled           func(body *block.Body) map[string]*state.ShardValidatorInfo
@@ -20,17 +20,17 @@ type EpochValidatorInfoCreatorStub struct {
 }
 
 // CreateValidatorInfoMiniBlocks -
-func (e *EpochValidatorInfoCreatorStub) CreateValidatorInfoMiniBlocks(validatorInfo state.ShardValidatorsInfoMapHandler) (block.MiniBlockSlice, error) {
+func (e *EpochValidatorInfoCreatorStub) CreateValidatorInfoMiniBlocks(validatorInfo state.ShardValidatorsInfoMapHandler, epoch uint32) (block.MiniBlockSlice, error) {
 	if e.CreateValidatorInfoMiniBlocksCalled != nil {
-		return e.CreateValidatorInfoMiniBlocksCalled(validatorInfo)
+		return e.CreateValidatorInfoMiniBlocksCalled(validatorInfo, epoch)
 	}
 	return make(block.MiniBlockSlice, 0), nil
 }
 
 // VerifyValidatorInfoMiniBlocks -
-func (e *EpochValidatorInfoCreatorStub) VerifyValidatorInfoMiniBlocks(miniBlocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler) error {
+func (e *EpochValidatorInfoCreatorStub) VerifyValidatorInfoMiniBlocks(miniBlocks []*block.MiniBlock, validatorsInfo state.ShardValidatorsInfoMapHandler, epoch uint32) error {
 	if e.VerifyValidatorInfoMiniBlocksCalled != nil {
-		return e.VerifyValidatorInfoMiniBlocksCalled(miniBlocks, validatorsInfo)
+		return e.VerifyValidatorInfoMiniBlocksCalled(miniBlocks, validatorsInfo, epoch)
 	}
 	return nil
 }

@@ -118,11 +118,27 @@ var ErrNilBootstrapDataProvider = errors.New("nil bootstrap data provider")
 // ErrNilDirectoryReader signals that a nil directory reader has been provided
 var ErrNilDirectoryReader = errors.New("nil directory reader")
 
+// ErrPersisterNotFoundForEpoch signals that no persister is held by the node for the provided epoch.
+// It is returned on read paths, which must never create new persisters for caller provided epochs.
+var ErrPersisterNotFoundForEpoch = errors.New("persister not found for the provided epoch")
+
+// ErrPersisterAccess signals a failed database probe or open on a historical read.
+var ErrPersisterAccess = errors.New("cannot access persister")
+
+// ErrTooManyColdOpens signals that an old epoch database was not opened because the node-wide open limit was reached
+var ErrTooManyColdOpens = errors.New("too many old epoch databases being opened, retry later")
+
+// ErrNilColdOpenLimiter signals that a nil cold open limiter has been provided
+var ErrNilColdOpenLimiter = errors.New("nil cold open limiter")
+
+// ErrInvalidColdOpenLimits signals that invalid cold open limits have been provided
+var ErrInvalidColdOpenLimits = errors.New("invalid cold open limits")
+
 // IsNotFoundInStorageErr returns whether an error is a "not found in storage" error.
 // Currently, "item not found" storage errors are untyped (thus not distinguishable from others). E.g. see "pruningStorer.go".
 // As a workaround, we test the error message for a match.
 func IsNotFoundInStorageErr(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrPersisterAccess) {
 		return false
 	}
 

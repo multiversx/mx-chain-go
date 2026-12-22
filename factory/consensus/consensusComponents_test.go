@@ -21,6 +21,7 @@ import (
 	"github.com/multiversx/mx-chain-go/factory/mock"
 	testsMocks "github.com/multiversx/mx-chain-go/integrationTests/mock"
 	"github.com/multiversx/mx-chain-go/p2p"
+	processFactory "github.com/multiversx/mx-chain-go/process/factory"
 	"github.com/multiversx/mx-chain-go/sharding"
 	"github.com/multiversx/mx-chain-go/sharding/nodesCoordinator"
 	"github.com/multiversx/mx-chain-go/storage"
@@ -819,6 +820,9 @@ func TestConsensusComponentsFactory_Create(t *testing.T) {
 				return false
 			},
 			CreateTopicCalled: func(name string, createChannelForTopic bool) error {
+				sc := args.ProcessComponents.ShardCoordinator()
+				require.Equal(t, common.ConsensusTopic+sc.CommunicationIdentifier(sc.SelfId()), name)
+				require.Contains(t, processFactory.GossipSubscriptionTopics(sc.NumberOfShards()), name)
 				return expectedErr
 			},
 		}

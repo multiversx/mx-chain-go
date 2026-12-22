@@ -662,6 +662,92 @@ func TestWorker_ProcessReceivedMessage_InvalidBody_ShouldFail(t *testing.T) {
 	assert.Len(t, msgID, 0)
 }
 
+func TestWorker_ProcessReceivedMessageBlockBodyShouldOnlyPoolFromCurrentRoundLeader(t *testing.T) {
+	t.Parallel()
+
+	blk := &block.Body{
+		MiniBlocks: []*block.MiniBlock{
+			{
+				TxHashes:        [][]byte{[]byte("tx hash")},
+				SenderShardID:   0,
+				ReceiverShardID: 0,
+				Type:            block.TxBlock,
+			},
+		},
+	}
+	blkStr, _ := mock.MarshalizerMock{}.Marshal(blk)
+
+	processBody := func(t *testing.T, getSender func(wrk *spos.Worker) string, roundIndex int64) int {
+		workerArgs := createDefaultWorkerArgs(&statusHandlerMock.AppStatusHandlerStub{})
+		workerArgs.BlockProcessor = &testscommon.BlockProcessorStub{
+			DecodeBlockBodyCalled: func(dta []byte) data.BodyHandler {
+				return blk
+			},
+		}
+		wrk, _ := spos.NewWorker(workerArgs)
+		wrk.ConsensusState().SetHeader(&block.HeaderV2{})
+
+		cnsMsg := consensus.NewConsensusMessage(
+			nil,
+			nil,
+			blkStr,
+			nil,
+			[]byte(getSender(wrk)),
+			signature,
+			int(bls.MtBlockBody),
+			roundIndex,
+			chainID,
+			nil,
+			nil,
+			nil,
+			currentPid,
+			nil,
+		)
+		buff, _ := wrk.Marshalizer().Marshal(cnsMsg)
+		msg := &p2pmocks.P2PMessageMock{
+			DataField:      buff,
+			PeerField:      currentPid,
+			SignatureField: []byte("signature"),
+		}
+
+		_, err := wrk.ProcessReceivedMessage(msg, fromConnectedPeerId, &p2pmocks.MessengerStub{})
+		require.Nil(t, err)
+
+		return workerArgs.PoolAdder.(*cache.CacherMock).Len()
+	}
+
+	t.Run("leader of the current round should add to pool", func(t *testing.T) {
+		t.Parallel()
+
+		numPooled := processBody(t, func(wrk *spos.Worker) string {
+			return wrk.ConsensusState().Leader()
+		}, 0)
+		require.Equal(t, 1, numPooled)
+	})
+	t.Run("eligible non-leader should not add to pool", func(t *testing.T) {
+		t.Parallel()
+
+		numPooled := processBody(t, func(wrk *spos.Worker) string {
+			for _, pk := range wrk.ConsensusState().ConsensusGroup() {
+				if pk != wrk.ConsensusState().Leader() {
+					return pk
+				}
+			}
+			require.Fail(t, "no non-leader in consensus group")
+			return ""
+		}, 0)
+		require.Equal(t, 0, numPooled)
+	})
+	t.Run("message for the next round should not add to pool", func(t *testing.T) {
+		t.Parallel()
+
+		numPooled := processBody(t, func(wrk *spos.Worker) string {
+			return wrk.ConsensusState().Leader()
+		}, 1)
+		require.Equal(t, 0, numPooled)
+	})
+}
+
 func TestWorker_ProcessReceivedMessageNilMessageShouldErr(t *testing.T) {
 	t.Parallel()
 	wrk := *initWorker(&statusHandlerMock.AppStatusHandlerStub{})

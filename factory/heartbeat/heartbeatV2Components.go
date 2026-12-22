@@ -141,7 +141,7 @@ func (hcf *heartbeatV2ComponentsFactory) Create() (*heartbeatV2Components, error
 	}
 
 	shardC := hcf.bootstrapComponents.ShardCoordinator()
-	heartbeatTopic := common.HeartbeatV2Topic + shardC.CommunicationIdentifier(shardC.SelfId())
+	heartbeatTopic := processFactory.GossipTopics().Heartbeat.To(shardC, shardC.SelfId())
 
 	argPeerTypeProvider := peer.ArgPeerTypeProvider{
 		NodesCoordinator:        hcf.processComponents.NodesCoordinator(),
@@ -293,14 +293,15 @@ func (hcf *heartbeatV2ComponentsFactory) createTopicsIfNeeded() error {
 }
 
 func createTopicsIfNeededOnMessenger(messenger p2p.Messenger) error {
-	if !messenger.HasTopic(common.PeerAuthenticationTopic) {
-		err := messenger.CreateTopic(common.PeerAuthenticationTopic, true)
+	topics := processFactory.GossipTopics()
+	if !messenger.HasTopic(topics.PeerAuthentication) {
+		err := messenger.CreateTopic(topics.PeerAuthentication, true)
 		if err != nil {
 			return err
 		}
 	}
-	if !messenger.HasTopic(common.HeartbeatV2Topic) {
-		err := messenger.CreateTopic(common.HeartbeatV2Topic, true)
+	if !messenger.HasTopic(topics.BareHeartbeat) {
+		err := messenger.CreateTopic(topics.BareHeartbeat, true)
 		if err != nil {
 			return err
 		}

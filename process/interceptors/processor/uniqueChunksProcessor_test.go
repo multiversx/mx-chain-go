@@ -70,7 +70,7 @@ func TestUniqueChunksProcessor_CheckBatch(t *testing.T) {
 		t.Parallel()
 
 		ucp, _ := processor.NewUniqueChunksProcessor(&cache.CacherStub{}, &mock.MarshalizerMock{}, &mock.HasherStub{})
-		result, err := ucp.CheckBatch(nil, nil, p2p.Broadcast)
+		result, err := ucp.CheckBatch(nil, nil, p2p.Broadcast, "")
 		require.Equal(t, process.CheckedChunkResult{}, result)
 		require.NoError(t, err)
 	})
@@ -85,7 +85,7 @@ func TestUniqueChunksProcessor_CheckBatch(t *testing.T) {
 		}
 
 		ucp, _ := processor.NewUniqueChunksProcessor(&cache.CacherStub{}, marshaller, &mock.HasherStub{})
-		result, err := ucp.CheckBatch(&batch.Batch{Data: [][]byte{{1, 2, 3}}}, nil, p2p.Broadcast)
+		result, err := ucp.CheckBatch(&batch.Batch{Data: [][]byte{{1, 2, 3}}}, nil, p2p.Broadcast, "")
 		require.Equal(t, process.CheckedChunkResult{}, result)
 		require.Equal(t, expectedErr, err)
 	})
@@ -101,7 +101,7 @@ func TestUniqueChunksProcessor_CheckBatch(t *testing.T) {
 		ucp, _ := processor.NewUniqueChunksProcessor(cacheMock, marshaller, hasher)
 
 		// First check should succeed
-		result, err := ucp.CheckBatch(b, nil, p2p.Broadcast)
+		result, err := ucp.CheckBatch(b, nil, p2p.Broadcast, "")
 		require.Equal(t, process.CheckedChunkResult{}, result)
 		require.NoError(t, err)
 
@@ -112,11 +112,11 @@ func TestUniqueChunksProcessor_CheckBatch(t *testing.T) {
 		require.True(t, ok)
 
 		// Second check with same batch should fail
-		result, err = ucp.CheckBatch(b, nil, p2p.Broadcast)
+		result, err = ucp.CheckBatch(b, nil, p2p.Broadcast, "")
 		require.Equal(t, process.CheckedChunkResult{}, result)
 		require.Equal(t, process.ErrDuplicatedInterceptedDataNotAllowed, err)
 
-		result, err = ucp.CheckBatch(b, nil, p2p.Direct)
+		result, err = ucp.CheckBatch(b, nil, p2p.Direct, "")
 		require.Equal(t, process.CheckedChunkResult{}, result)
 		require.NoError(t, err)
 	})

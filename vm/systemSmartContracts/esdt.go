@@ -102,6 +102,7 @@ func NewESDTSmartContract(args ArgsNewESDTSmartContract) (*esdt, error) {
 		common.ESDTNFTCreateOnMultiShardFlag,
 		common.NFTStopCreateFlag,
 		common.DynamicESDTFlag,
+		common.FixSystemSCsResourceLimitsFlag,
 	})
 	if err != nil {
 		return nil, err
@@ -273,6 +274,32 @@ func (e *esdt) checkBasicCreateArguments(args *vmcommon.ContractCallInput) vmcom
 	return vmcommon.Ok
 }
 
+func (e *esdt) getNumOfDecimals(decimalsBytes []byte) (uint32, error) {
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixCorrectSmallIntAndGasLimitsFlag) {
+		decimalsBig := big.NewInt(0).SetBytes(decimalsBytes)
+		if !decimalsBig.IsUint64() || decimalsBig.Uint64() < minNumberOfDecimals || decimalsBig.Uint64() > maxNumberOfDecimals {
+			return 0, fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
+				vm.ErrInvalidNumberOfDecimals,
+				minNumberOfDecimals,
+				maxNumberOfDecimals,
+				decimalsBig,
+			)
+		}
+		return uint32(decimalsBig.Uint64()), nil
+	}
+
+	numOfDecimals := uint32(big.NewInt(0).SetBytes(decimalsBytes).Uint64())
+	if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
+		return 0, fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
+			vm.ErrInvalidNumberOfDecimals,
+			minNumberOfDecimals,
+			maxNumberOfDecimals,
+			numOfDecimals,
+		)
+	}
+	return numOfDecimals, nil
+}
+
 // format: issue@tokenName@ticker@initialSupply@numOfDecimals@optional-list-of-properties
 func (e *esdt) issue(args *vmcommon.ContractCallInput) vmcommon.ReturnCode {
 	if len(args.Arguments) < 4 {
@@ -300,14 +327,9 @@ func (e *esdt) issue(args *vmcommon.ContractCallInput) vmcommon.ReturnCode {
 		return vmcommon.UserError
 	}
 
-	numOfDecimals := uint32(big.NewInt(0).SetBytes(args.Arguments[3]).Uint64())
-	if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
-		e.eei.AddReturnMessage(fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
-			vm.ErrInvalidNumberOfDecimals,
-			minNumberOfDecimals,
-			maxNumberOfDecimals,
-			numOfDecimals,
-		).Error())
+	numOfDecimals, err := e.getNumOfDecimals(args.Arguments[3])
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
 	}
 
@@ -428,14 +450,9 @@ func (e *esdt) registerMetaESDT(args *vmcommon.ContractCallInput) vmcommon.Retur
 		e.eei.AddReturnMessage("not enough arguments")
 		return vmcommon.UserError
 	}
-	numOfDecimals := uint32(big.NewInt(0).SetBytes(args.Arguments[2]).Uint64())
-	if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
-		e.eei.AddReturnMessage(fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
-			vm.ErrInvalidNumberOfDecimals,
-			minNumberOfDecimals,
-			maxNumberOfDecimals,
-			numOfDecimals,
-		).Error())
+	numOfDecimals, err := e.getNumOfDecimals(args.Arguments[2])
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
 	}
 
@@ -487,14 +504,10 @@ func (e *esdt) registerAndSetRoles(args *vmcommon.ContractCallInput) vmcommon.Re
 
 	numOfDecimals := uint32(0)
 	if isWithDecimals {
-		numOfDecimals = uint32(big.NewInt(0).SetBytes(args.Arguments[3]).Uint64())
-		if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
-			e.eei.AddReturnMessage(fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
-				vm.ErrInvalidNumberOfDecimals,
-				minNumberOfDecimals,
-				maxNumberOfDecimals,
-				numOfDecimals,
-			).Error())
+		var err error
+		numOfDecimals, err = e.getNumOfDecimals(args.Arguments[3])
+		if err != nil {
+			e.eei.AddReturnMessage(err.Error())
 			return vmcommon.UserError
 		}
 	}
@@ -629,16 +642,12 @@ func (e *esdt) changeSFTToMetaESDT(args *vmcommon.ContractCallInput) vmcommon.Re
 		e.eei.AddReturnMessage("not enough arguments")
 		return vmcommon.UserError
 	}
-	numOfDecimals := uint32(big.NewInt(0).SetBytes(args.Arguments[1]).Uint64())
-	if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
-		e.eei.AddReturnMessage(fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
-			vm.ErrInvalidNumberOfDecimals,
-			minNumberOfDecimals,
-			maxNumberOfDecimals,
-			numOfDecimals,
-		).Error())
+	numOfDecimals, err := e.getNumOfDecimals(args.Arguments[1])
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
 	}
+
 	token, returnCode := e.basicOwnershipChecks(args)
 	if returnCode != vmcommon.Ok {
 		return returnCode
@@ -651,7 +660,7 @@ func (e *esdt) changeSFTToMetaESDT(args *vmcommon.ContractCallInput) vmcommon.Re
 
 	token.TokenType = []byte(core.MetaESDT)
 	token.NumDecimals = numOfDecimals
-	err := e.saveToken(args.Arguments[0], token)
+	err = e.saveToken(args.Arguments[0], token)
 	if err != nil {
 		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
@@ -1399,6 +1408,11 @@ func (e *esdt) getSpecialRoles(args *vmcommon.ContractCallInput) vmcommon.Return
 	}
 
 	specialRoles := esdtToken.SpecialRoles
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(specialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
+	}
 	for _, specialRole := range specialRoles {
 		rolesAsString := make([]string, 0)
 		for _, role := range specialRole.Roles {
@@ -1704,16 +1718,10 @@ func (e *esdt) isSpecialRoleValidForDynamicNFT(argument string) error {
 }
 
 func (e *esdt) isSpecialRoleValidForDynamicSFT(argument string) error {
-	err := e.isSpecialRoleValidForDynamicNFT(argument)
-	if err == nil {
-		return nil
-	}
-
 	if argument == core.ESDTRoleNFTAddQuantity {
 		return nil
 	}
-
-	return vm.ErrInvalidArgument
+	return e.isSpecialRoleValidForDynamicNFT(argument)
 }
 
 func (e *esdt) checkSpecialRolesAccordingToTokenType(args [][]byte, token *ESDTDataV2) error {
@@ -1871,6 +1879,10 @@ func (e *esdt) setRolesForTokenAndAddress(
 
 	esdtRole, isNew := getRolesForAddress(token, address)
 	if isNew {
+		if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) >= MaxSpecialRolesAddressesPerToken {
+			e.eei.AddReturnMessage(vm.ErrMaxSpecialRolesLimitReached.Error())
+			return nil, vmcommon.UserError
+		}
 		esdtRole.Roles = append(esdtRole.Roles, roles...)
 		token.SpecialRoles = append(token.SpecialRoles, esdtRole)
 	} else {
@@ -2114,9 +2126,11 @@ func (e *esdt) sendAllTransferRoleAddresses(args *vmcommon.ContractCallInput) vm
 
 func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []byte) ([][]byte, vmcommon.ReturnCode) {
 	creatorAddresses := make([][]byte, 0)
+	newRoles := make([]*ESDTRoles, 0, len(token.SpecialRoles))
 	for _, esdtRole := range token.SpecialRoles {
 		index := getRoleIndex(esdtRole, []byte(core.ESDTRoleNFTCreate))
 		if index < 0 {
+			newRoles = append(newRoles, esdtRole)
 			continue
 		}
 
@@ -2129,10 +2143,17 @@ func (e *esdt) deleteNFTCreateRole(token *ESDTDataV2, currentNFTCreateOwner []by
 		esdtRole.Roles[len(esdtRole.Roles)-1] = nil
 		esdtRole.Roles = esdtRole.Roles[:len(esdtRole.Roles)-1]
 
+		if len(esdtRole.Roles) > 0 || !e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			newRoles = append(newRoles, esdtRole)
+		}
+
 		creatorAddresses = append(creatorAddresses, esdtRole.Address)
 	}
 
 	if len(creatorAddresses) > 0 {
+		if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+			token.SpecialRoles = newRoles
+		}
 		return creatorAddresses, vmcommon.Ok
 	}
 	e.eei.AddReturnMessage("no address is holding the NFT create role")
@@ -2184,6 +2205,10 @@ func (e *esdt) transferNFTCreateRole(args *vmcommon.ContractCallInput) vmcommon.
 
 	nextNFTCreateOwner := args.Arguments[2]
 	esdtRole, isNew := getRolesForAddress(token, nextNFTCreateOwner)
+	if isNew && e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && len(token.SpecialRoles) >= MaxSpecialRolesAddressesPerToken {
+		e.eei.AddReturnMessage(vm.ErrMaxSpecialRolesLimitReached.Error())
+		return vmcommon.UserError
+	}
 	esdtRole.Roles = append(esdtRole.Roles, []byte(core.ESDTRoleNFTCreate))
 	if isNew {
 		token.SpecialRoles = append(token.SpecialRoles, esdtRole)
@@ -2256,7 +2281,26 @@ func (e *esdt) updateTokenID(args *vmcommon.ContractCallInput) vmcommon.ReturnCo
 	}
 
 	tokenID := args.Arguments[0]
-	if bytes.Equal(token.TokenType, []byte(core.NonFungibleESDT)) {
+	isNonFungible := bytes.Equal(token.TokenType, []byte(core.NonFungibleESDT))
+
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixCorrectSmallIntAndGasLimitsFlag) {
+		if !isNonFungible {
+			e.eei.AddReturnMessage("token was already updated or not non-fungible")
+			return vmcommon.UserError
+		}
+
+		token.TokenType = []byte(core.NonFungibleESDTv2)
+		err := e.saveToken(tokenID, token)
+		if err != nil {
+			e.eei.AddReturnMessage(err.Error())
+			return vmcommon.UserError
+		}
+
+		e.sendTokenTypeToSystemAccounts(args.CallerAddr, args.Arguments[0], token)
+		return vmcommon.Ok
+	}
+
+	if isNonFungible {
 		token.TokenType = []byte(core.NonFungibleESDTv2)
 		err := e.saveToken(tokenID, token)
 		if err != nil {
@@ -2265,7 +2309,6 @@ func (e *esdt) updateTokenID(args *vmcommon.ContractCallInput) vmcommon.ReturnCo
 		}
 	}
 
-	// TODO allow this to be called only once
 	e.sendTokenTypeToSystemAccounts(args.CallerAddr, args.Arguments[0], token)
 
 	return vmcommon.Ok
@@ -2305,14 +2348,10 @@ func (e *esdt) createDynamicToken(args *vmcommon.ContractCallInput) ([]byte, *ES
 			return nil, nil, vmcommon.UserError
 		}
 
-		numOfDecimals = uint32(big.NewInt(0).SetBytes(args.Arguments[3]).Uint64())
-		if numOfDecimals < minNumberOfDecimals || numOfDecimals > maxNumberOfDecimals {
-			e.eei.AddReturnMessage(fmt.Errorf("%w, minimum: %d, maximum: %d, provided: %d",
-				vm.ErrInvalidNumberOfDecimals,
-				minNumberOfDecimals,
-				maxNumberOfDecimals,
-				numOfDecimals,
-			).Error())
+		var err error
+		numOfDecimals, err = e.getNumOfDecimals(args.Arguments[3])
+		if err != nil {
+			e.eei.AddReturnMessage(err.Error())
 			return nil, nil, vmcommon.UserError
 		}
 	}
@@ -2502,10 +2541,24 @@ func (e *esdt) getAllAddressesAndRoles(args *vmcommon.ContractCallInput) vmcommo
 		return vmcommon.UserError
 	}
 
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) {
+		err := e.eei.UseGas(e.gasCost.MetaChainSystemSCsCost.ESDTOperations)
+		if err != nil {
+			e.eei.AddReturnMessage(err.Error())
+			return vmcommon.OutOfGas
+		}
+	}
+
 	token, err := e.getExistingToken(args.Arguments[0])
 	if err != nil {
 		e.eei.AddReturnMessage(err.Error())
 		return vmcommon.UserError
+	}
+
+	err = useExtraGasForCount(e.eei, e.enableEpochsHandler, uint64(len(token.SpecialRoles)), MaxFreeSpecialRoles, e.gasCost.MetaChainSystemSCsCost.GetActiveFund)
+	if err != nil {
+		e.eei.AddReturnMessage(err.Error())
+		return vmcommon.OutOfGas
 	}
 
 	for _, esdtRole := range token.SpecialRoles {
@@ -2667,6 +2720,9 @@ func (e *esdt) SetNewGasCost(gasCost vm.GasCost) {
 func (e *esdt) isAddressValid(addressBytes []byte) bool {
 	isLengthOk := len(addressBytes) == e.addressPubKeyConverter.Len()
 	if !isLengthOk {
+		return false
+	}
+	if e.enableEpochsHandler.IsFlagEnabled(common.FixSystemSCsResourceLimitsFlag) && core.IsSystemAccountAddress(addressBytes) {
 		return false
 	}
 

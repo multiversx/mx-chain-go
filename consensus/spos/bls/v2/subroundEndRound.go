@@ -155,13 +155,17 @@ func (sr *subroundEndRound) receivedInvalidSignersInfo(_ context.Context, cnsDta
 		return false
 	}
 
-	invalidSignersPubKeys, err := sr.verifyInvalidSigners(cnsDta.BlockHeaderHash, cnsDta.InvalidSigners)
+	invalidSignersPubKeys, err := sr.verifyInvalidSigners(messageSender, cnsDta.BlockHeaderHash, cnsDta.InvalidSigners)
 	if err != nil {
 		log.Trace("receivedInvalidSignersInfo.verifyInvalidSigners", "error", err.Error())
 
 		if errors.Is(err, ErrValidSignatureFromInvalidSigner) {
 			originatorPeer := core.PeerID(cnsDta.OriginatorPid)
 			sr.applyBlacklistOnNode(originatorPeer)
+		}
+
+		if errors.Is(err, ErrSelfReportedInvalidSigner) || errors.Is(err, ErrDuplicatedInvalidSigner) {
+			sr.penalizeInvalidSignersSender(messageSender, core.PeerID(cnsDta.OriginatorPid))
 		}
 
 		return false
@@ -171,14 +175,7 @@ func (sr *subroundEndRound) receivedInvalidSignersInfo(_ context.Context, cnsDta
 
 	// if no invalid signers confirmed, blacklist consensus message sender
 	if len(invalidSignersPubKeys) == 0 {
-		sr.PeerHonestyHandler().ChangeScore(
-			messageSender,
-			spos.GetConsensusTopicID(sr.ShardCoordinator()),
-			spos.ValidatorPeerHonestyDecreaseFactor,
-		)
-
-		originatorPeer := core.PeerID(cnsDta.OriginatorPid)
-		sr.applyBlacklistOnNode(originatorPeer)
+		sr.penalizeInvalidSignersSender(messageSender, core.PeerID(cnsDta.OriginatorPid))
 
 		return false
 	}
@@ -194,7 +191,18 @@ func (sr *subroundEndRound) receivedInvalidSignersInfo(_ context.Context, cnsDta
 	return true
 }
 
+func (sr *subroundEndRound) penalizeInvalidSignersSender(messageSender string, originatorPeer core.PeerID) {
+	sr.PeerHonestyHandler().ChangeScore(
+		messageSender,
+		spos.GetConsensusTopicID(sr.ShardCoordinator()),
+		spos.ValidatorPeerHonestyDecreaseFactor,
+	)
+
+	sr.applyBlacklistOnNode(originatorPeer)
+}
+
 func (sr *subroundEndRound) verifyInvalidSigners(
+	sender string,
 	headerHash []byte,
 	invalidSigners []byte,
 ) ([]string, error) {
@@ -207,16 +215,42 @@ func (sr *subroundEndRound) verifyInvalidSigners(
 		return nil, ErrTooManyInvalidSigners
 	}
 
-	pubKeys := make([]string, 0, len(messages))
+	cnsMsgs := make([]*consensus.Message, 0, len(messages))
+	checkedPubKeys := make(map[string]struct{}, len(messages))
 	for _, msg := range messages {
-		pubKey, errVerify := sr.verifyInvalidSigner(headerHash, msg)
+		cnsMsg, errCheck := sr.checkInvalidSignerMessage(headerHash, msg)
+		if errCheck != nil {
+			return nil, errCheck
+		}
+
+		pubKey := string(cnsMsg.PubKey)
+		if pubKey == sender {
+			return nil, ErrSelfReportedInvalidSigner
+		}
+		_, isDuplicated := checkedPubKeys[pubKey]
+		if isDuplicated {
+			return nil, ErrDuplicatedInvalidSigner
+		}
+		checkedPubKeys[pubKey] = struct{}{}
+
+		cnsMsgs = append(cnsMsgs, cnsMsg)
+	}
+
+	invalidSignersCache := sr.InvalidSignersCache()
+	pubKeys := make([]string, 0, len(messages))
+	for i, msg := range messages {
+		pubKey := string(cnsMsgs[i].PubKey)
+		if invalidSignersCache.IsKnownInvalidSigner(headerHash, pubKey) {
+			pubKeys = append(pubKeys, pubKey)
+			continue
+		}
+
+		errVerify := sr.verifyInvalidSignerSignatures(msg, cnsMsgs[i])
 		if errVerify != nil {
 			return nil, errVerify
 		}
 
-		if len(pubKey) > 0 {
-			pubKeys = append(pubKeys, pubKey)
-		}
+		pubKeys = append(pubKeys, pubKey)
 	}
 
 	return pubKeys, nil
@@ -244,45 +278,52 @@ func (sr *subroundEndRound) isTimestampWithinBounds(timeStampSec int64, numRound
 	return true
 }
 
-func (sr *subroundEndRound) verifyInvalidSigner(
+func (sr *subroundEndRound) checkInvalidSignerMessage(
 	headerHash []byte,
 	msg p2p.MessageP2P,
-) (string, error) {
+) (*consensus.Message, error) {
 	if !sr.isTimestampWithinBounds(msg.Timestamp(), spos.NumRoundsInvalidSignersPropagation) {
-		return "", ErrOutOfBoundsInvalidSignersMessage
+		return nil, ErrOutOfBoundsInvalidSignersMessage
 	}
 
 	cnsMsg := &consensus.Message{}
 	err := sr.Marshalizer().Unmarshal(cnsMsg, msg.Data())
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	msgType := consensus.MessageType(cnsMsg.MsgType)
 	if !sr.MessagesHandler().IsMessageWithSignature(msgType) {
-		return "", spos.ErrInvalidMessageType
+		return nil, spos.ErrInvalidMessageType
 	}
 
 	if !sr.isRoundWithinBounds(cnsMsg.RoundIndex, spos.NumRoundsInvalidSignersPropagation) {
-		return "", ErrOutOfBoundsInvalidSignersMessage
+		return nil, ErrOutOfBoundsInvalidSignersMessage
 	}
 
 	if !bytes.Equal(headerHash, cnsMsg.BlockHeaderHash) {
-		return "", ErrHeaderHashMismatch
+		return nil, ErrHeaderHashMismatch
 	}
 
 	if !sr.IsNodeInConsensusGroup(string(cnsMsg.PubKey)) {
-		return "", ErrSignerNotInConsensusGroup
+		return nil, ErrSignerNotInConsensusGroup
 	}
 
-	err = sr.MessageSigningHandler().Verify(msg)
+	return cnsMsg, nil
+}
+
+func (sr *subroundEndRound) verifyInvalidSignerSignatures(
+	msg p2p.MessageP2P,
+	cnsMsg *consensus.Message,
+) error {
+	err := sr.MessageSigningHandler().Verify(msg)
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	err = sr.PeerSignatureHandler().VerifyPeerSignature(cnsMsg.PubKey, msg.Peer(), cnsMsg.Signature)
 	if err != nil {
-		return "", ErrPublicKeyMismatch
+		return ErrPublicKeyMismatch
 	}
 
 	err = sr.SigningHandler().VerifySingleSignature(cnsMsg.PubKey, cnsMsg.BlockHeaderHash, cnsMsg.SignatureShare)
@@ -294,10 +335,10 @@ func (sr *subroundEndRound) verifyInvalidSigner(
 		)
 		sr.applyBlacklistOnNode(msg.Peer())
 
-		return string(cnsMsg.PubKey), nil
+		return nil
 	}
 
-	return "", ErrValidSignatureFromInvalidSigner
+	return ErrValidSignatureFromInvalidSigner
 }
 
 func (sr *subroundEndRound) applyBlacklistOnNode(peer core.PeerID) {

@@ -346,7 +346,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateShardHeaderInterceptor
 
 	// wire up to topics: shardBlocks_0_META, shardBlocks_1_META ...
 	for idx := uint32(0); idx < numShards; idx++ {
-		identifierHeader := factory.ShardBlocksTopic + tmpSC.CommunicationIdentifier(idx)
+		identifierHeader := factory.GossipTopics().ShardHeaders.To(tmpSC, idx)
 		if ficf.checkIfInterceptorExists(identifierHeader) {
 			continue
 		}
@@ -415,7 +415,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateUnsignedTxsInterceptor
 	interceptorsSlice := make([]process.Interceptor, numShards+1)
 
 	for idx := uint32(0); idx < numShards; idx++ {
-		identifierScr := factory.UnsignedTransactionTopic + shardC.CommunicationIdentifier(idx)
+		identifierScr := factory.GossipTopics().UnsignedTransactions.To(shardC, idx)
 		if ficf.checkIfInterceptorExists(identifierScr) {
 			continue
 		}
@@ -430,7 +430,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateUnsignedTxsInterceptor
 		interceptorsSlice[int(idx)] = interceptor
 	}
 
-	identifierScr := factory.UnsignedTransactionTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierScr := factory.GossipTopics().UnsignedTransactions.To(shardC, core.MetachainShardId)
 	if !ficf.checkIfInterceptorExists(identifierScr) {
 		isCrossShard := core.MetachainShardId != ficf.shardCoordinator.SelfId()
 		interceptor, err := ficf.createOneUnsignedTxInterceptor(identifierScr, isCrossShard)
@@ -452,7 +452,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateTrieNodesInterceptors(
 	trieInterceptors := make([]process.Interceptor, 0)
 
 	for i := uint32(0); i < numShards; i++ {
-		identifierTrieNodes := factory.AccountTrieNodesTopic + core.CommunicationIdentifierBetweenShards(i, core.MetachainShardId)
+		identifierTrieNodes := factory.GossipTopics().ShardAccountTrie.Between(i, core.MetachainShardId)
 		if ficf.checkIfInterceptorExists(identifierTrieNodes) {
 			continue
 		}
@@ -466,7 +466,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateTrieNodesInterceptors(
 		trieInterceptors = append(trieInterceptors, interceptor)
 	}
 
-	identifierTrieNodes := factory.ValidatorTrieNodesTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.MetachainShardId)
+	identifierTrieNodes := factory.GossipTopics().MetaValidatorTrie
 	if !ficf.checkIfInterceptorExists(identifierTrieNodes) {
 		interceptor, err := ficf.createOneTrieNodesInterceptor(identifierTrieNodes)
 		if err != nil {
@@ -477,7 +477,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateTrieNodesInterceptors(
 		trieInterceptors = append(trieInterceptors, interceptor)
 	}
 
-	identifierTrieNodes = factory.AccountTrieNodesTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.MetachainShardId)
+	identifierTrieNodes = factory.GossipTopics().MetaAccountTrie
 	if !ficf.checkIfInterceptorExists(identifierTrieNodes) {
 		interceptor, err := ficf.createOneTrieNodesInterceptor(identifierTrieNodes)
 		if err != nil {
@@ -536,7 +536,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateTxInterceptors() error
 	interceptorSlice := make([]process.Interceptor, numShards)
 
 	for idx := uint32(0); idx < numShards; idx++ {
-		identifierTx := factory.TransactionTopic + shardC.CommunicationIdentifier(idx)
+		identifierTx := factory.GossipTopics().Transactions.To(shardC, idx)
 		if ficf.checkIfInterceptorExists(identifierTx) {
 			continue
 		}
@@ -552,7 +552,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateTxInterceptors() error
 	}
 
 	// tx interceptor for metachain topic
-	identifierTx := factory.TransactionTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierTx := factory.GossipTopics().Transactions.To(shardC, core.MetachainShardId)
 	if !ficf.checkIfInterceptorExists(identifierTx) {
 		isCrossShard := core.MetachainShardId != ficf.shardCoordinator.SelfId()
 		interceptor, err := ficf.createOneTxInterceptor(identifierTx, isCrossShard)
@@ -758,7 +758,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateMiniBlocksInterceptors
 	interceptorsSlice := make([]process.Interceptor, numShards+1)
 
 	for idx := uint32(0); idx < numShards; idx++ {
-		identifierMiniBlocks := factory.MiniBlocksTopic + shardC.CommunicationIdentifier(idx)
+		identifierMiniBlocks := factory.GossipTopics().MiniBlocks.To(shardC, idx)
 		if ficf.checkIfInterceptorExists(identifierMiniBlocks) {
 			continue
 		}
@@ -772,7 +772,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateMiniBlocksInterceptors
 		interceptorsSlice[int(idx)] = interceptor
 	}
 
-	identifierMiniBlocks := factory.MiniBlocksTopic + shardC.CommunicationIdentifier(core.MetachainShardId)
+	identifierMiniBlocks := factory.GossipTopics().MiniBlocks.To(shardC, core.MetachainShardId)
 	if !ficf.checkIfInterceptorExists(identifierMiniBlocks) {
 		interceptor, err := ficf.createOneMiniBlocksInterceptor(identifierMiniBlocks)
 		if err != nil {
@@ -831,7 +831,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) createOneMiniBlocksInterceptor
 }
 
 func (ficf *fullSyncInterceptorsContainerFactory) generateMetachainHeaderInterceptors() error {
-	identifierHdr := factory.MetachainBlocksTopic
+	identifierHdr := factory.GossipTopics().MetachainBlocks
 	if ficf.checkIfInterceptorExists(identifierHdr) {
 		return nil
 	}
@@ -940,7 +940,7 @@ func (ficf *fullSyncInterceptorsContainerFactory) generateRewardTxInterceptors()
 	interceptorSlice := make([]process.Interceptor, numShards)
 
 	for idx := uint32(0); idx < numShards; idx++ {
-		identifierScr := factory.RewardsTransactionTopic + tmpSC.CommunicationIdentifier(idx)
+		identifierScr := factory.GossipTopics().Rewards.To(tmpSC, idx)
 		if ficf.checkIfInterceptorExists(identifierScr) {
 			return nil
 		}

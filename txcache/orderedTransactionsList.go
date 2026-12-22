@@ -27,29 +27,6 @@ func (otl *orderedTransactionsList) removeAt(index int) *WrappedTransaction {
 	return tx
 }
 
-// removeAfterNonce removes all transactions with nonce >= givenNonce
-func (otl *orderedTransactionsList) removeAfterNonce(givenNonce uint64) []*WrappedTransaction {
-	cutoffIndex := -1
-	for i, tx := range otl.items {
-		if tx.Tx.GetNonce() >= givenNonce {
-			cutoffIndex = i
-			break
-		}
-	}
-
-	if cutoffIndex == -1 {
-		return nil
-	}
-
-	removed := make([]*WrappedTransaction, 0, len(otl.items)-cutoffIndex)
-	for i := cutoffIndex; i < len(otl.items); i++ {
-		removed = append(removed, otl.items[i])
-		otl.items[i] = nil // Help GC
-	}
-	otl.items = otl.items[:cutoffIndex]
-	return removed
-}
-
 // removeBeforeNonce removes all transactions with nonce <= targetNonce
 // Returns the removed transactions
 func (otl *orderedTransactionsList) removeBeforeNonce(targetNonce uint64) []*WrappedTransaction {

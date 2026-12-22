@@ -456,6 +456,24 @@ func TestCreateApiResolver_createScQueryElement(t *testing.T) {
 		require.Nil(t, scQueryService)
 		require.Nil(t, storageManager)
 	})
+	t.Run("should not use the live state accesses collector", func(t *testing.T) {
+		t.Parallel()
+
+		args := createMockSCQueryElementArgs()
+		// fail after the accounts adapter was created
+		args.GeneralConfig.SmartContractDataPool = config.CacheConfig{
+			Type:        "LRU",
+			SizeInBytes: 1,
+		}
+		stateComponents := args.StateComponents.(*mock.StateComponentsHolderStub)
+		stateComponents.StateAccessesCollectorCalled = func() state.StateAccessesCollector {
+			require.Fail(t, "the live state accesses collector should not be used by the SC query accounts")
+			return stateDisabled.NewDisabledStateAccessesCollector()
+		}
+
+		_, _, err := api.CreateScQueryElement(args)
+		require.True(t, strings.Contains(strings.ToLower(err.Error()), "lru"))
+	})
 	t.Run("metachain - NewVMContainerFactory fails", func(t *testing.T) {
 		t.Parallel()
 

@@ -118,6 +118,40 @@ func (trs *topicRequestSender) SendOnRequestTopicIncludingMainPeers(rd *dataRetr
 	return trs.sendOnRequestTopic(rd, originalHashes, true)
 }
 
+// SendOnRequestTopicToPeer sends the request only to the given peer, on whichever network it is connected
+func (trs *topicRequestSender) SendOnRequestTopicToPeer(rd *dataRetriever.RequestData, originalHashes [][]byte, peer core.PeerID) error {
+	buff, err := trs.marshaller.Marshal(rd)
+	if err != nil {
+		return err
+	}
+
+	messenger, isConnected := trs.messengerConnectedTo(peer)
+	if !isConnected {
+		return fmt.Errorf("%w, topic: %s, peer %s is not connected", dataRetriever.ErrSendRequest, trs.topicName, peer.Pretty())
+	}
+
+	trs.peersRatingHandler.DecreaseRating(peer)
+	err = trs.sendToConnectedPeer(trs.topicName+core.TopicRequestSuffix, buff, peer, messenger)
+	if err != nil {
+		return err
+	}
+
+	trs.callDebugHandler(originalHashes, 1, 0)
+
+	return nil
+}
+
+func (trs *topicRequestSender) messengerConnectedTo(peer core.PeerID) (p2p.MessageHandler, bool) {
+	if trs.mainMessenger.IsConnected(peer) {
+		return trs.mainMessenger, true
+	}
+	if trs.fullArchiveMessenger.IsConnected(peer) {
+		return trs.fullArchiveMessenger, true
+	}
+
+	return nil, false
+}
+
 func (trs *topicRequestSender) sendOnRequestTopic(rd *dataRetriever.RequestData, originalHashes [][]byte, includeMainPeers bool) error {
 	buff, err := trs.marshaller.Marshal(rd)
 	if err != nil {

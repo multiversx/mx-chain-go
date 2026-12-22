@@ -64,14 +64,7 @@ func (hg *hardforkGroup) triggerHandler(c *gin.Context) {
 	var hr = HardforkRequest{}
 	err := c.ShouldBindJSON(&hr)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrValidation.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
 	}
 

@@ -23,6 +23,16 @@ func (adb *AccountsDB) GetAccount(address []byte) (vmcommon.AccountHandler, erro
 	return adb.getAccount(address, adb.getMainTrie())
 }
 
+// GetDataTrieFromHolder -
+func (adb *AccountsDB) GetDataTrieFromHolder(address []byte) common.Trie {
+	return adb.dataTries.Get(address)
+}
+
+// GetAllDataTriesFromHolder -
+func (adb *AccountsDB) GetAllDataTriesFromHolder() []common.Trie {
+	return adb.dataTries.GetAll()
+}
+
 // GetObsoleteHashes -
 func (adb *AccountsDB) GetObsoleteHashes() map[string][][]byte {
 	return adb.obsoleteDataTrieHashes

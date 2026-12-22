@@ -3,6 +3,7 @@ package logs
 import (
 	"bytes"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -12,6 +13,12 @@ import (
 )
 
 const disconnectMessage = -1
+
+const (
+	profileReadTimeout = 5 * time.Second
+	logWriteTimeout    = 5 * time.Second
+	maxLogMessageSize  = 16 * 1024
+)
 
 type logSender struct {
 	marshalizer marshal.Marshalizer
@@ -91,7 +98,18 @@ func (ls *logSender) StartSendingBlocking() {
 }
 
 func (ls *logSender) waitForProfile() error {
+	ls.conn.SetReadLimit(maxLogMessageSize)
+	err := ls.conn.SetReadDeadline(time.Now().Add(profileReadTimeout))
+	if err != nil {
+		return err
+	}
+
 	_, message, err := ls.conn.ReadMessage()
+	if err != nil {
+		return err
+	}
+	// Established log viewers may remain connected without sending more messages.
+	err = ls.conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		return err
 	}
@@ -151,7 +169,13 @@ func (ls *logSender) sendMessage() (shouldStop bool) {
 		return true
 	}
 
-	err := ls.conn.WriteMessage(websocket.TextMessage, data)
+	err := ls.conn.SetWriteDeadline(time.Now().Add(logWriteTimeout))
+	if err != nil {
+		ls.log.Error("cannot set web socket write deadline", "error", err.Error())
+		return true
+	}
+
+	err = ls.conn.WriteMessage(websocket.TextMessage, data)
 	if err != nil {
 		isConnectionClosed := strings.Contains(err.Error(), "websocket: close sent")
 		if !isConnectionClosed {

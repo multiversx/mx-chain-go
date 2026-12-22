@@ -179,8 +179,9 @@ func Test_AddTx_AppliesSizeConstraintsPerSenderForNumTransactions(t *testing.T) 
 		)
 		require.Nil(t, err)
 
+		// same nonce as the tracked "tx-alice-4", but not proposed: evicted by the per-sender cap
 		cache.AddTx(createTx([]byte("tx-alice-3"), "alice", 3).withGasLimit(1500000))
-		require.Equal(t, []string{"tx-alice-1", "tx-alice-2", "tx-alice-3", "tx-alice-4"}, cache.getHashesForSender("alice"))
+		require.Equal(t, []string{"tx-alice-1", "tx-alice-2", "tx-alice-4"}, cache.getHashesForSender("alice"))
 		require.True(t, cache.areInternalMapsConsistent())
 
 		err = cache.OnExecutedBlock(
@@ -193,7 +194,7 @@ func Test_AddTx_AppliesSizeConstraintsPerSenderForNumTransactions(t *testing.T) 
 		require.Nil(t, err)
 
 		cache.AddTx(createTx([]byte("tx-alice-5"), "alice", 3).withGasLimit(1500000))
-		require.Equal(t, []string{"tx-alice-1", "tx-alice-2", "tx-alice-3"}, cache.getHashesForSender("alice"))
+		require.Equal(t, []string{"tx-alice-1", "tx-alice-2", "tx-alice-4"}, cache.getHashesForSender("alice"))
 		require.True(t, cache.areInternalMapsConsistent())
 	})
 }
@@ -625,22 +626,8 @@ func TestTxCache_NoCriticalInconsistency_WhenConcurrentAdditionsAndRemovals(t *t
 		}
 
 		wg.Wait()
-		// In this case, there is the slight chance that:
-		// go A: add to map by hash
-		// go B: won't add in map by hash, already there
-		// go A: add to map by sender
-		// go A: remove from map by hash
-		// go A: remove from map by sender and delete empty sender
-		// go B: add to map by sender
-		// go B: can't remove from map by hash, not found
-		// go B: won't remove from map by sender (sender unknown)
-
-		// Therefore, the number of senders could be 0 or 1
 		require.Equal(t, 0, cache.txByHash.backingMap.Count())
-		expectedCountConsistent := 0
-		expectedCountSlightlyInconsistent := 1
-		actualCount := int(cache.txListBySender.backingMap.Count())
-		require.True(t, actualCount == expectedCountConsistent || actualCount == expectedCountSlightlyInconsistent)
+		require.Zero(t, cache.txListBySender.backingMap.Count())
 
 		// A further addition works:
 		cache.AddTx(createTx([]byte("alice-x"), "alice", 42))

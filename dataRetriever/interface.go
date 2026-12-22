@@ -95,6 +95,7 @@ type ResolversContainerFactory interface {
 type TopicRequestSender interface {
 	SendOnRequestTopic(rd *RequestData, originalHashes [][]byte) error
 	SendOnRequestTopicIncludingMainPeers(rd *RequestData, originalHashes [][]byte) error
+	SendOnRequestTopicToPeer(rd *RequestData, originalHashes [][]byte, peer core.PeerID) error
 	SetNumPeersToQuery(intra int, cross int)
 	NumPeersToQuery() (int, int)
 	RequestTopic() string
@@ -245,7 +246,7 @@ type TransactionCacher interface {
 type ValidatorInfoCacher interface {
 	Clean()
 	GetValidatorInfo(validatorInfoHash []byte) (*state.ShardValidatorInfo, error)
-	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo)
+	AddValidatorInfo(validatorInfoHash []byte, validatorInfo *state.ShardValidatorInfo, epoch uint32)
 	IsInterfaceNil() bool
 }
 

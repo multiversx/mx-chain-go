@@ -952,6 +952,13 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.FixEpochChangeProposedCurrentEpochEnableEpoch,
 			activationEpochName: "FixEpochChangeProposedCurrentEpochEnableEpoch",
 		},
+		common.FixDataTrieLeafValidationFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixDataTrieLeafValidationEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixDataTrieLeafValidationEnableEpoch,
+			activationEpochName: "FixDataTrieLeafValidationEnableEpoch",
+		},
 		// TODO: move it to activation round
 		common.CheckBuiltInCallOnTransferValueAndFailExecutionFlag: {
 			isActiveInEpoch: func(epoch uint32) bool {
@@ -1030,7 +1037,64 @@ func (handler *enableEpochsHandler) createAllFlagsMap() {
 			activationEpoch:     handler.enableEpochsConfig.AttributeExtraGasUsageEnableEpoch,
 			activationEpochName: "AttributeExtraGasUsageEnableEpoch",
 		},
+		common.RequireDelegationOwnerFundsFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.RequireDelegationOwnerFundsEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.RequireDelegationOwnerFundsEnableEpoch,
+			activationEpochName: "RequireDelegationOwnerFundsEnableEpoch",
+		},
+		common.FixCorrectSmallIntAndGasLimitsFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixCorrectSmallIntAndGasLimitsEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixCorrectSmallIntAndGasLimitsEnableEpoch,
+			activationEpochName: "FixCorrectSmallIntAndGasLimitsEnableEpoch",
+		},
+		common.OutputRollbackOnDestContextFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.OutputRollbackOnDestContextEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.OutputRollbackOnDestContextEnableEpoch,
+			activationEpochName: "OutputRollbackOnDestContextEnableEpoch",
+		},
+		common.VMHardeningV1Flag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.VMHardeningV1EnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.VMHardeningV1EnableEpoch,
+			activationEpochName: "VMHardeningV1EnableEpoch",
+		},
+		common.FixSystemSCsResourceLimitsFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixSystemSCsResourceLimitsEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixSystemSCsResourceLimitsEnableEpoch,
+			activationEpochName: "FixSystemSCsResourceLimitsEnableEpoch",
+		},
+		common.KeepReturnDataOnAsyncTransferCallbackFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.KeepReturnDataOnAsyncTransferCallbackEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.KeepReturnDataOnAsyncTransferCallbackEnableEpoch,
+			activationEpochName: "KeepReturnDataOnAsyncTransferCallbackEnableEpoch",
+		},
+		common.FixAsyncCallbackReturnDataFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.FixAsyncCallbackReturnDataEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.FixAsyncCallbackReturnDataEnableEpoch,
+			activationEpochName: "FixAsyncCallbackReturnDataEnableEpoch",
+		},
+		common.RelayedTransactionsV3FixChecksFlag: {
+			isActiveInEpoch: func(epoch uint32) bool {
+				return epoch >= handler.enableEpochsConfig.RelayedTransactionsV3FixChecksEnableEpoch
+			},
+			activationEpoch:     handler.enableEpochsConfig.RelayedTransactionsV3FixChecksEnableEpoch,
+			activationEpochName: "RelayedTransactionsV3FixChecksEnableEpoch",
+		},
 	}
+	handler.allFlagsDefined[common.FixRawHooksCopyGasLimitsFlag] = handler.allFlagsDefined[common.VMHardeningV1Flag]
 }
 
 // EpochConfirmed is called whenever a new epoch is confirmed

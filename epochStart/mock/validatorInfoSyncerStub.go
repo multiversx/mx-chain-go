@@ -8,7 +8,7 @@ import (
 // ValidatorInfoSyncerStub -
 type ValidatorInfoSyncerStub struct {
 	SyncMiniBlocksCalled     func(header data.HeaderHandler) ([][]byte, data.BodyHandler, error)
-	SyncValidatorsInfoCalled func(body data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
+	SyncValidatorsInfoCalled func(candidateHash string, body data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error)
 }
 
 // SyncMiniBlocks -
@@ -20,12 +20,18 @@ func (vip *ValidatorInfoSyncerStub) SyncMiniBlocks(header data.HeaderHandler) ([
 }
 
 // SyncValidatorsInfo -
-func (vip *ValidatorInfoSyncerStub) SyncValidatorsInfo(body data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
+func (vip *ValidatorInfoSyncerStub) SyncValidatorsInfo(candidateHash string, body data.BodyHandler) ([][]byte, map[string]*state.ShardValidatorInfo, error) {
 	if vip.SyncValidatorsInfoCalled != nil {
-		return vip.SyncValidatorsInfoCalled(body)
+		return vip.SyncValidatorsInfoCalled(candidateHash, body)
 	}
 	return nil, nil, nil
 }
+
+// RetainValidatorsInfoForCandidates -
+func (vip *ValidatorInfoSyncerStub) RetainValidatorsInfoForCandidates(_ map[string]struct{}) {}
+
+// HasRetainedValidatorInfo -
+func (vip *ValidatorInfoSyncerStub) HasRetainedValidatorInfo(_ string) bool { return false }
 
 // IsInterfaceNil -
 func (vip *ValidatorInfoSyncerStub) IsInterfaceNil() bool {

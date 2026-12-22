@@ -118,14 +118,15 @@ func NewEpochStartMetaSyncer(args ArgsNewEpochStartMetaSyncer) (*epochStartMetaS
 		return nil, err
 	}
 
-	interceptedDataVerifier, err := e.interceptedDataVerifierFactory.Create(factory.MetachainBlocksTopic)
+	topics := factory.GossipTopics()
+	interceptedDataVerifier, err := e.interceptedDataVerifierFactory.Create(topics.MetachainBlocks)
 	if err != nil {
 		return nil, err
 	}
 
 	e.singleDataInterceptor, err = interceptors.NewSingleDataInterceptor(
 		interceptors.ArgSingleDataInterceptor{
-			Topic:                   factory.MetachainBlocksTopic,
+			Topic:                   topics.MetachainBlocks,
 			DataFactory:             interceptedMetaHdrDataFactory,
 			Processor:               args.MetaBlockProcessor,
 			Throttler:               disabled.NewThrottler(),
@@ -151,7 +152,7 @@ func NewEpochStartMetaSyncer(args ArgsNewEpochStartMetaSyncer) (*epochStartMetaS
 		return nil, err
 	}
 
-	proofsTopic := common.EquivalentProofsTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.AllShardId)
+	proofsTopic := topics.MetaProofsToAll.Between(core.MetachainShardId, core.AllShardId)
 	e.proofsInterceptor, err = interceptors.NewSingleDataInterceptor(
 		interceptors.ArgSingleDataInterceptor{
 			Topic:                   proofsTopic,
@@ -195,12 +196,13 @@ func (e *epochStartMetaSyncer) SyncEpochStartMeta(timeToWait time.Duration) (dat
 }
 
 func (e *epochStartMetaSyncer) resetTopicsAndInterceptors() {
-	err := e.messenger.UnregisterMessageProcessor(factory.MetachainBlocksTopic, common.EpochStartInterceptorsIdentifier)
+	topics := factory.GossipTopics()
+	err := e.messenger.UnregisterMessageProcessor(topics.MetachainBlocks, common.EpochStartInterceptorsIdentifier)
 	if err != nil {
 		log.Trace("error unregistering message processors", "error", err)
 	}
 
-	proofsTopic := common.EquivalentProofsTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.AllShardId)
+	proofsTopic := topics.MetaProofsToAll.Between(core.MetachainShardId, core.AllShardId)
 	err = e.messenger.UnregisterMessageProcessor(proofsTopic, common.EpochStartInterceptorsIdentifier)
 	if err != nil {
 		log.Trace("error unregistering message processors", "error", err)
@@ -208,13 +210,14 @@ func (e *epochStartMetaSyncer) resetTopicsAndInterceptors() {
 }
 
 func (e *epochStartMetaSyncer) initTopicForEpochStartMetaBlockInterceptor() error {
-	err := e.messenger.CreateTopic(factory.MetachainBlocksTopic, true)
+	topics := factory.GossipTopics()
+	err := e.messenger.CreateTopic(topics.MetachainBlocks, true)
 	if err != nil {
 		log.Warn("error messenger create topic", "error", err)
 		return err
 	}
 
-	proofsTopic := common.EquivalentProofsTopic + core.CommunicationIdentifierBetweenShards(core.MetachainShardId, core.AllShardId)
+	proofsTopic := topics.MetaProofsToAll.Between(core.MetachainShardId, core.AllShardId)
 	err = e.messenger.CreateTopic(proofsTopic, true)
 	if err != nil {
 		log.Warn("error messenger create topic", "topic", proofsTopic, "error", err)
@@ -222,7 +225,7 @@ func (e *epochStartMetaSyncer) initTopicForEpochStartMetaBlockInterceptor() erro
 	}
 
 	e.resetTopicsAndInterceptors()
-	err = e.messenger.RegisterMessageProcessor(factory.MetachainBlocksTopic, common.EpochStartInterceptorsIdentifier, e.singleDataInterceptor)
+	err = e.messenger.RegisterMessageProcessor(topics.MetachainBlocks, common.EpochStartInterceptorsIdentifier, e.singleDataInterceptor)
 	if err != nil {
 		return err
 	}

@@ -87,6 +87,7 @@ func (cache *TxCache) RemoveSweepableTxs(accountsProvider common.AccountNoncePro
 		targetNonce := accountNonce - 1
 
 		evicted = append(evicted, sender.removeSweepableTransactionsReturnHashes(targetNonce, cache.tracker)...)
+		cache.txListBySender.removeSenderIfEmpty(sender)
 	}
 
 	if len(evicted) > 0 {
@@ -139,51 +140,26 @@ func shuffleSendersAddresses(senders []string, randomness uint64) {
 }
 
 func (listForSender *txListForSender) removeSweepableTransactionsReturnHashes(targetNonce uint64, tracker *selectionTracker) [][]byte {
-	txHashesToEvict := make([][]byte, 0)
-
 	// We don't allow concurrent goroutines to mutate a given sender's list
 	listForSender.mutex.Lock()
 	defer listForSender.mutex.Unlock()
 
-	// Filter approach: we need to remove untracked transactions <= targetNonce
-	// Since we are operating on the underlying slice, we can iterate.
+	// Nonces are sorted ascending, so only the prefix with nonce <= targetNonce is a candidate
+	cutoffIndex := listForSender.list.findIndexByNonce(targetNonce + 1)
 
-	cutoffIndex := listForSender.list.len()
-	items := listForSender.list.items
+	removed := listForSender.removeWhereNoLock(cutoffIndex, func(tx *WrappedTransaction) bool {
+		return !tracker.IsTransactionTracked(tx)
+	})
 
-	for i, tx := range items {
-		// Nonces are sorted ascending, so we can stop as soon as we find a nonce that is higher
-		if tx.Tx.GetNonce() > targetNonce {
-			cutoffIndex = i
-			break
-		}
+	txHashesToEvict := make([][]byte, 0, len(removed))
+	for _, tx := range removed {
+		logRemove.Debug("TxCache.removeSweepableTransactionsReturnHashes",
+			"txHash", tx.TxHash,
+			"txNonce", tx.Tx.GetNonce(),
+			"targetNonce", targetNonce,
+		)
+		txHashesToEvict = append(txHashesToEvict, tx.TxHash)
 	}
-
-	// Candidates in [0...cutoffIndex-1]
-	// Rebuild the prefix
-
-	keptItems := make([]*WrappedTransaction, 0, cutoffIndex)
-
-	for i := 0; i < cutoffIndex; i++ {
-		tx := items[i]
-		shouldRemove := !tracker.IsTransactionTracked(tx)
-
-		if shouldRemove {
-			logRemove.Debug("TxCache.removeSweepableTransactionsReturnHashes",
-				"txHash", tx.TxHash,
-				"txNonce", tx.Tx.GetNonce(),
-				"targetNonce", targetNonce,
-			)
-			txHashesToEvict = append(txHashesToEvict, tx.TxHash)
-			listForSender.onRemovedTransaction(tx)
-			continue
-		}
-		keptItems = append(keptItems, tx)
-	}
-
-	// Reassemble
-	keptItems = append(keptItems, items[cutoffIndex:]...)
-	listForSender.list.items = keptItems
 
 	return txHashesToEvict
 }

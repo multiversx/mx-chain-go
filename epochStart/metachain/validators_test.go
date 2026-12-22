@@ -265,7 +265,7 @@ func TestEpochValidatorInfoCreator_CreateValidatorInfoMiniBlocksNilValidatorInfo
 
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
 	vic, _ := NewValidatorInfoCreator(arguments)
-	mbs, err := vic.CreateValidatorInfoMiniBlocks(nil)
+	mbs, err := vic.CreateValidatorInfoMiniBlocks(nil, 0)
 
 	require.Equal(t, epochStart.ErrNilValidatorInfo, err)
 	require.Nil(t, mbs)
@@ -278,7 +278,7 @@ func TestEpochValidatorInfoCreator_CreateValidatorInfoMiniBlocksErrMarshal(t *te
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
 	arguments.Marshalizer = &mock.MarshalizerMock{Fail: true}
 	vic, _ := NewValidatorInfoCreator(arguments)
-	mbs, err := vic.CreateValidatorInfoMiniBlocks(validatorInfo)
+	mbs, err := vic.CreateValidatorInfoMiniBlocks(validatorInfo, 0)
 
 	errExpected := errors.New("MarshalizerMock generic error")
 	require.Equal(t, errExpected, err)
@@ -290,12 +290,24 @@ func TestEpochValidatorInfoCreator_CreateValidatorInfoMiniBlocksShouldWork(t *te
 
 	validatorInfo := createMockValidatorInfo()
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
+	addedEpochs := make([]uint32, 0)
+	arguments.DataPool.(*dataRetrieverMock.PoolsHolderStub).CurrEpochValidatorInfoCalled = func() dataRetriever.ValidatorInfoCacher {
+		return &vics.ValidatorInfoCacherStub{
+			AddValidatorInfoCalled: func(_ []byte, _ *state.ShardValidatorInfo, epoch uint32) {
+				addedEpochs = append(addedEpochs, epoch)
+			},
+		}
+	}
 	vic, _ := NewValidatorInfoCreator(arguments)
-	mbs, err := vic.CreateValidatorInfoMiniBlocks(validatorInfo)
+	mbs, err := vic.CreateValidatorInfoMiniBlocks(validatorInfo, 7)
 
 	require.Nil(t, err)
 	require.NotNil(t, mbs)
 	require.Equal(t, 2, len(mbs))
+	require.NotEmpty(t, addedEpochs)
+	for _, epoch := range addedEpochs {
+		require.Equal(t, uint32(7), epoch)
+	}
 }
 
 func TestEpochValidatorInfoCreator_CreateValidatorInfoMiniBlocksShouldBeCorrect(t *testing.T) {
@@ -304,7 +316,7 @@ func TestEpochValidatorInfoCreator_CreateValidatorInfoMiniBlocksShouldBeCorrect(
 	validatorInfo := createMockValidatorInfo()
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
 	vic, _ := NewValidatorInfoCreator(arguments)
-	mbs, _ := vic.CreateValidatorInfoMiniBlocks(validatorInfo)
+	mbs, _ := vic.CreateValidatorInfoMiniBlocks(validatorInfo, 0)
 
 	shardValidatorInfo := make([]*state.ShardValidatorInfo, len(validatorInfo.GetShardValidatorsInfoMap()[0]))
 	marshalledShardValidatorInfo := make([][]byte, len(validatorInfo.GetShardValidatorsInfoMap()[0]))
@@ -333,7 +345,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksShouldBeCorrect(
 	vic, _ := NewValidatorInfoCreator(arguments)
 	miniblocks := createValidatorInfoMiniBlocks(validatorInfo, arguments)
 
-	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo, 0)
 	require.Nil(t, err)
 }
 
@@ -350,7 +362,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksDuplicatedMiniBl
 	duplicatedMiniBlocks = append(duplicatedMiniBlocks, miniblocks[:len(miniblocks)-1]...)
 	duplicatedMiniBlocks = append(duplicatedMiniBlocks, miniblocks[0])
 
-	err := vic.VerifyValidatorInfoMiniBlocks(duplicatedMiniBlocks, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(duplicatedMiniBlocks, validatorInfo, 0)
 	require.Equal(t, epochStart.ErrDuplicatedValidatorInfoMiniBlock, err)
 }
 
@@ -368,7 +380,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksUnorderedShouldW
 		reversedMiniBlocks = append(reversedMiniBlocks, miniblocks[i])
 	}
 
-	err := vic.VerifyValidatorInfoMiniBlocks(reversedMiniBlocks, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(reversedMiniBlocks, validatorInfo, 0)
 	require.Nil(t, err)
 }
 
@@ -377,7 +389,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksNilValidatorInfo
 
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
 	vic, _ := NewValidatorInfoCreator(arguments)
-	err := vic.VerifyValidatorInfoMiniBlocks(nil, nil)
+	err := vic.VerifyValidatorInfoMiniBlocks(nil, nil, 0)
 	require.NotNil(t, err)
 }
 
@@ -390,7 +402,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksNumberNoMatch(t 
 
 	miniblocks := createValidatorInfoMiniBlocks(validatorInfo, arguments)
 
-	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks[0:1], validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks[0:1], validatorInfo, 0)
 	require.NotNil(t, err)
 	require.Equal(t, epochStart.ErrValidatorInfoMiniBlocksNumDoesNotMatch, err)
 }
@@ -405,7 +417,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksTxHashDoNotMatch
 	miniblocks := createValidatorInfoMiniBlocks(validatorInfo, arguments)
 	miniblocks[0].TxHashes[1] = []byte("testHash")
 
-	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo, 0)
 	require.NotNil(t, err)
 	require.Equal(t, epochStart.ErrValidatorMiniBlockHashDoesNotMatch, err)
 }
@@ -416,7 +428,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksNilMiniblocks(t 
 	validatorInfo := createMockValidatorInfo()
 	arguments := createMockEpochValidatorInfoCreatorsArguments()
 	vic, _ := NewValidatorInfoCreator(arguments)
-	err := vic.VerifyValidatorInfoMiniBlocks(nil, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(nil, validatorInfo, 0)
 	require.NotNil(t, err)
 	require.Equal(t, epochStart.ErrNilMiniblocks, err)
 }
@@ -429,7 +441,7 @@ func TestEpochValidatorInfoCreator_VerifyValidatorInfoMiniBlocksNilOneMiniblock(
 	vic, _ := NewValidatorInfoCreator(arguments)
 	miniblocks := createValidatorInfoMiniBlocks(validatorInfo, arguments)
 	miniblocks[1] = nil
-	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo)
+	err := vic.VerifyValidatorInfoMiniBlocks(miniblocks, validatorInfo, 0)
 	require.NotNil(t, err)
 	require.Equal(t, epochStart.ErrNilMiniblock, err)
 }
@@ -635,7 +647,7 @@ func TestEpochValidatorInfoCreator_GetShardValidatorInfoData(t *testing.T) {
 			PublicKey: []byte("x"),
 		}
 		marshalledShardValidatorInfo, _ := arguments.Marshalizer.Marshal(shardValidatorInfo)
-		shardValidatorInfoData, _ := vic.getShardValidatorInfoData(shardValidatorInfo)
+		shardValidatorInfoData, _ := vic.getShardValidatorInfoData(shardValidatorInfo, 0)
 		assert.Equal(t, marshalledShardValidatorInfo, shardValidatorInfoData)
 	})
 
@@ -654,7 +666,7 @@ func TestEpochValidatorInfoCreator_GetShardValidatorInfoData(t *testing.T) {
 			PublicKey: []byte("x"),
 		}
 		shardValidatorInfoHash, _ := core.CalculateHash(arguments.Marshalizer, arguments.Hasher, shardValidatorInfo)
-		shardValidatorInfoData, _ := vic.getShardValidatorInfoData(shardValidatorInfo)
+		shardValidatorInfoData, _ := vic.getShardValidatorInfoData(shardValidatorInfo, 0)
 		assert.Equal(t, shardValidatorInfoHash, shardValidatorInfoData)
 	})
 }
@@ -1195,7 +1207,7 @@ func testCreateMiniblockBackwardsCompatibility(t *testing.T, deterministFixEnabl
 	arguments.ValidatorInfoStorage = storer
 	vic, _ := NewValidatorInfoCreator(arguments)
 
-	mb, err := vic.createMiniBlock(validators.GetAllValidatorsInfo())
+	mb, err := vic.createMiniBlock(validators.GetAllValidatorsInfo(), 0)
 	require.Nil(t, err)
 
 	// test all generated miniblock's "txhashes" are the same with the expected ones
