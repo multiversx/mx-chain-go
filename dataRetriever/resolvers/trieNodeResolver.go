@@ -94,7 +94,7 @@ func (tnRes *TrieNodeResolver) ProcessReceivedMessage(message p2p.MessageP2P, fr
 		}
 		err = tnRes.resolveOneHash(rd.Value, rd.ChunkIndex, message, source)
 	case dataRetriever.HashArrayType:
-		err = tnRes.resolveMultipleHashes(rd.Value, message, source)
+		err = tnRes.resolveMultipleHashes(rd.Value, message, fromConnectedPeer, source)
 	default:
 		err = dataRetriever.ErrRequestTypeNotImplemented
 	}
@@ -105,13 +105,16 @@ func (tnRes *TrieNodeResolver) ProcessReceivedMessage(message p2p.MessageP2P, fr
 	return []byte{}, nil
 }
 
-func (tnRes *TrieNodeResolver) resolveMultipleHashes(hashesBuff []byte, message p2p.MessageP2P, source p2p.MessageHandler) error {
-	b := batch.Batch{}
-	err := tnRes.marshalizer.Unmarshal(&b, hashesBuff)
+func (tnRes *TrieNodeResolver) resolveMultipleHashes(
+	hashesBuff []byte,
+	message p2p.MessageP2P,
+	fromConnectedPeer core.PeerID,
+	source p2p.MessageHandler,
+) error {
+	hashes, err := tnRes.parseRequestedHashes(hashesBuff, fromConnectedPeer, message.SeqNo())
 	if err != nil {
 		return err
 	}
-	hashes := deduplicateHashes(b.Data)
 	err = validateRequestedHashesSize(hashes)
 	if err != nil {
 		return err

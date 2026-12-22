@@ -353,6 +353,90 @@ func TestTrieNodeResolver_ProcessReceivedMessageMultipleHashesGetSerializedNodeE
 	assert.Len(t, msgID, 0)
 }
 
+func TestTrieNodeResolver_ProcessReceivedMessageMultipleHashesTooManyHashesShouldErr(t *testing.T) {
+	t.Parallel()
+
+	arg := createMockArgTrieNodeResolver()
+	arg.SenderResolver = &mock.TopicResolverSenderStub{
+		SendCalled: func(buff []byte, peer core.PeerID, source p2p.MessageHandler) error {
+			assert.Fail(t, "should have not called send")
+			return nil
+		},
+	}
+	arg.TrieDataGetter = &trieMock.TrieStub{
+		GetSerializedNodeCalled: func(_ []byte) ([]byte, error) {
+			assert.Fail(t, "should have not called GetSerializedNode")
+			return nil, nil
+		},
+		GetSerializedNodesCalled: func(_ []byte, _ uint64) ([][]byte, uint64, error) {
+			assert.Fail(t, "should have not called GetSerializedNodes")
+			return nil, 0, nil
+		},
+	}
+	tnRes, _ := resolvers.NewTrieNodeResolver(arg)
+
+	hashes := make([][]byte, common.MaxHashesInRequest+1)
+	for i := range hashes {
+		hashes[i] = []byte(fmt.Sprintf("hash%d", i))
+	}
+	buffBatch, _ := arg.Marshaller.Marshal(&batch.Batch{Data: hashes})
+
+	data, _ := arg.Marshaller.Marshal(
+		&dataRetriever.RequestData{
+			Type:  dataRetriever.HashArrayType,
+			Value: buffBatch,
+		},
+	)
+	msg := &p2pmocks.P2PMessageMock{DataField: data}
+
+	msgID, err := tnRes.ProcessReceivedMessage(msg, fromConnectedPeer, &p2pmocks.MessengerStub{})
+	require.ErrorIs(t, err, dataRetriever.ErrBadRequest)
+	assert.Nil(t, msgID)
+}
+
+func TestTrieNodeResolver_ProcessReceivedMessageMultipleHashesShouldCountEachHashForAntiflood(t *testing.T) {
+	t.Parallel()
+
+	numHashes := 10
+	numMessagesCounted := make([]uint32, 0)
+	arg := createMockArgTrieNodeResolver()
+	arg.AntifloodHandler = &mock.P2PAntifloodHandlerStub{
+		CanProcessMessagesOnTopicCalled: func(peer core.PeerID, topic string, numMessages uint32, totalSize uint64, sequence []byte) error {
+			numMessagesCounted = append(numMessagesCounted, numMessages)
+			if numMessages > 1 {
+				return expectedErr
+			}
+			return nil
+		},
+	}
+	arg.TrieDataGetter = &trieMock.TrieStub{
+		GetSerializedNodeCalled: func(_ []byte) ([]byte, error) {
+			assert.Fail(t, "should have not called GetSerializedNode")
+			return nil, nil
+		},
+	}
+	tnRes, _ := resolvers.NewTrieNodeResolver(arg)
+
+	hashes := make([][]byte, numHashes)
+	for i := range hashes {
+		hashes[i] = []byte(fmt.Sprintf("hash%d", i))
+	}
+	buffBatch, _ := arg.Marshaller.Marshal(&batch.Batch{Data: hashes})
+
+	data, _ := arg.Marshaller.Marshal(
+		&dataRetriever.RequestData{
+			Type:  dataRetriever.HashArrayType,
+			Value: buffBatch,
+		},
+	)
+	msg := &p2pmocks.P2PMessageMock{DataField: data}
+
+	msgID, err := tnRes.ProcessReceivedMessage(msg, fromConnectedPeer, &p2pmocks.MessengerStub{})
+	require.ErrorIs(t, err, expectedErr)
+	assert.Nil(t, msgID)
+	assert.Equal(t, []uint32{1, uint32(numHashes)}, numMessagesCounted)
+}
+
 func TestTrieNodeResolver_ProcessReceivedMessageMultipleHashesGetSerializedNodesErrorsShouldNotSendSubtrie(t *testing.T) {
 	t.Parallel()
 
