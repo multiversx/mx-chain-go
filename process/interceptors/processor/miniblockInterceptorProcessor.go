@@ -66,7 +66,7 @@ func NewMiniblockInterceptorProcessor(argument *ArgMiniblockInterceptorProcessor
 // It returns nil as a body might consist of multiple miniblocks
 // Since some might be valid and others not, we rather do the checking when
 // we iterate the slice for processing as it is optimal to do so
-func (mip *MiniblockInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (mip *MiniblockInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

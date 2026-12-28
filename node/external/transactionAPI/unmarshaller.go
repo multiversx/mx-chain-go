@@ -11,6 +11,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-core-go/marshal"
 	"github.com/multiversx/mx-chain-go/common"
+	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/sharding"
 )
 
@@ -64,20 +65,13 @@ func (tu *txUnmarshaller) unmarshalTransaction(
 	var err error
 
 	switch txType {
-	case transaction.TxTypeNormal:
+	case transaction.TxTypeNormal, transaction.TxTypeInvalid:
 		var tx transaction.Transaction
 		err = tu.marshalizer.Unmarshal(&tx, txBytes)
 		if err != nil {
 			return nil, err
 		}
-		apiTx = tu.prepareNormalTx(&tx)
-	case transaction.TxTypeInvalid:
-		var tx transaction.Transaction
-		err = tu.marshalizer.Unmarshal(&tx, txBytes)
-		if err != nil {
-			return nil, err
-		}
-		apiTx = tu.prepareInvalidTx(&tx)
+		apiTx = tu.prepareSignedTx(&tx, txType)
 	case transaction.TxTypeReward:
 		var tx rewardTxData.RewardTx
 		err = tu.marshalizer.Unmarshal(&tx, txBytes)
@@ -85,7 +79,6 @@ func (tu *txUnmarshaller) unmarshalTransaction(
 			return nil, err
 		}
 		apiTx = tu.prepareRewardTx(&tx)
-
 	case transaction.TxTypeUnsigned:
 		var tx smartContractResult.SmartContractResult
 		err = tu.marshalizer.Unmarshal(&tx, txBytes)
@@ -93,9 +86,8 @@ func (tu *txUnmarshaller) unmarshalTransaction(
 			return nil, err
 		}
 		apiTx = tu.prepareUnsignedTx(&tx)
-	}
-	if err != nil {
-		return nil, err
+	default:
+		return nil, process.ErrWrongTransactionType
 	}
 
 	res := tu.dataFieldParser.Parse(apiTx.Data, apiTx.Tx.GetSndAddr(), apiTx.Tx.GetRcvAddr(), tu.shardCoordinator.NumberOfShards(), txEpoch)
@@ -128,13 +120,13 @@ func (tu *txUnmarshaller) unmarshalTransaction(
 	return apiTx, nil
 }
 
-func (tu *txUnmarshaller) prepareNormalTx(tx *transaction.Transaction) *transaction.ApiTransactionResult {
+func (tu *txUnmarshaller) prepareSignedTx(tx *transaction.Transaction, txType transaction.TxType) *transaction.ApiTransactionResult {
 	receiverAddress := tu.addressPubKeyConverter.SilentEncode(tx.RcvAddr, log)
 	senderAddress := tu.addressPubKeyConverter.SilentEncode(tx.SndAddr, log)
 
 	apiTx := &transaction.ApiTransactionResult{
 		Tx:               tx,
-		Type:             string(transaction.TxTypeNormal),
+		Type:             string(txType),
 		Nonce:            tx.Nonce,
 		Value:            tx.Value.String(),
 		Receiver:         receiverAddress,
@@ -150,42 +142,17 @@ func (tu *txUnmarshaller) prepareNormalTx(tx *transaction.Transaction) *transact
 		ChainID:          string(tx.ChainID),
 	}
 
-	if len(tx.GuardianAddr) > 0 {
-		apiTx.GuardianAddr = tu.addressPubKeyConverter.SilentEncode(tx.GuardianAddr, log)
-		apiTx.GuardianSignature = hex.EncodeToString(tx.GuardianSignature)
+	if auth := tx.Authentication; auth != nil {
+		apiTx.Authentication = &transaction.FrontendAccountAuthentication{
+			FormatVersion:       auth.FormatVersion,
+			SchemeID:            auth.SchemeID,
+			PublicKey:           hex.EncodeToString(auth.PublicKey),
+			Operation:           auth.Operation,
+			RequestedSchemeID:   auth.RequestedSchemeID,
+			RequestedPublicKey:  hex.EncodeToString(auth.RequestedPublicKey),
+			PossessionSignature: hex.EncodeToString(auth.PossessionSignature),
+		}
 	}
-	if len(tx.RelayerAddr) > 0 {
-		apiTx.RelayerAddress = tu.addressPubKeyConverter.SilentEncode(tx.RelayerAddr, log)
-	}
-	if len(tx.RelayerSignature) > 0 {
-		apiTx.RelayerSignature = hex.EncodeToString(tx.RelayerSignature)
-	}
-
-	return apiTx
-}
-
-func (tu *txUnmarshaller) prepareInvalidTx(tx *transaction.Transaction) *transaction.ApiTransactionResult {
-	receiverAddress := tu.addressPubKeyConverter.SilentEncode(tx.RcvAddr, log)
-	senderAddress := tu.addressPubKeyConverter.SilentEncode(tx.SndAddr, log)
-
-	apiTx := &transaction.ApiTransactionResult{
-		Tx:               tx,
-		Type:             string(transaction.TxTypeInvalid),
-		Nonce:            tx.Nonce,
-		Value:            tx.Value.String(),
-		Receiver:         receiverAddress,
-		ReceiverUsername: tx.RcvUserName,
-		Sender:           senderAddress,
-		SenderUsername:   tx.SndUserName,
-		GasPrice:         tx.GasPrice,
-		GasLimit:         tx.GasLimit,
-		Data:             tx.Data,
-		Signature:        hex.EncodeToString(tx.Signature),
-		Options:          tx.Options,
-		Version:          tx.Version,
-		ChainID:          string(tx.ChainID),
-	}
-
 	if len(tx.GuardianAddr) > 0 {
 		apiTx.GuardianAddr = tu.addressPubKeyConverter.SilentEncode(tx.GuardianAddr, log)
 		apiTx.GuardianSignature = hex.EncodeToString(tx.GuardianSignature)

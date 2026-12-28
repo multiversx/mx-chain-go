@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/multiversx/mx-chain-core-go/core"
+	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/block"
 	"github.com/stretchr/testify/require"
 
 	"github.com/multiversx/mx-chain-go/common"
@@ -553,6 +555,45 @@ func TestAOTSelector_RunAOTSelectionSuccess(t *testing.T) {
 	require.Equal(t, uint64(75000), result.GasProvided)
 	require.Equal(t, uint64(0), result.PredictedBlockNonce)
 	require.Equal(t, []byte("randomness"), result.Randomness)
+}
+
+func TestAOTSelector_RejectsSelectionAfterParentReplacement(t *testing.T) {
+	t.Parallel()
+	args := createDefaultArgs()
+	parent := []byte("parent1")
+	args.AccountsAdapter = &stateMock.AccountsStub{
+		RecreateTrieIfNeededCalled: func(holder common.RootHashHolder) error {
+			require.Equal(t, []byte("root"), holder.GetRootHash())
+			return nil
+		},
+	}
+	args.BlockChain = &testscommon.ChainHandlerStub{
+		GetCurrentBlockHeaderAndHashCalled: func() (data.HeaderHandler, []byte) { return &block.Header{RootHash: []byte("root")}, parent },
+		GetCurrentBlockHeaderHashCalled:    func() []byte { return parent },
+	}
+	sel, err := NewAOTSelector(args)
+	require.NoError(t, err)
+	sel.runAOTSelection(1, []byte("seed"))
+	_, found := sel.GetPreSelectedTransactions(1)
+	require.True(t, found)
+	copy(parent, "parent2")
+	result, found := sel.GetPreSelectedTransactions(1)
+	require.False(t, found)
+	require.Nil(t, result)
+}
+
+func TestAOTSelector_SkipsIncompleteParent(t *testing.T) {
+	t.Parallel()
+	args := createDefaultArgs()
+	args.BlockChain = &testscommon.ChainHandlerStub{
+		GetCurrentBlockHeaderAndHashCalled: func() (data.HeaderHandler, []byte) { return &block.Header{}, nil },
+	}
+	sel, err := NewAOTSelector(args)
+	require.NoError(t, err)
+	sel.runAOTSelection(1, []byte("seed"))
+	result, found := sel.GetPreSelectedTransactions(1)
+	require.False(t, found)
+	require.Nil(t, result)
 }
 
 func TestAOTSelector_RunAOTSelectionError(t *testing.T) {

@@ -81,6 +81,9 @@ func (mcc *managedCryptoComponents) CheckSubcomponents() error {
 	if mcc.cryptoComponents == nil {
 		return errors.ErrNilCryptoComponents
 	}
+	if check.IfNil(mcc.cryptoComponents.accountSignatureRegistry) {
+		return ErrNilAccountSignatureRegistry
+	}
 	if check.IfNil(mcc.cryptoComponents.publicKey) {
 		return errors.ErrNilPublicKey
 	}
@@ -123,7 +126,6 @@ func (mcc *managedCryptoComponents) CheckSubcomponents() error {
 	if check.IfNil(mcc.cryptoComponents.managedPeersHolder) {
 		return errors.ErrNilManagedPeersHolder
 	}
-
 	return nil
 }
 
@@ -137,6 +139,15 @@ func (mcc *managedCryptoComponents) PublicKey() crypto.PublicKey {
 	}
 
 	return mcc.cryptoParams.publicKey
+}
+
+func (mcc *managedCryptoComponents) AccountSignatureRegistry() cryptoCommon.AccountSignatureRegistry {
+	mcc.mutCryptoComponents.RLock()
+	defer mcc.mutCryptoComponents.RUnlock()
+	if mcc.cryptoComponents == nil {
+		return nil
+	}
+	return mcc.cryptoComponents.accountSignatureRegistry
 }
 
 // PrivateKey returns the configured validator private key
@@ -373,24 +384,12 @@ func (mcc *managedCryptoComponents) KeysHandler() consensus.KeysHandler {
 
 // Clone creates a shallow clone of a managedCryptoComponents
 func (mcc *managedCryptoComponents) Clone() interface{} {
-	cryptoComp := (*cryptoComponents)(nil)
+	mcc.mutCryptoComponents.RLock()
+	defer mcc.mutCryptoComponents.RUnlock()
+	var cryptoComp *cryptoComponents
 	if mcc.cryptoComponents != nil {
-		cryptoComp = &cryptoComponents{
-			txSingleSigner:          mcc.TxSingleSigner(),
-			blockSingleSigner:       mcc.BlockSigner(),
-			p2pSingleSigner:         mcc.P2pSingleSigner(),
-			multiSignerContainer:    mcc.MultiSignerContainer(),
-			peerSignHandler:         mcc.PeerSignatureHandler(),
-			blockSignKeyGen:         mcc.BlockSignKeyGen(),
-			txSignKeyGen:            mcc.TxSignKeyGen(),
-			p2pKeyGen:               mcc.P2pKeyGen(),
-			messageSignVerifier:     mcc.MessageSignVerifier(),
-			consensusSigningHandler: mcc.ConsensusSigningHandler(),
-			managedPeersHolder:      mcc.ManagedPeersHolder(),
-			keysHandler:             mcc.KeysHandler(),
-			cryptoParams:            mcc.cryptoParams,
-			p2pCryptoParams:         mcc.p2pCryptoParams,
-		}
+		snapshot := *mcc.cryptoComponents
+		cryptoComp = &snapshot
 	}
 
 	return &managedCryptoComponents{

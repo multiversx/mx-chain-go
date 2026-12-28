@@ -19,6 +19,7 @@ import (
 
 	"github.com/multiversx/mx-chain-go/node/external/transactionAPI"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	txSimData "github.com/multiversx/mx-chain-go/process/transactionEvaluator/data"
 	"github.com/multiversx/mx-chain-go/sharding"
 	"github.com/multiversx/mx-chain-go/storage"
@@ -149,38 +150,56 @@ func (ts *transactionSimulator) process(txHandler data.TransactionHandler, curre
 	return ts.prepareOutput(txHandler, retCode, err)
 }
 
-func (ts *transactionSimulator) prepareOutput(txHandler data.TransactionHandler, retCode vmcommon.ReturnCode, err error) (*txSimData.SimulationResultsWithVMOutput, error) {
-	txStatus := transaction.TxStatusSuccess
-	failReason := ""
-
-	if err != nil {
-		txStatus = transaction.TxStatusFail
-		failReason = err.Error()
-	} else if retCode != vmcommon.Ok {
-		txStatus = transaction.TxStatusFail
-		failReason = retCode.String()
-	}
-
-	results := &txSimData.SimulationResultsWithVMOutput{
-		SimulationResults: transaction.SimulationResults{
-			Status:     txStatus,
-			FailReason: failReason,
-		},
-	}
-
-	err = ts.addIntermediateTxsToResult(results)
+func (ts *transactionSimulator) prepareOutput(txHandler data.TransactionHandler, retCode vmcommon.ReturnCode, executionErr error) (*txSimData.SimulationResultsWithVMOutput, error) {
+	results := &txSimData.SimulationResultsWithVMOutput{}
+	// Drain per-transaction state even when the processor reports an internal failure.
+	err := ts.addIntermediateTxsToResult(results)
+	results.VMOutput = ts.getVMOutput(txHandler)
 	if err != nil {
 		return nil, err
 	}
 
-	vmOutput, ok := ts.getVMOutput(txHandler)
-	if ok {
-		results.VMOutput = vmOutput
+	if tx, ok := txHandler.(*transaction.Transaction); ok && tx != nil && tx.Authentication != nil && executionErr != nil {
+		reason := simulationRejection(executionErr)
+		if reason == nil {
+			return nil, executionErr
+		}
+		executionErr = reason
 	}
 
-	ts.addLogsFromVmOutput(results, vmOutput)
+	results.Status = transaction.TxStatusSuccess
+	if executionErr != nil {
+		results.Status = transaction.TxStatusFail
+		results.FailReason = executionErr.Error()
+	} else if retCode != vmcommon.Ok {
+		results.Status = transaction.TxStatusFail
+		results.FailReason = retCode.String()
+	}
 
+	ts.addLogsFromVmOutput(results, results.VMOutput)
 	return results, nil
+}
+
+func simulationRejection(err error) error {
+	if reason := accountAuthentication.InputError(err); reason != nil {
+		return reason
+	}
+	for _, reason := range [...]error{
+		process.ErrHigherNonceInTransaction, process.ErrLowerNonceInTransaction, process.ErrInsufficientFee,
+		process.ErrUserNameDoesNotMatch, process.ErrUserNameDoesNotMatchInCrossShardTx,
+		process.ErrInvalidMetaTransaction, process.ErrAccountNotPayable, process.ErrNotEnoughGas, process.ErrFailedTransaction,
+	} {
+		if errors.Is(err, reason) {
+			return reason
+		}
+	}
+	// A joined ErrTransactionNotExecutable may accompany an internal authorizer error.
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		if cause == process.ErrTransactionNotExecutable {
+			return cause
+		}
+	}
+	return nil
 }
 
 func (ts *transactionSimulator) addLogsFromVmOutput(results *txSimData.SimulationResultsWithVMOutput, vmOutput *vmcommon.VMOutput) {
@@ -202,25 +221,21 @@ func (ts *transactionSimulator) addLogsFromVmOutput(results *txSimData.Simulatio
 	}
 }
 
-func (ts *transactionSimulator) getVMOutput(tx data.TransactionHandler) (*vmcommon.VMOutput, bool) {
+func (ts *transactionSimulator) getVMOutput(tx data.TransactionHandler) *vmcommon.VMOutput {
 	txHash, err := core.CalculateHash(ts.marshalizer, ts.hasher, tx)
 	if err != nil {
-		return nil, false
+		return nil
 	}
 
 	defer ts.vmOutputCacher.Remove(txHash)
 
 	vmOutputInterface, ok := ts.vmOutputCacher.Get(txHash)
-	if !ok || check.IfNilReflect(vmOutputInterface) {
-		return nil, false
-	}
-
-	vmOutput, ok := vmOutputInterface.(*vmcommon.VMOutput)
 	if !ok {
-		return nil, false
+		return nil
 	}
 
-	return vmOutput, true
+	vmOutput, _ := vmOutputInterface.(*vmcommon.VMOutput)
+	return vmOutput
 }
 
 func (ts *transactionSimulator) addIntermediateTxsToResult(result *txSimData.SimulationResultsWithVMOutput) error {

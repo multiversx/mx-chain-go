@@ -28,6 +28,7 @@ import (
 
 func createArgs() ArgsApiTransactionEvaluator {
 	return ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		TxTypeHandler:       &testscommon.TxTypeHandlerMock{},
 		FeeHandler:          &economicsmocks.EconomicsHandlerMock{},
 		TxSimulator:         &mock.TransactionSimulatorStub{},
@@ -35,6 +36,7 @@ func createArgs() ArgsApiTransactionEvaluator {
 		ShardCoordinator:    &mock.ShardCoordinatorStub{},
 		EnableEpochsHandler: &enableEpochsHandlerMock.EnableEpochsHandlerStub{},
 		BlockChain:          &testscommon.ChainHandlerMock{},
+		BlockChainHook:      &testscommon.BlockChainHookStub{},
 	}
 }
 

@@ -76,3 +76,11 @@ func (mock *MempoolHostMock) GetTransferredValue(tx data.TransactionHandler) *bi
 func (mock *MempoolHostMock) IsInterfaceNil() bool {
 	return mock == nil
 }
+
+func (mock *MempoolHostMock) GetCurrentEpoch() uint32 {
+	return 0
+}
+
+func (mock *MempoolHostMock) ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, _ uint32) (*big.Int, error) {
+	return mock.ComputeTxFee(tx), nil
+}

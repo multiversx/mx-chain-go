@@ -17,6 +17,7 @@ import (
 
 // CommonInterceptorsContainerFactoryArgs holds the arguments needed for the metachain/shard interceptors factories
 type CommonInterceptorsContainerFactoryArgs struct {
+	AccountAuthorizer                       process.AccountAuthorizer
 	CoreComponents                          process.CoreComponentsHolder
 	CryptoComponents                        process.CryptoComponentsHolder
 	Accounts                                state.AccountsAdapter

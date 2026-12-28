@@ -1,6 +1,9 @@
 package holders
 
+import "github.com/multiversx/mx-chain-core-go/core"
+
 type txSelectionOptions struct {
+	proposalEpoch             core.OptionalUint32
 	gasRequested              uint64
 	maxNumTxs                 int
 	loopDurationCheckInterval int
@@ -43,4 +46,12 @@ func (options *txSelectionOptions) GetLoopDurationCheckInterval() int {
 // IsInterfaceNil returns true if there is no value under the interface
 func (options *txSelectionOptions) IsInterfaceNil() bool {
 	return options == nil
+}
+
+func (options *txSelectionOptions) SetProposalEpoch(epoch uint32) {
+	options.proposalEpoch = core.OptionalUint32{Value: epoch, HasValue: true}
+}
+
+func (options *txSelectionOptions) GetProposalEpoch() core.OptionalUint32 {
+	return options.proposalEpoch
 }

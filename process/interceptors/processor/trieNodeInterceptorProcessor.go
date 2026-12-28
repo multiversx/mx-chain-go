@@ -27,7 +27,7 @@ func NewTrieNodesInterceptorProcessor(interceptedNodes storage.Cacher) (*TrieNod
 }
 
 // Validate checks if the intercepted data can be processed
-func (tnip *TrieNodeInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (tnip *TrieNodeInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

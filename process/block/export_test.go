@@ -1087,7 +1087,7 @@ func (mp *metaProcessor) VerifyGasLimit(header data.MetaHeaderHandler, miniBlock
 
 // SelectOutgoingTransactions -
 func (sp *shardProcessor) SelectOutgoingTransactions(nonce uint64, haveTimeForSelection func() bool) ([][]byte, []data.MiniBlockHeaderHandler) {
-	return sp.selectOutgoingTransactions(nonce, haveTimeForSelection)
+	return sp.selectOutgoingTransactions(nonce, 0, haveTimeForSelection)
 }
 
 // CheckEpochStartInfoAvailableIfNeeded -

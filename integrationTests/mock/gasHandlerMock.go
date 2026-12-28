@@ -119,3 +119,7 @@ func (ghm *GasHandlerMock) ComputeGasProvidedByTx(txSenderShardId uint32, txRece
 func (ghm *GasHandlerMock) IsInterfaceNil() bool {
 	return ghm == nil
 }
+
+func (ghm *GasHandlerMock) ComputeGasProvidedByTxInEpoch(senderShard, receiverShard uint32, tx data.TransactionHandler, _ uint32) (uint64, uint64, error) {
+	return ghm.ComputeGasProvidedByTx(senderShard, receiverShard, tx)
+}

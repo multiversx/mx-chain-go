@@ -151,7 +151,7 @@ func (tc *transactionCoordinator) CreateMbsCrossShardDstMe(
 	return miniBlocksAndHashes, pendingMiniBlocksAndHashes, numTransactions, allMiniBlocksAdded, hasMissingData, nil
 }
 
-func (tc *transactionCoordinator) getAOTSelection(nonce uint64) ([][]byte, []data.TransactionHandler) {
+func (tc *transactionCoordinator) getAOTSelection(nonce uint64, epoch uint32) ([][]byte, []data.TransactionHandler) {
 	if check.IfNil(tc.aotSelector) {
 		return [][]byte{}, []data.TransactionHandler{}
 	}
@@ -159,7 +159,7 @@ func (tc *transactionCoordinator) getAOTSelection(nonce uint64) ([][]byte, []dat
 	// cancel any ongoing AOT selection
 	tc.aotSelector.CancelOngoingSelection()
 	aotResult, found := tc.aotSelector.GetPreSelectedTransactions(nonce)
-	if !found || aotResult == nil {
+	if !found || aotResult == nil || aotResult.Epoch != epoch {
 		log.Trace("GetAOTSelection: no AOT pre-selected transactions found for nonce", "nonce", nonce)
 		return [][]byte{}, []data.TransactionHandler{}
 	}
@@ -185,9 +185,10 @@ func (tc *transactionCoordinator) getAOTSelection(nonce uint64) ([][]byte, []dat
 // SelectOutgoingTransactions returns transactions originating in the shard, for a block proposal
 func (tc *transactionCoordinator) SelectOutgoingTransactions(
 	nonce uint64,
+	epoch uint32,
 	haveTimeForSelection func() bool,
 ) ([][]byte, []data.MiniBlockHeaderHandler) {
-	selectedTxHashes, selectedTxs := tc.getAOTSelection(nonce)
+	selectedTxHashes, selectedTxs := tc.getAOTSelection(nonce, epoch)
 	// if no tx returned from AOT selection, fallback to regular selection from pre-processors
 	if len(selectedTxs) == 0 {
 		for _, blockType := range tc.preProcProposal.keysTxPreProcs {
@@ -198,7 +199,7 @@ func (tc *transactionCoordinator) SelectOutgoingTransactions(
 			}
 
 			gasBandwidth := tc.gasComputation.GetBandwidthForTransactions()
-			txHashes, txs, err := txPreProc.SelectOutgoingTransactions(gasBandwidth, nonce, haveTimeForSelection)
+			txHashes, txs, err := txPreProc.SelectOutgoingTransactions(gasBandwidth, nonce, epoch, haveTimeForSelection)
 			if err != nil {
 				log.Warn("transactionCoordinator.SelectOutgoingTransactions: SelectOutgoingTransactions returned error", "error", err)
 				continue
@@ -209,7 +210,7 @@ func (tc *transactionCoordinator) SelectOutgoingTransactions(
 	}
 
 	// SelectOutgoingTransactions is only called from the leader's own block proposal flow
-	selectedTxHashes, pendingMiniBlocksAdded, err := tc.gasComputation.AddOutgoingTransactions(selectedTxHashes, selectedTxs, true)
+	selectedTxHashes, pendingMiniBlocksAdded, err := tc.gasComputation.AddOutgoingTransactions(selectedTxHashes, selectedTxs, epoch, true)
 	if err != nil {
 		log.Warn("transactionCoordinator.AddOutgoingTransactions: AddOutgoingTransactions returned error", "error", err)
 	}

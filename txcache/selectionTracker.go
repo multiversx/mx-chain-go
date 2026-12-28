@@ -126,7 +126,7 @@ func (st *selectionTracker) OnProposedBlock(
 		return err
 	}
 
-	lastNoncePerSender, err := st.validateTrackedBlocksAndCompileBreadcrumbsNoLock(blockBody, tBlock, accountsProvider, latestExecutedHash)
+	lastNoncePerSender, err := st.validateTrackedBlocksAndCompileBreadcrumbsNoLock(blockBody, tBlock, accountsProvider, latestExecutedHash, blockHeader.GetEpoch())
 	if err != nil {
 		log.Debug("selectionTracker.OnProposedBlock: error validating the tracked blocks", "err", err)
 		return err
@@ -186,7 +186,7 @@ func (st *selectionTracker) OnBackfilledBlock(
 		return err
 	}
 
-	lastNoncePerSender, err := tBlock.compileBreadcrumbs(txs)
+	lastNoncePerSender, err := tBlock.compileBreadcrumbs(txs, st.txCache.mempoolHost(), blockHeader.GetEpoch())
 	if err != nil {
 		return err
 	}
@@ -257,6 +257,7 @@ func (st *selectionTracker) validateTrackedBlocksAndCompileBreadcrumbsNoLock(
 	blockToTrack *trackedBlock,
 	accountsProvider common.AccountNonceAndBalanceProvider,
 	latestExecutedHash []byte,
+	epoch uint32,
 ) (map[string]uint64, error) {
 	blocksToBeValidated, err := st.getChainOfTrackedPendingBlocks(
 		latestExecutedHash,
@@ -275,7 +276,7 @@ func (st *selectionTracker) validateTrackedBlocksAndCompileBreadcrumbsNoLock(
 		return nil, err
 	}
 
-	lastNoncePerSender, err := blockToTrack.compileBreadcrumbs(txs)
+	lastNoncePerSender, err := blockToTrack.compileBreadcrumbs(txs, st.txCache.mempoolHost(), epoch)
 	if err != nil {
 		log.Debug("selectionTracker.validateTrackedBlocksAndCompileBreadcrumbsNoLock: error compiling breadcrumbs",
 			"error", err)

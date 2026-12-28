@@ -472,6 +472,7 @@ func TestLoadEpochConfig(t *testing.T) {
 		testString := `
 [EnableEpochs]
     SCDeployEnableEpoch = 1
+    AccountSchemeTransitions = []
 `
 
 		filePath := path.Join(t.TempDir(), "testFile02")

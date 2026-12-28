@@ -11,7 +11,7 @@ import (
 func (cache *TxCache) doSelectTransactions(virtualSession *virtualSelectionSession, options common.TxSelectionOptions) (bunchOfTransactions, uint64) {
 	bunches := cache.acquireBunchesOfTransactions()
 
-	return selectTransactionsFromBunches(virtualSession, bunches, options, cache.propagationGracePeriod)
+	return selectTransactionsFromBunches(virtualSession, bunches, options, cache.propagationGracePeriod, cache.host)
 }
 
 func (cache *TxCache) acquireBunchesOfTransactions() []bunchOfTransactions {
@@ -34,10 +34,16 @@ func selectTransactionsFromBunches(
 	bunches []bunchOfTransactions,
 	options common.TxSelectionOptions,
 	propagationGracePeriod time.Duration,
+	host MempoolHost,
 ) (bunchOfTransactions, uint64) {
+	proposalEpoch := options.GetProposalEpoch()
+	epoch := proposalEpoch.Value
+	if !proposalEpoch.HasValue {
+		epoch = host.GetCurrentEpoch()
+	}
 	gasRequested := options.GetGasRequested()
 	maxNumTxs := options.GetMaxNumTxs()
-	loopDurationCheckInterval := options.GetLoopDurationCheckInterval()
+	loopDurationCheckInterval := max(1, options.GetLoopDurationCheckInterval())
 
 	logSelect.Debug("TxCache.selectTransactionsFromBunches",
 		"len(bunches)", len(bunches),
@@ -53,14 +59,21 @@ func selectTransactionsFromBunches(
 	heap.Init(transactionsHeap)
 
 	// Initialize the heap with the first transaction of each bunch
-	for _, bunch := range bunches {
+	for index, bunch := range bunches {
+		if index%loopDurationCheckInterval == 0 && !options.HaveTimeForSelection() {
+			return selectedTransactions, 0
+		}
 		item, err := newTransactionsHeapItem(bunch)
 		if err != nil {
 			continue
 		}
 
+		if record := virtualSession.virtualAccountsByAddress[string(item.sender)]; record != nil && !record.initialNonce.HasValue {
+			continue
+		}
+
 		// Items will be reused (see below). Each sender gets one (and only one) item in the heap.
-		heap.Push(transactionsHeap, item)
+		item.pushPriced(transactionsHeap, host, epoch, options)
 	}
 
 	accumulatedGas := uint64(0)
@@ -75,11 +88,6 @@ func selectTransactionsFromBunches(
 		processedTxs++
 		// Always pick the best transaction.
 		item := heap.Pop(transactionsHeap).(*transactionsHeapItem)
-		gasLimit := item.currentTransaction.Tx.GetGasLimit()
-
-		if accumulatedGas+gasLimit > gasRequested {
-			break
-		}
 		if len(selectedTransactions) >= maxNumTxs {
 			break
 		}
@@ -93,6 +101,18 @@ func selectTransactionsFromBunches(
 		// Skip transactions that haven't had enough time to propagate
 		if propagationGracePeriod > 0 && item.currentTransaction.ReceivedAt.After(selectionCutoff) {
 			continue
+		}
+
+		if !virtualSession.session.IsAuthorizedForSelection(item.currentTransaction.Tx, epoch) {
+			if item.gotoNextTransaction() {
+				item.pushPriced(transactionsHeap, host, epoch, options)
+			}
+			continue
+		}
+
+		gasLimit := item.currentTransaction.Tx.GetGasLimit()
+		if gasLimit > gasRequested-accumulatedGas {
+			break
 		}
 
 		senderRecord, err := virtualSession.getRecord(item.sender)
@@ -136,6 +156,10 @@ func selectTransactionsFromBunches(
 				accumulatedGas += gasLimit
 				item.selectCurrentTransaction()
 				selectedTransactions = append(selectedTransactions, currentTransaction)
+				if currentTransaction.updatesAccountKey() {
+					// Later nonces must be checked against the new key after execution.
+					continue
+				}
 			}
 		}
 
@@ -143,7 +167,7 @@ func selectTransactionsFromBunches(
 		// add the next one to the heap (to compete with the others).
 		// Heap item is reused (same originating sender), pushed back on the heap.
 		if item.gotoNextTransaction() {
-			heap.Push(transactionsHeap, item)
+			item.pushPriced(transactionsHeap, host, epoch, options)
 		}
 	}
 
@@ -207,4 +231,18 @@ func detectSkippableTransaction(virtualSession *virtualSelectionSession, item *t
 	}
 
 	return false
+}
+
+func (item *transactionsHeapItem) pushPriced(h *transactionsHeap, host MempoolHost, epoch uint32, options common.TxSelectionOptions) {
+	for {
+		priced := item.currentTransaction.forSelection(host, epoch)
+		if priced != nil {
+			item.currentTransaction = priced
+			heap.Push(h, item)
+			return
+		}
+		if !item.gotoNextTransaction() || !options.HaveTimeForSelection() {
+			return
+		}
+	}
 }

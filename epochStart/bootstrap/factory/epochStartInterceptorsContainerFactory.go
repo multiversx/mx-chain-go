@@ -80,6 +80,7 @@ func NewEpochStartInterceptorsContainer(args ArgsEpochStartInterceptorContainer)
 	hardforkTrigger := disabledFactory.HardforkTrigger()
 
 	containerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       &disabledGenesis.AccountAuthorizer{},
 		CoreComponents:                          args.CoreComponents,
 		CryptoComponents:                        cryptoComponents,
 		Accounts:                                accountsAdapter,

@@ -91,3 +91,11 @@ func (session *selectionSession) GetRootHash() ([]byte, error) {
 func (session *selectionSession) IsInterfaceNil() bool {
 	return session == nil
 }
+
+func (session *selectionSession) IsAuthorizedForSelection(tx data.TransactionHandler, epoch uint32) bool {
+	typed, ok := tx.(*transaction.Transaction)
+	if !ok || typed == nil {
+		return false
+	}
+	return session.transactionsProcessor.CheckSelectionAuthority(typed, session.accountsProvider, epoch) == nil
+}

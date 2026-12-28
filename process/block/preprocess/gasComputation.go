@@ -375,6 +375,21 @@ func (gc *gasComputation) ComputeGasProvidedByTx(
 		return txHandler.GetGasLimit(), txHandler.GetGasLimit(), nil
 	}
 
+	return gc.splitGasProvided(txSenderShardId, txReceiverShardId, txHandler, moveBalanceConsumption)
+}
+
+func (gc *gasComputation) ComputeGasProvidedByTxInEpoch(senderShard, receiverShard uint32, tx data.TransactionHandler, epoch uint32) (uint64, uint64, error) {
+	if check.IfNil(tx) {
+		return 0, 0, process.ErrNilTransaction
+	}
+	moveGas := gc.economicsFee.ComputeGasLimitInEpoch(tx, epoch)
+	if moveGas > tx.GetGasLimit() {
+		return 0, 0, process.ErrInsufficientGasLimitInTx
+	}
+	return gc.splitGasProvided(senderShard, receiverShard, tx, moveGas)
+}
+
+func (gc *gasComputation) splitGasProvided(txSenderShardId, txReceiverShardId uint32, txHandler data.TransactionHandler, moveBalanceConsumption uint64) (uint64, uint64, error) {
 	txTypeSndShard, txTypeDstShard, _ := gc.txTypeHandler.ComputeTransactionType(txHandler)
 	isSCCall := txTypeDstShard == process.SCDeployment ||
 		txTypeDstShard == process.SCInvoking ||

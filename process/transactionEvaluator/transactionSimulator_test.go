@@ -3,6 +3,7 @@ package transactionEvaluator
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -19,8 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/mock"
 	"github.com/multiversx/mx-chain-go/process/transactionLog"
+	"github.com/multiversx/mx-chain-go/state"
 	"github.com/multiversx/mx-chain-go/storage/storageunit"
 	"github.com/multiversx/mx-chain-go/testscommon"
 	"github.com/multiversx/mx-chain-go/testscommon/hashingMocks"
@@ -166,6 +169,94 @@ func TestTransactionSimulator_ProcessTxProcessingErrShouldSignal(t *testing.T) {
 	require.True(t, cleanCalled)
 }
 
+func TestTransactionSimulator_AccountFailureCleanup(t *testing.T) {
+	t.Parallel()
+
+	args := getTxSimulatorArgs()
+	intermediate := &mock.IntermProcessorContainerStub{}
+	args.IntermediateProcContainer = intermediate
+	failure := errors.New("private processor error")
+	args.TransactionProcessor = &testscommon.TxProcessorStub{
+		ProcessTransactionCalled: func(*transaction.Transaction) (vmcommon.ReturnCode, error) {
+			return vmcommon.UserError, failure
+		},
+	}
+	cleaned := 0
+	args.TxLogsProcessor = &mock.TxLogsProcessorStub{CleanCalled: func() { cleaned++ }}
+	cache, err := storageunit.NewCache(storageunit.CacheConfig{Type: storageunit.LRUCache, Capacity: 10})
+	require.NoError(t, err)
+	args.VMOutputCacher = cache
+	ts, err := NewTransactionSimulator(args)
+	require.NoError(t, err)
+	tx := estimationAccountTransaction()
+	hash, err := core.CalculateHash(args.Marshalizer, args.Hasher, tx)
+	require.NoError(t, err)
+	cache.Put(hash, &vmcommon.VMOutput{}, 1)
+
+	result, err := ts.ProcessTx(tx, &block.Header{})
+	require.ErrorIs(t, err, failure)
+	require.Nil(t, result)
+	require.False(t, cache.Has(hash))
+	require.Equal(t, 1, cleaned)
+
+	failure = errors.Join(process.ErrTransactionNotExecutable, process.ErrInsufficientFunds)
+	collectionErr := errors.New("intermediate results unavailable")
+	intermediate.GetCalled = func(block.Type) (process.IntermediateTransactionHandler, error) {
+		return nil, collectionErr
+	}
+	cache.Put(hash, &vmcommon.VMOutput{}, 1)
+	result, err = ts.ProcessTx(tx, &block.Header{})
+	require.ErrorIs(t, err, collectionErr)
+	require.Nil(t, result)
+	require.False(t, cache.Has(hash))
+
+	intermediate.GetCalled = nil
+	result, err = ts.ProcessTx(tx, &block.Header{})
+	require.NoError(t, err)
+	require.Equal(t, transaction.TxStatusFail, result.Status)
+	require.Equal(t, process.ErrInsufficientFunds.Error(), result.FailReason)
+	require.Nil(t, result.VMOutput)
+
+	failure = nil
+	result, err = ts.ProcessTx(tx, &block.Header{})
+	require.NoError(t, err)
+	require.Equal(t, transaction.TxStatusFail, result.Status)
+	require.Equal(t, vmcommon.UserError.String(), result.FailReason)
+	require.Equal(t, 4, cleaned)
+}
+
+func TestTransactionSimulator_AccountRejectionCauses(t *testing.T) {
+	t.Parallel()
+
+	ts, err := NewTransactionSimulator(getTxSimulatorArgs())
+	require.NoError(t, err)
+	tx := estimationAccountTransaction()
+	marker := process.ErrTransactionNotExecutable
+	internal := errors.New("verifier unavailable")
+	for _, failure := range []error{
+		errors.Join(marker, internal),
+		fmt.Errorf("execution: %w", errors.Join(marker, internal)),
+	} {
+		result, err := ts.prepareOutput(tx, vmcommon.UserError, failure)
+		require.Nil(t, result)
+		require.ErrorIs(t, err, internal)
+		require.ErrorIs(t, err, marker)
+	}
+
+	for _, tc := range []struct{ failure, reason error }{
+		{marker, marker},
+		{fmt.Errorf("private details: %w", marker), marker},
+		{errors.Join(marker, accountAuthentication.ErrInvalidAuthority), accountAuthentication.ErrInvalidAuthority},
+		{errors.Join(marker, process.ErrHigherNonceInTransaction), process.ErrHigherNonceInTransaction},
+		{state.ErrAccountAddressIsReserved, state.ErrAccountAddressIsReserved},
+	} {
+		result, err := ts.prepareOutput(tx, vmcommon.UserError, tc.failure)
+		require.NoError(t, err)
+		require.Equal(t, transaction.TxStatusFail, result.Status)
+		require.Equal(t, tc.reason.Error(), result.FailReason)
+	}
+}
+
 func TestTransactionSimulator_ProcessSCR(t *testing.T) {
 	t.Parallel()
 
@@ -201,8 +292,7 @@ func TestTransactionSimulator_getVMOutputComputeHashFails(t *testing.T) {
 	ts, _ := NewTransactionSimulator(args)
 	require.False(t, ts.IsInterfaceNil())
 
-	_, ok := ts.getVMOutput(nil)
-	require.False(t, ok)
+	require.Nil(t, ts.getVMOutput(nil))
 }
 
 func TestTransactionSimulator_getVMOutput(t *testing.T) {
@@ -217,16 +307,20 @@ func TestTransactionSimulator_getVMOutput(t *testing.T) {
 	ts, _ := NewTransactionSimulator(args)
 	require.False(t, ts.IsInterfaceNil())
 
-	// cannot find vm output in cacher
-	_, ok := ts.getVMOutput(&transaction.Transaction{})
-	require.False(t, ok)
-
-	// wrong data in cacher
 	tx := &transaction.Transaction{}
-	txHash, _ := core.CalculateHash(args.Marshalizer, args.Hasher, tx)
-	args.VMOutputCacher.Put(txHash, 1, 0)
-	_, ok = ts.getVMOutput(tx)
-	require.False(t, ok)
+	require.Nil(t, ts.getVMOutput(tx))
+	txHash, err := core.CalculateHash(args.Marshalizer, args.Hasher, tx)
+	require.NoError(t, err)
+	for _, invalid := range []interface{}{1, (*vmcommon.VMOutput)(nil)} {
+		args.VMOutputCacher.Put(txHash, invalid, 0)
+		require.Nil(t, ts.getVMOutput(tx))
+		require.False(t, args.VMOutputCacher.Has(txHash))
+	}
+
+	output := &vmcommon.VMOutput{}
+	args.VMOutputCacher.Put(txHash, output, 0)
+	require.Same(t, output, ts.getVMOutput(tx))
+	require.Nil(t, ts.getVMOutput(tx))
 }
 
 func TestTransactionSimulator_ProcessTxShouldIncludeScrsAndReceipts(t *testing.T) {

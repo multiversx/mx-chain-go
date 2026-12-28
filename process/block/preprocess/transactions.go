@@ -1089,6 +1089,7 @@ func (txs *transactions) getRemainingGasPerBlockAsScheduled() uint64 {
 func (txs *transactions) SelectOutgoingTransactions(
 	bandwidth uint64,
 	nonce uint64,
+	epoch uint32,
 	haveTimeForSelection func() bool,
 ) ([][]byte, []data.TransactionHandler, error) {
 	wrappedTxs, err := txs.selectTransactionsFromTxPoolForProposal(
@@ -1096,6 +1097,7 @@ func (txs *transactions) SelectOutgoingTransactions(
 		txs.shardCoordinator.SelfId(),
 		bandwidth,
 		nonce,
+		epoch,
 		haveTimeForSelection,
 	)
 	if err != nil {
@@ -1520,6 +1522,7 @@ func (txs *transactions) selectTransactionsFromTxPoolForProposal(
 	dstShardId uint32,
 	gasBandwidth uint64,
 	nonce uint64,
+	epoch uint32,
 	haveTimeForSelection func() bool,
 ) ([]*txcache.WrappedTransaction, error) {
 	strCache := process.ShardCacherIdentifier(sndShardId, dstShardId)
@@ -1552,6 +1555,7 @@ func (txs *transactions) selectTransactionsFromTxPoolForProposal(
 		return nil, err
 	}
 
+	selectionOptions.SetProposalEpoch(epoch)
 	selectedTransactions, _, err := txCache.SelectTransactions(session, selectionOptions, nonce)
 	if err != nil {
 		return nil, err

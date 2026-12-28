@@ -83,7 +83,7 @@ func (bdi *baseDataInterceptor) processInterceptedData(
 ) bool {
 	bdi.processDebugInterceptedDataSuccess(data, msg, fromConnectedPeer)
 
-	err := bdi.processor.Validate(data, msg.Peer())
+	err := bdi.processor.Validate(data, msg.Peer(), msg.BroadcastMethod())
 	if err != nil {
 		log.Trace("intercepted data is not valid",
 			"hash", data.Hash(),

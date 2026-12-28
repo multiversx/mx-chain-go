@@ -711,6 +711,7 @@ func getArgumentsMeta(
 	cryptoComp *mock.CryptoComponentsMock,
 ) interceptorscontainer.CommonInterceptorsContainerFactoryArgs {
 	return interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+		AccountAuthorizer:                       &testscommon.AccountAuthorizerStub{},
 		CoreComponents:                          coreComp,
 		CryptoComponents:                        cryptoComp,
 		Accounts:                                &stateMock.AccountsStub{},

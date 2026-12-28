@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-core-go/data/transaction"
 )
 
 // bunchOfTransactions is a slice of WrappedTransaction pointers
@@ -21,9 +22,7 @@ type WrappedTransaction struct {
 	Size            int64
 	ReceivedAt      time.Time
 
-	// These fields are only set within "precomputeFields".
-	// We don't need to protect them with a mutex, since "precomputeFields" is called only once for each transaction.
-	// Additional note: "WrappedTransaction" objects are created by the Node, in dataRetriever/txpool/shardedTxPool.go.
+	// Cached pricing is immutable. A nil envelope fee means unavailable in feeEpoch.
 	Fee              *big.Int
 	PricePerUnit     uint64
 	TransferredValue *big.Int
@@ -31,6 +30,7 @@ type WrappedTransaction struct {
 
 	// number of tracked (proposed, not yet executed) blocks containing this exact transaction
 	trackedCount atomic.Int32
+	feeEpoch     uint32
 }
 
 func (wrappedTx *WrappedTransaction) isTracked() bool {
@@ -39,20 +39,69 @@ func (wrappedTx *WrappedTransaction) isTracked() bool {
 
 // precomputeFields computes (and caches) the (average) price per gas unit.
 func (wrappedTx *WrappedTransaction) precomputeFields(host MempoolHost) {
-	wrappedTx.Fee = host.ComputeTxFee(wrappedTx.Tx)
-
-	gasLimit := wrappedTx.Tx.GetGasLimit()
-	if gasLimit != 0 {
-		pricePerUnit := big.NewInt(0)
-		_ = pricePerUnit.Div(wrappedTx.Fee, big.NewInt(int64(gasLimit)))
-		// The operation below can't result in an overflow.
-		// PricePerUnit will always be uint64 because of how the fee is computed:
-		// Two uint64s which are multiplied and one of them being the actual gasLimit which is used later for the div.
-		wrappedTx.PricePerUnit = pricePerUnit.Uint64()
-	}
-
 	wrappedTx.TransferredValue = host.GetTransferredValue(wrappedTx.Tx)
 	wrappedTx.FeePayer = wrappedTx.decideFeePayer()
+	if wrappedTx.hasAuthentication() {
+		wrappedTx.feeEpoch = host.GetCurrentEpoch()
+		// Recovered bytes remain available by hash even when this epoch cannot price them.
+		fee, err := host.ComputePoolFeeInEpoch(wrappedTx.Tx, wrappedTx.feeEpoch)
+		if err != nil {
+			wrappedTx.Fee = nil
+			wrappedTx.PricePerUnit = 0
+			return
+		}
+		wrappedTx.Fee = fee
+	} else {
+		wrappedTx.Fee = host.ComputeTxFee(wrappedTx.Tx)
+	}
+	wrappedTx.PricePerUnit = pricePerUnit(wrappedTx.Fee, wrappedTx.Tx.GetGasLimit())
+}
+
+func pricePerUnit(fee *big.Int, gasLimit uint64) uint64 {
+	if gasLimit == 0 || fee == nil {
+		return 0
+	}
+	return new(big.Int).Div(fee, new(big.Int).SetUint64(gasLimit)).Uint64()
+}
+
+func (wrappedTx *WrappedTransaction) hasAuthentication() bool {
+	tx, ok := wrappedTx.Tx.(*transaction.Transaction)
+	return ok && tx.Authentication != nil
+}
+
+func (wrappedTx *WrappedTransaction) updatesAccountKey() bool {
+	tx, ok := wrappedTx.Tx.(*transaction.Transaction)
+	return ok && tx.Authentication != nil && tx.Authentication.Operation == transaction.AccountOperationUpdate
+}
+
+func (wrappedTx *WrappedTransaction) feeInEpoch(host MempoolHost, epoch uint32) (*big.Int, error) {
+	if !wrappedTx.hasAuthentication() || (wrappedTx.feeEpoch == epoch && wrappedTx.Fee != nil) {
+		return wrappedTx.Fee, nil
+	}
+	return host.ComputePoolFeeInEpoch(wrappedTx.Tx, epoch)
+}
+
+func (wrappedTx *WrappedTransaction) forSelection(host MempoolHost, epoch uint32) *WrappedTransaction {
+	if !wrappedTx.hasAuthentication() {
+		return wrappedTx
+	}
+	if wrappedTx.feeEpoch == epoch {
+		if wrappedTx.Fee == nil {
+			return nil
+		}
+		return wrappedTx
+	}
+	fee, err := host.ComputePoolFeeInEpoch(wrappedTx.Tx, epoch)
+	if err != nil || fee == nil {
+		return nil
+	}
+	// Keep the cached transaction and its tracking counter intact.
+	return &WrappedTransaction{
+		Tx: wrappedTx.Tx, TxHash: wrappedTx.TxHash, Size: wrappedTx.Size, ReceivedAt: wrappedTx.ReceivedAt,
+		SenderShardID: wrappedTx.SenderShardID, ReceiverShardID: wrappedTx.ReceiverShardID,
+		TransferredValue: wrappedTx.TransferredValue, FeePayer: wrappedTx.FeePayer,
+		Fee: fee, feeEpoch: epoch, PricePerUnit: pricePerUnit(fee, wrappedTx.Tx.GetGasLimit()),
+	}
 }
 
 func (wrappedTx *WrappedTransaction) decideFeePayer() []byte {

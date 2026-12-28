@@ -80,6 +80,7 @@ func createAccountStub(sndAddr, rcvAddr []byte,
 
 func createArgsForTxProcessor() txproc.ArgsNewTxProcessor {
 	args := txproc.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            &stateMock.AccountsStub{},
 		Hasher:              &hashingMocks.HasherMock{},
 		PubkeyConv:          createMockPubKeyConverter(),
@@ -100,6 +101,8 @@ func createArgsForTxProcessor() txproc.ArgsNewTxProcessor {
 		TxLogsProcessor:     &mock.TxLogsProcessorStub{},
 		EnableRoundsHandler: &testscommon.EnableRoundsHandlerStub{},
 	}
+	args.AccountAuthenticationEpoch = args.EnableEpochsHandler.GetCurrentEpoch
+
 	return args
 }
 

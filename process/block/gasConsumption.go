@@ -9,6 +9,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core/check"
 	"github.com/multiversx/mx-chain-core-go/data"
 	"github.com/multiversx/mx-chain-core-go/data/block"
+	"github.com/multiversx/mx-chain-core-go/data/transaction"
 
 	"golang.org/x/exp/slices"
 
@@ -402,6 +403,7 @@ func (gc *gasConsumption) addPendingIncomingMiniBlocks() ([]data.MiniBlockHeader
 func (gc *gasConsumption) AddOutgoingTransactions(
 	txHashes [][]byte,
 	transactions []data.TransactionHandler,
+	epoch uint32,
 	isProposer bool,
 ) (addedTxHashes [][]byte, pendingMiniBlocksAdded []data.MiniBlockHeaderHandler, err error) {
 	if len(transactions) != len(txHashes) {
@@ -418,12 +420,15 @@ func (gc *gasConsumption) AddOutgoingTransactions(
 	skippedSenders := make(map[string]struct{})
 	addedHashes := make([][]byte, 0)
 	for i := 0; i < len(transactions); i++ {
+		if check.IfNil(transactions[i]) {
+			return nil, nil, process.ErrNilTransaction
+		}
 		_, shouldSkipSender := skippedSenders[string(transactions[i].GetSndAddr())]
 		if shouldSkipSender {
 			continue
 		}
 
-		shouldSkipSender = gc.addOutgoingTransaction(transactions[i], isProposer)
+		shouldSkipSender = gc.addOutgoingTransaction(transactions[i], epoch, isProposer)
 		if shouldSkipSender {
 			skippedSenders[string(transactions[i].GetSndAddr())] = struct{}{}
 			continue
@@ -446,12 +451,9 @@ func (gc *gasConsumption) AddOutgoingTransactions(
 // must be called under mutex protection
 func (gc *gasConsumption) addOutgoingTransaction(
 	tx data.TransactionHandler,
+	epoch uint32,
 	isProposer bool,
 ) bool {
-	if check.IfNil(tx) {
-		return false
-	}
-
 	senderShard := gc.shardCoordinator.SelfId()
 	receiverShard := gc.shardCoordinator.ComputeId(tx.GetRcvAddr())
 
@@ -460,7 +462,7 @@ func (gc *gasConsumption) addOutgoingTransaction(
 		return true
 	}
 
-	gasConsumedInSenderShard, gasConsumedInReceiverShard, err := gc.checkGasConsumedByTx(senderShard, receiverShard, tx)
+	gasConsumedInSenderShard, gasConsumedInReceiverShard, err := gc.checkGasConsumedByTx(senderShard, receiverShard, tx, epoch)
 	if err != nil {
 		log.Warn("addOutgoingTransaction.checkGasConsumedByTx failed", "error", err)
 		return true
@@ -473,12 +475,20 @@ func (gc *gasConsumption) checkGasConsumedByTx(
 	senderShard uint32,
 	receiverShard uint32,
 	tx data.TransactionHandler,
+	epoch uint32,
 ) (uint64, uint64, error) {
-	gasConsumedInSenderShard, gasConsumedInReceiverShard, err := gc.gasHandler.ComputeGasProvidedByTx(senderShard, receiverShard, tx)
+	var gasConsumedInSenderShard, gasConsumedInReceiverShard, maxGasLimitPerTx uint64
+	var err error
+	if typed, ok := tx.(*transaction.Transaction); ok && typed.Authentication != nil {
+		maxGasLimitPerTx = gc.economicsFee.MaxGasLimitPerTxInEpoch(epoch)
+		gasConsumedInSenderShard, gasConsumedInReceiverShard, err = gc.gasHandler.ComputeGasProvidedByTxInEpoch(senderShard, receiverShard, tx, epoch)
+	} else {
+		maxGasLimitPerTx = gc.economicsFee.MaxGasLimitPerTx()
+		gasConsumedInSenderShard, gasConsumedInReceiverShard, err = gc.gasHandler.ComputeGasProvidedByTx(senderShard, receiverShard, tx)
+	}
 	if err != nil {
 		return 0, 0, err
 	}
-	maxGasLimitPerTx := gc.economicsFee.MaxGasLimitPerTx()
 	if gasConsumedInSenderShard > maxGasLimitPerTx ||
 		gasConsumedInReceiverShard > maxGasLimitPerTx ||
 		tx.GetGasLimit() > maxGasLimitPerTx {

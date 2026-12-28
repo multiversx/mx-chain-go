@@ -2,6 +2,7 @@ package transactionEvaluator
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ const gasUsedSlitString = "gas used = "
 
 // ArgsApiTransactionEvaluator holds the arguments required for creating a new transaction evaluator
 type ArgsApiTransactionEvaluator struct {
+	AccountAuthorizer   process.AccountAuthorizer
 	TxTypeHandler       process.TxTypeHandler
 	FeeHandler          process.FeeHandler
 	TxSimulator         facade.TransactionSimulatorProcessor
@@ -36,9 +38,11 @@ type ArgsApiTransactionEvaluator struct {
 	ShardCoordinator    sharding.Coordinator
 	EnableEpochsHandler common.EnableEpochsHandler
 	BlockChain          data.ChainHandler
+	BlockChainHook      process.BlockChainHookHandler
 }
 
 type apiTransactionEvaluator struct {
+	accountAuthorizer   process.AccountAuthorizer
 	accounts            state.AccountsAdapterWithClean
 	peerAccounts        state.AccountsAdapterWithClean
 	shardCoordinator    sharding.Coordinator
@@ -47,11 +51,15 @@ type apiTransactionEvaluator struct {
 	txSimulator         facade.TransactionSimulatorProcessor
 	enableEpochsHandler common.EnableEpochsHandler
 	blockChain          data.ChainHandler
+	blockChainHook      process.BlockChainHookHandler
 	mutExecution        sync.RWMutex
 }
 
 // NewAPITransactionEvaluator will create a new api transaction evaluator
 func NewAPITransactionEvaluator(args ArgsApiTransactionEvaluator) (*apiTransactionEvaluator, error) {
+	if check.IfNil(args.AccountAuthorizer) {
+		return nil, process.ErrNilAccountAuthorizer
+	}
 	if check.IfNil(args.TxTypeHandler) {
 		return nil, process.ErrNilTxTypeHandler
 	}
@@ -76,6 +84,9 @@ func NewAPITransactionEvaluator(args ArgsApiTransactionEvaluator) (*apiTransacti
 	if check.IfNil(args.BlockChain) {
 		return nil, process.ErrNilBlockChain
 	}
+	if check.IfNil(args.BlockChainHook) {
+		return nil, process.ErrNilBlockChainHook
+	}
 	err := core.CheckHandlerCompatibility(args.EnableEpochsHandler, []core.EnableEpochFlag{
 		common.CleanUpInformativeSCRsFlag,
 	})
@@ -84,6 +95,7 @@ func NewAPITransactionEvaluator(args ArgsApiTransactionEvaluator) (*apiTransacti
 	}
 
 	tce := &apiTransactionEvaluator{
+		accountAuthorizer:   args.AccountAuthorizer,
 		txTypeHandler:       args.TxTypeHandler,
 		feeHandler:          args.FeeHandler,
 		txSimulator:         args.TxSimulator,
@@ -92,6 +104,7 @@ func NewAPITransactionEvaluator(args ArgsApiTransactionEvaluator) (*apiTransacti
 		shardCoordinator:    args.ShardCoordinator,
 		enableEpochsHandler: args.EnableEpochsHandler,
 		blockChain:          args.BlockChain,
+		blockChainHook:      args.BlockChainHook,
 	}
 
 	return tce, nil
@@ -112,20 +125,38 @@ func (ate *apiTransactionEvaluator) SimulateTransactionExecution(tx *transaction
 
 // ComputeTransactionGasLimit will calculate how many gas units a transaction will consume
 func (ate *apiTransactionEvaluator) ComputeTransactionGasLimit(tx *transaction.Transaction) (*transaction.CostResponse, error) {
+	if err := checkEstimationInput(tx); err != nil {
+		return nil, err
+	}
+
 	ate.mutExecution.Lock()
 	defer func() {
 		ate.cleanAccounts()
 		ate.mutExecution.Unlock()
 	}()
+	currentHeader := ate.getCurrentBlockHeader()
+	var gasUnits uint64
+	if tx.Authentication != nil {
+		if err := ate.blockChainHook.SetCurrentHeader(currentHeader); err != nil {
+			return nil, err
+		}
+		if _, err := ate.accountAuthorizer.CheckPolicy(tx, ate.blockChainHook.CurrentEpoch()); err != nil {
+			return nil, err
+		}
+		gasUnits = ate.feeHandler.ComputeGasLimit(tx)
+		if gasUnits == math.MaxUint64 {
+			return nil, ErrAccountAuthenticationGasUnavailable
+		}
+	}
 
 	txTypeOnSender, txTypeOnDestination, _ := ate.txTypeHandler.ComputeTransactionType(tx)
 	if txTypeOnSender == process.MoveBalance && txTypeOnDestination == process.MoveBalance {
-		return ate.computeMoveBalanceCost(tx), nil
+		return ate.moveBalanceCost(tx, gasUnits), nil
 	}
 
 	switch txTypeOnSender {
 	case process.SCDeployment, process.SCInvoking, process.BuiltInFunctionCall, process.MoveBalance:
-		return ate.simulateTransactionCost(tx, txTypeOnSender)
+		return ate.simulateTransactionCost(tx, txTypeOnSender, currentHeader, gasUnits)
 	case process.RelayedTx, process.RelayedTxV2:
 		// TODO implement in the next PR
 		return &transaction.CostResponse{
@@ -140,13 +171,20 @@ func (ate *apiTransactionEvaluator) ComputeTransactionGasLimit(tx *transaction.T
 	}
 }
 
-func (ate *apiTransactionEvaluator) computeMoveBalanceCost(tx *transaction.Transaction) *transaction.CostResponse {
-	gasUnits := ate.feeHandler.ComputeGasLimit(tx)
-
-	return &transaction.CostResponse{
-		GasUnits:      gasUnits,
-		ReturnMessage: "",
+func checkEstimationInput(tx *transaction.Transaction) error {
+	if tx == nil {
+		return process.ErrNilTransaction
 	}
+	if tx.Authentication == nil {
+		return nil
+	}
+	if err := tx.CheckAccountAuthenticationIntegrity(); err != nil {
+		return err
+	}
+	if tx.GasPrice == 0 || tx.GasLimit == 0 {
+		return fmt.Errorf("%w: %w", transaction.ErrInvalidAccountAuthentication, ErrAccountAuthenticationGasFieldsRequired)
+	}
+	return nil
 }
 
 // SimulateSCRExecutionCost will simulate a smart contract result execution and will return the results
@@ -165,7 +203,7 @@ func (ate *apiTransactionEvaluator) SimulateSCRExecutionCost(scr *smartContractR
 		return costResponse, nil
 	}
 
-	return ate.prepareCostResponse(res, scr)
+	return ate.prepareCostResponse(res, scr, 0)
 }
 
 func (ate *apiTransactionEvaluator) cleanAccounts() {
@@ -175,31 +213,41 @@ func (ate *apiTransactionEvaluator) cleanAccounts() {
 	}
 }
 
-func (ate *apiTransactionEvaluator) simulateTransactionCost(tx *transaction.Transaction, txType process.TransactionType) (*transaction.CostResponse, error) {
+func (ate *apiTransactionEvaluator) moveBalanceCost(tx *transaction.Transaction, baseGas uint64) *transaction.CostResponse {
+	if tx.Authentication == nil {
+		baseGas = ate.feeHandler.ComputeGasLimit(tx)
+	}
+	return &transaction.CostResponse{GasUnits: baseGas}
+}
+
+func (ate *apiTransactionEvaluator) simulateTransactionCost(
+	tx *transaction.Transaction,
+	txType process.TransactionType,
+	currentHeader data.HeaderHandler,
+	baseGas uint64,
+) (*transaction.CostResponse, error) {
 	err := ate.addMissingFieldsIfNeeded(tx)
 	if err != nil {
 		return nil, err
 	}
 
-	costResponse := &transaction.CostResponse{}
-	currentHeader := ate.getCurrentBlockHeader()
 	res, err := ate.txSimulator.ProcessTx(tx, currentHeader)
 	if err != nil {
-		costResponse.ReturnMessage = err.Error()
-		return costResponse, nil
+		if tx.Authentication != nil {
+			return nil, err
+		}
+		return &transaction.CostResponse{ReturnMessage: err.Error()}, nil
 	}
 
 	isMoveBalanceOk := txType == process.MoveBalance && res.FailReason == ""
 	if isMoveBalanceOk {
-		costResponse.GasUnits = ate.feeHandler.ComputeGasLimit(tx)
-		return costResponse, nil
-
+		return ate.moveBalanceCost(tx, baseGas), nil
 	}
 
-	return ate.prepareCostResponse(res, tx)
+	return ate.prepareCostResponse(res, tx, baseGas)
 }
 
-func (ate *apiTransactionEvaluator) prepareCostResponse(res *txSimData.SimulationResultsWithVMOutput, txHandler data.TransactionHandler) (*transaction.CostResponse, error) {
+func (ate *apiTransactionEvaluator) prepareCostResponse(res *txSimData.SimulationResultsWithVMOutput, txHandler data.TransactionHandler, baseGas uint64) (*transaction.CostResponse, error) {
 	costResponse := &transaction.CostResponse{}
 	returnMessageFromVMOutput := ""
 	if res.VMOutput != nil {
@@ -219,7 +267,7 @@ func (ate *apiTransactionEvaluator) prepareCostResponse(res *txSimData.Simulatio
 	costResponse.SmartContractResults = res.ScResults
 	costResponse.Logs = res.Logs
 	if res.VMOutput.ReturnCode == vmcommon.Ok {
-		costResponse.GasUnits = ate.computeGasUnitsBasedOnVMOutput(txHandler, res.VMOutput) + 1
+		costResponse.GasUnits = ate.computeGasUnitsBasedOnVMOutput(txHandler, res.VMOutput, baseGas) + 1
 		return costResponse, nil
 	}
 
@@ -227,7 +275,7 @@ func (ate *apiTransactionEvaluator) prepareCostResponse(res *txSimData.Simulatio
 	return costResponse, nil
 }
 
-func (ate *apiTransactionEvaluator) computeGasUnitsBasedOnVMOutput(tx data.TransactionHandler, vmOutput *vmcommon.VMOutput) uint64 {
+func (ate *apiTransactionEvaluator) computeGasUnitsBasedOnVMOutput(tx data.TransactionHandler, vmOutput *vmcommon.VMOutput, baseGas uint64) uint64 {
 	isTooMuchGasProvided := strings.Contains(vmOutput.ReturnMessage, smartContract.TooMuchGasProvidedMessage)
 	if !isTooMuchGasProvided {
 		return tx.GetGasLimit() - vmOutput.GasRemaining
@@ -236,7 +284,10 @@ func (ate *apiTransactionEvaluator) computeGasUnitsBasedOnVMOutput(tx data.Trans
 	isTooMuchGasV2MsgFlagSet := ate.enableEpochsHandler.IsFlagEnabled(common.CleanUpInformativeSCRsFlag)
 	if isTooMuchGasV2MsgFlagSet {
 		gasNeededForProcessing := extractGasRemainedFromMessage(vmOutput.ReturnMessage, gasUsedSlitString)
-		return ate.feeHandler.ComputeGasLimit(tx) + gasNeededForProcessing
+		if baseGas == 0 {
+			baseGas = ate.feeHandler.ComputeGasLimit(tx)
+		}
+		return baseGas + gasNeededForProcessing
 	}
 
 	return tx.GetGasLimit() - extractGasRemainedFromMessage(vmOutput.ReturnMessage, gasRemainedSplitString)
@@ -259,6 +310,9 @@ func extractGasRemainedFromMessage(message string, splitString string) uint64 {
 }
 
 func (ate *apiTransactionEvaluator) addMissingFieldsIfNeeded(tx *transaction.Transaction) error {
+	if tx.Authentication != nil {
+		return nil
+	}
 	if tx.GasPrice == 0 {
 		tx.GasPrice = ate.feeHandler.MinGasPrice()
 	}

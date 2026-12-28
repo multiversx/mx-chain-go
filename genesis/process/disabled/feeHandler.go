@@ -217,3 +217,7 @@ func (fh *FeeHandler) ComputeTxFeeBasedOnGasUsedInEpoch(_ data.TransactionWithFe
 func (fh *FeeHandler) IsInterfaceNil() bool {
 	return fh == nil
 }
+
+func (fh *FeeHandler) CheckRecoveryTxValues(_ data.TransactionWithFeeHandler) error {
+	return nil
+}

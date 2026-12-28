@@ -43,13 +43,13 @@ func NewTxInterceptorProcessor(argument *ArgTxInterceptorProcessor) (*TxIntercep
 }
 
 // Validate checks if the intercepted data can be processed
-func (txip *TxInterceptorProcessor) Validate(data process.InterceptedData, _ core.PeerID) error {
+func (txip *TxInterceptorProcessor) Validate(data process.InterceptedData, _ core.PeerID, method p2p.BroadcastMethod) error {
 	interceptedTx, ok := data.(process.InterceptedTransactionHandler)
 	if !ok {
 		return process.ErrWrongTypeAssertion
 	}
 
-	return txip.txValidator.CheckTxValidity(interceptedTx)
+	return txip.txValidator.CheckTxValidityForReceived(interceptedTx, method)
 }
 
 // Save will save the received data into the cacher

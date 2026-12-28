@@ -2,6 +2,8 @@ package crypto
 
 import "errors"
 
+var ErrNilAccountSignatureRegistry = errors.New("account signature registry is nil")
+
 // ErrInvalidSignature is raised for an invalid signature
 var ErrInvalidSignature = errors.New("invalid signature was provided")
 

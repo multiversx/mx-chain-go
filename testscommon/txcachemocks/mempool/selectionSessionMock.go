@@ -12,8 +12,9 @@ import (
 
 // SelectionSessionMock -
 type SelectionSessionMock struct {
-	mutex            sync.Mutex
-	accountByAddress map[string]*stateMock.UserAccountStub
+	IsAuthorizedForSelectionCalled func(tx data.TransactionHandler, epoch uint32) bool
+	mutex                          sync.Mutex
+	accountByAddress               map[string]*stateMock.UserAccountStub
 
 	NumCallsGetAccountNonceAndBalance int
 	GetAccountNonceAndBalanceCalled   func(address []byte) (uint64, *big.Int, bool, error)
@@ -125,4 +126,11 @@ func newDefaultAccount() *stateMock.UserAccountStub {
 		Nonce:   0,
 		Balance: big.NewInt(1000000000000000000),
 	}
+}
+
+func (mock *SelectionSessionMock) IsAuthorizedForSelection(tx data.TransactionHandler, epoch uint32) bool {
+	if mock.IsAuthorizedForSelectionCalled != nil {
+		return mock.IsAuthorizedForSelectionCalled(tx, epoch)
+	}
+	return true
 }

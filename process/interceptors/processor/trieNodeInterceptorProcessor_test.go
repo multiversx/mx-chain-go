@@ -1,6 +1,7 @@
 package processor_test
 
 import (
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -36,7 +37,7 @@ func TestTrieNodesInterceptorProcessor_ValidateShouldWork(t *testing.T) {
 
 	tnip, _ := processor.NewTrieNodesInterceptorProcessor(cache.NewCacherMock())
 
-	assert.Nil(t, tnip.Validate(nil, ""))
+	assert.Nil(t, tnip.Validate(nil, "", p2p.Broadcast))
 }
 
 // ------- Save

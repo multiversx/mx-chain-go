@@ -1,6 +1,7 @@
 package dataValidators
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -8,6 +9,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-go/common"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/sharding"
 	"github.com/multiversx/mx-chain-go/state"
@@ -21,12 +23,13 @@ var log = logger.GetOrCreate("process/dataValidators")
 
 // txValidator represents a tx handler validator that doesn't check the validity of provided txHandler
 type txValidator struct {
+	accountAuthorizer    process.AccountAuthorizer
 	accounts             state.AccountsAdapter
 	shardCoordinator     sharding.Coordinator
 	whiteListHandler     process.WhiteListHandler
 	pubKeyConverter      core.PubkeyConverter
 	txVersionChecker     process.TxVersionCheckerHandler
-	enableEpochsHandler  core.EnableEpochsHandler
+	enableEpochsHandler  common.EnableEpochsHandler
 	maxNonceDeltaAllowed int
 }
 
@@ -37,8 +40,9 @@ func NewTxValidator(
 	whiteListHandler process.WhiteListHandler,
 	pubKeyConverter core.PubkeyConverter,
 	txVersionChecker process.TxVersionCheckerHandler,
-	enableEpochsHandler core.EnableEpochsHandler,
+	enableEpochsHandler common.EnableEpochsHandler,
 	maxNonceDeltaAllowed int,
+	accountAuthorizer process.AccountAuthorizer,
 ) (*txValidator, error) {
 	if check.IfNil(accounts) {
 		return nil, process.ErrNilAccountsAdapter
@@ -59,7 +63,12 @@ func NewTxValidator(
 		return nil, process.ErrNilEnableEpochsHandler
 	}
 
+	if check.IfNil(accountAuthorizer) {
+		return nil, process.ErrNilAccountAuthorizer
+	}
+
 	return &txValidator{
+		accountAuthorizer:    accountAuthorizer,
 		accounts:             accounts,
 		shardCoordinator:     shardCoordinator,
 		whiteListHandler:     whiteListHandler,
@@ -72,17 +81,89 @@ func NewTxValidator(
 
 // CheckTxValidity will filter transactions that needs to be added in pools
 func (txv *txValidator) CheckTxValidity(interceptedTx process.InterceptedTransactionHandler) error {
+	epoch := txv.enableEpochsHandler.GetCurrentEpoch()
+	tx, checkAuthority := txv.accountPolicyRequired(interceptedTx, epoch)
 	interceptedData, ok := interceptedTx.(process.InterceptedData)
-	if ok {
-		if txv.whiteListHandler.IsWhiteListed(interceptedData) {
-			return nil
-		}
+	whitelisted := ok && txv.whiteListHandler.IsWhiteListed(interceptedData)
+	if whitelisted && !checkAuthority {
+		return nil
 	}
 
 	if txv.isSenderInDifferentShard(interceptedTx) {
 		return nil
 	}
 
+	accountHandler, err := txv.getAccountForValidation(interceptedTx)
+	if err != nil {
+		return err
+	}
+
+	if checkAuthority {
+		if err = txv.checkAccountAuthority(tx, accountHandler, epoch); err != nil {
+			return err
+		}
+	}
+	if whitelisted {
+		return nil
+	}
+
+	return txv.checkAccount(interceptedTx, accountHandler)
+}
+
+// CheckTxValidityForReceived permits recovery only for locally requested direct data.
+func (txv *txValidator) CheckTxValidityForReceived(tx process.InterceptedTransactionHandler, method p2p.BroadcastMethod) error {
+	if method == p2p.Direct {
+		if data, ok := tx.(process.InterceptedData); ok && txv.whiteListHandler.IsWhiteListed(data) {
+			return nil
+		}
+	}
+	typedTx, ok := tx.Transaction().(*transaction.Transaction)
+	if ok && typedTx != nil && typedTx.Authentication != nil && !txv.isSenderInDifferentShard(tx) {
+		// Recovery verification does not establish current fee eligibility.
+		checkedTx, ok := tx.(interface{ CheckIntegrity() error })
+		if !ok {
+			return process.ErrWrongTypeAssertion
+		}
+		if err := checkedTx.CheckIntegrity(); err != nil {
+			return err
+		}
+	}
+	return txv.CheckTxValidity(tx)
+}
+
+func (txv *txValidator) accountPolicyRequired(interceptedTx process.InterceptedTransactionHandler, epoch uint32) (*transaction.Transaction, bool) {
+	tx, ok := interceptedTx.Transaction().(*transaction.Transaction)
+	return tx, ok && process.IsAccountPolicyRequired(tx, txv.enableEpochsHandler, epoch)
+}
+
+// CheckTxPolicy screens source authority without checking nonce, balance or signatures.
+func (txv *txValidator) CheckTxPolicy(interceptedTx process.InterceptedTransactionHandler) error {
+	epoch := txv.enableEpochsHandler.GetCurrentEpoch()
+	tx, required := txv.accountPolicyRequired(interceptedTx, epoch)
+	if !required || txv.isSenderInDifferentShard(interceptedTx) {
+		return nil
+	}
+	requiresAccount, err := txv.accountAuthorizer.CheckPolicy(tx, epoch)
+	if err != nil || !requiresAccount {
+		return err
+	}
+	account, err := txv.getAccountForValidation(interceptedTx)
+	if err != nil {
+		return err
+	}
+	return txv.checkAccountAuthority(tx, account, epoch)
+}
+
+func (txv *txValidator) checkAccountAuthority(tx *transaction.Transaction, handler vmcommon.AccountHandler, epoch uint32) error {
+	account, ok := handler.(state.UserAccountHandler)
+	if !ok && !check.IfNil(handler) {
+		return process.ErrWrongTypeAssertion
+	}
+	_, err := txv.accountAuthorizer.CheckAuthority(tx, account, epoch)
+	return err
+}
+
+func (txv *txValidator) getAccountForValidation(interceptedTx process.InterceptedTransactionHandler) (vmcommon.AccountHandler, error) {
 	// for relayed v3, we allow sender accounts that do not exist
 	// only if the transaction is not guarded
 	isRelayedV3 := common.IsRelayedTxV3(interceptedTx.Transaction())
@@ -91,10 +172,10 @@ func (txv *txValidator) CheckTxValidity(interceptedTx process.InterceptedTransac
 	shouldAllowMissingSenderAccount := isRelayedV3 && !hasValue && !isGuardedTx
 	accountHandler, err := txv.getSenderAccount(interceptedTx)
 	if err != nil && !shouldAllowMissingSenderAccount {
-		return err
+		return nil, err
 	}
 
-	return txv.checkAccount(interceptedTx, accountHandler)
+	return accountHandler, nil
 }
 
 func (txv *txValidator) isGuardedTxAfterSupernova(tx data.TransactionHandler) bool {
@@ -216,6 +297,13 @@ func (txv *txValidator) getSenderAccount(interceptedTx process.InterceptedTransa
 	senderAddress := interceptedTx.SenderAddress()
 	accountHandler, err := txv.accounts.GetExistingAccount(senderAddress)
 	if err != nil {
+		if tx, ok := interceptedTx.Transaction().(*transaction.Transaction); ok && tx != nil && tx.Authentication != nil {
+			var missing *state.ErrAccountNotFoundAtBlock
+			if !errors.Is(err, state.ErrAccNotFound) && !errors.As(err, &missing) {
+				return nil, err
+			}
+			return nil, process.ErrAccountNotFound
+		}
 		return nil, fmt.Errorf("%w for address %s and shard %d, err: %s",
 			process.ErrAccountNotFound,
 			txv.pubKeyConverter.SilentEncode(senderAddress, log),

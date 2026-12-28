@@ -2,6 +2,7 @@ package txcache
 
 import (
 	"bytes"
+	"math/big"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 )
@@ -37,11 +38,15 @@ func (tb *trackedBlock) hasSameNonceOrHigherThanGivenNonce(nonce uint64) bool {
 
 // compileBreadcrumbs compiles breadcrumbs for all transactions and returns a map of last nonce per sender.
 // The lastNoncePerSender map is used to update selection offsets after the block is tracked.
-func (tb *trackedBlock) compileBreadcrumbs(txs []*WrappedTransaction) (map[string]uint64, error) {
+func (tb *trackedBlock) compileBreadcrumbs(txs []*WrappedTransaction, host MempoolHost, epoch uint32) (map[string]uint64, error) {
 	lastNoncePerSender := make(map[string]uint64)
 
 	for _, tx := range txs {
-		err := tb.compileBreadcrumb(tx)
+		fee, err := tx.feeInEpoch(host, epoch)
+		if err != nil {
+			return nil, err
+		}
+		err = tb.compileBreadcrumb(tx, fee)
 		if err != nil {
 			log.Debug("trackedBlock.compileBreadcrumbs failed",
 				"err", err,
@@ -76,7 +81,7 @@ func (tb *trackedBlock) unmarkTransactionsAsTracked() {
 	}
 }
 
-func (tb *trackedBlock) compileBreadcrumb(tx *WrappedTransaction) error {
+func (tb *trackedBlock) compileBreadcrumb(tx *WrappedTransaction, fee *big.Int) error {
 	sender := tx.Tx.GetSndAddr()
 	feePayer := tx.FeePayer
 	initialNonce := tx.Tx.GetNonce()
@@ -88,6 +93,7 @@ func (tb *trackedBlock) compileBreadcrumb(tx *WrappedTransaction) error {
 		HasValue: true,
 	})
 
+	senderBreadcrumb.hasKeyUpdate = senderBreadcrumb.hasKeyUpdate || tx.updatesAccountKey()
 	transferredValue := tx.TransferredValue
 	senderBreadcrumb.accumulateConsumedBalance(transferredValue)
 
@@ -106,13 +112,11 @@ func (tb *trackedBlock) compileBreadcrumb(tx *WrappedTransaction) error {
 
 	isSenderTheFeePayer := bytes.Equal(sender, feePayer)
 	if isSenderTheFeePayer {
-		fee := tx.Fee
 		senderBreadcrumb.accumulateConsumedBalance(fee)
 		return nil
 	}
 
 	feePayerBreadcrumb := tb.getOrCreateBreadcrumb(string(feePayer))
-	fee := tx.Fee
 	feePayerBreadcrumb.accumulateConsumedBalance(fee)
 	return nil
 }

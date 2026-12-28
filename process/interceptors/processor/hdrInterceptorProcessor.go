@@ -59,7 +59,7 @@ func NewHdrInterceptorProcessor(argument *ArgHdrInterceptorProcessor) (*HdrInter
 }
 
 // Validate checks if the intercepted data can be processed
-func (hip *HdrInterceptorProcessor) Validate(data process.InterceptedData, _ core.PeerID) error {
+func (hip *HdrInterceptorProcessor) Validate(data process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	interceptedHdr, ok := data.(process.HdrValidatorHandler)
 	if !ok {
 		return process.ErrWrongTypeAssertion

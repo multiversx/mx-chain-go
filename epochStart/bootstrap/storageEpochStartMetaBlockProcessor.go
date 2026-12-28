@@ -61,7 +61,7 @@ func NewStorageEpochStartMetaBlockProcessor(
 }
 
 // Validate will return nil as there is no need for validation
-func (ses *storageEpochStartMetaBlockProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (ses *storageEpochStartMetaBlockProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

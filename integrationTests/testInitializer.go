@@ -1118,15 +1118,16 @@ func AdbEmulateBalanceTxExecution(accounts state.AccountsAdapter, acntSrc, acntD
 func CreateSimpleTxProcessor(accnts state.AccountsAdapter) process.TransactionProcessor {
 	shardCoordinator := mock.NewMultiShardsCoordinatorMock(1)
 	argsNewTxProcessor := txProc.ArgsNewTxProcessor{
-		Accounts:         accnts,
-		Hasher:           TestHasher,
-		PubkeyConv:       TestAddressPubkeyConverter,
-		Marshalizer:      TestMarshalizer,
-		SignMarshalizer:  TestTxSignMarshalizer,
-		ShardCoordinator: shardCoordinator,
-		ScProcessor:      &testscommon.SCProcessorMock{},
-		TxFeeHandler:     &testscommon.UnsignedTxHandlerStub{},
-		TxTypeHandler:    &testscommon.TxTypeHandlerMock{},
+		AccountAuthorizer: &testscommon.AccountAuthorizerStub{},
+		Accounts:          accnts,
+		Hasher:            TestHasher,
+		PubkeyConv:        TestAddressPubkeyConverter,
+		Marshalizer:       TestMarshalizer,
+		SignMarshalizer:   TestTxSignMarshalizer,
+		ShardCoordinator:  shardCoordinator,
+		ScProcessor:       &testscommon.SCProcessorMock{},
+		TxFeeHandler:      &testscommon.UnsignedTxHandlerStub{},
+		TxTypeHandler:     &testscommon.TxTypeHandlerMock{},
 		EconomicsFee: &economicsmocks.EconomicsHandlerMock{
 			ComputeGasLimitCalled: func(tx data.TransactionWithFeeHandler) uint64 {
 				return tx.GetGasLimit()
@@ -1151,6 +1152,8 @@ func CreateSimpleTxProcessor(accnts state.AccountsAdapter) process.TransactionPr
 		GuardianChecker:     &guardianMocks.GuardedAccountHandlerStub{},
 		TxLogsProcessor:     &mock.TxLogsProcessorStub{},
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	txProcessor, _ := txProc.NewTxProcessor(argsNewTxProcessor)
 
 	return txProcessor

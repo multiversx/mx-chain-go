@@ -1838,3 +1838,9 @@ func getExecutionResultToSetOnReplacedHeader(
 
 	return executionResultToSet, nil
 }
+
+func IsAccountPolicyRequired(tx *transaction.Transaction, epochs common.EnableEpochsHandler, epoch uint32) bool {
+	return tx != nil && (tx.Authentication != nil ||
+		epochs.IsFlagEnabledInEpoch(common.AccountKeyRegistrationFlag, epoch) ||
+		epochs.IsFlagEnabledInEpoch(common.AccountConfiguredKeyEnforceFlag, epoch))
+}

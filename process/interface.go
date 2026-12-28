@@ -52,11 +52,20 @@ type TxInfo struct {
 	*TxShardInfo
 }
 
+type AccountAuthorizer interface {
+	CheckPolicy(tx *transaction.Transaction, sourceEpoch uint32) (requiresAccount bool, err error)
+	CheckAuthority(tx *transaction.Transaction, account state.UserAccountHandler, sourceEpoch uint32) (targetCommitment []byte, err error)
+	VerifySignatures(tx *transaction.Transaction) error
+	Authorize(tx *transaction.Transaction, account state.UserAccountHandler, sourceEpoch uint32) (targetCommitment []byte, err error)
+	IsInterfaceNil() bool
+}
+
 // TransactionProcessor is the main interface for transaction execution engine
 type TransactionProcessor interface {
 	ProcessTransaction(transaction *transaction.Transaction) (vmcommon.ReturnCode, error)
 	VerifyTransaction(transaction *transaction.Transaction) error
 	VerifyGuardian(tx *transaction.Transaction, account state.UserAccountHandler) error
+	CheckSelectionAuthority(tx *transaction.Transaction, accounts *state.AccountsEphemeralProvider, epoch uint32) error
 	IsInterfaceNil() bool
 }
 
@@ -93,6 +102,8 @@ type TxTypeHandler interface {
 
 // TxValidator can determine if a provided transaction handler is valid or not from the process point of view
 type TxValidator interface {
+	CheckTxPolicy(interceptedTx InterceptedTransactionHandler) error
+	CheckTxValidityForReceived(interceptedTx InterceptedTransactionHandler, method p2p.BroadcastMethod) error
 	CheckTxValidity(interceptedTx InterceptedTransactionHandler) error
 	CheckTxWhiteList(data InterceptedData) error
 	IsInterfaceNil() bool
@@ -152,7 +163,7 @@ type InterceptedData interface {
 
 // InterceptorProcessor further validates and saves received data
 type InterceptorProcessor interface {
-	Validate(data InterceptedData, fromConnectedPeer core.PeerID) error
+	Validate(data InterceptedData, fromConnectedPeer core.PeerID, method p2p.BroadcastMethod) error
 	Save(data InterceptedData, fromConnectedPeer core.PeerID, topic string, broadcastMethod p2p.BroadcastMethod) (dataSaved bool, err error)
 	RegisterHandler(handler func(topic string, hash []byte, data interface{}))
 	IsInterfaceNil() bool
@@ -200,7 +211,7 @@ type TransactionCoordinator interface {
 	AddTransactions(txHandlers []data.TransactionHandler, blockType block.Type)
 	IsInterfaceNil() bool
 
-	SelectOutgoingTransactions(nonce uint64, haveTimeForSelection func() bool) (selectedTxHashes [][]byte, selectedPendingIncomingMiniBlocks []data.MiniBlockHeaderHandler)
+	SelectOutgoingTransactions(nonce uint64, epoch uint32, haveTimeForSelection func() bool) (selectedTxHashes [][]byte, selectedPendingIncomingMiniBlocks []data.MiniBlockHeaderHandler)
 	CreateMbsCrossShardDstMe(
 		header data.HeaderHandler,
 		processedMiniBlocksInfo map[string]*processedMb.ProcessedMiniBlockInfo,
@@ -273,7 +284,7 @@ type PreProcessor interface {
 
 	GetTransactionsAndRequestMissingForMiniBlock(miniBlock *block.MiniBlock) ([]data.TransactionHandler, int)
 	ProcessMiniBlock(miniBlock *block.MiniBlock, haveTime func() bool, haveAdditionalTime func() bool, scheduledMode bool, partialMbExecutionMode bool, indexOfLastTxProcessed int, preProcessorExecutionInfoHandler PreProcessorExecutionInfoHandler, gasProcessingPolicy GasProcessingPolicy) ([][]byte, int, bool, error)
-	SelectOutgoingTransactions(bandwidth uint64, nonce uint64, haveTimeForSelection func() bool) ([][]byte, []data.TransactionHandler, error)
+	SelectOutgoingTransactions(bandwidth uint64, nonce uint64, epoch uint32, haveTimeForSelection func() bool) ([][]byte, []data.TransactionHandler, error)
 	CreateAndProcessMiniBlocks(haveTime func() bool, randomness []byte) (block.MiniBlockSlice, error)
 
 	GetAllCurrentUsedTxs() map[string]data.TransactionHandler
@@ -842,6 +853,7 @@ type feeHandler interface {
 	ComputeMoveBalanceFee(tx data.TransactionWithFeeHandler) *big.Int
 	ComputeTxFee(tx data.TransactionWithFeeHandler) *big.Int
 	CheckValidityTxValues(tx data.TransactionWithFeeHandler) error
+	CheckRecoveryTxValues(tx data.TransactionWithFeeHandler) error
 	ComputeFeeForProcessing(tx data.TransactionWithFeeHandler, gasToUse uint64) *big.Int
 	MinGasPrice() uint64
 	MaxGasPriceSetGuardian() uint64
@@ -885,6 +897,9 @@ type FeeHandler interface {
 
 // EconomicsDataHandler provides some economics related computation and read access to economics data
 type EconomicsDataHandler interface {
+	GetCurrentEpoch() uint32
+	ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (*big.Int, error)
+	WithAccountAuthenticationEpoch(currentEpoch func() uint32) (FeeHandler, error)
 	rewardsHandler
 	feeHandler
 	SetStatusHandler(statusHandler core.AppStatusHandler) error
@@ -981,6 +996,7 @@ type GasHandler interface {
 	RestoreGasSinceLastReset(key []byte)
 	ComputeGasProvidedByMiniBlock(*block.MiniBlock, map[string]data.TransactionHandler) (uint64, uint64, error)
 	ComputeGasProvidedByTx(txSenderShardId uint32, txReceiverShardId uint32, txHandler data.TransactionHandler) (uint64, uint64, error)
+	ComputeGasProvidedByTxInEpoch(senderShard, receiverShard uint32, tx data.TransactionHandler, epoch uint32) (uint64, uint64, error)
 	IsInterfaceNil() bool
 }
 
@@ -1667,6 +1683,7 @@ type GasComputation interface {
 	AddOutgoingTransactions(
 		txHashes [][]byte,
 		transactions []data.TransactionHandler,
+		epoch uint32,
 		isProposer bool,
 	) (addedTxHashes [][]byte, pendingMiniBlocksAdded []data.MiniBlockHeaderHandler, err error)
 	GetBandwidthForTransactions() uint64
@@ -1693,6 +1710,8 @@ type ShardCoordinator interface {
 
 // AOTSelectionResult contains the result of pre-selected transactions
 type AOTSelectionResult struct {
+	ParentHash          []byte
+	Epoch               uint32
 	TxHashes            [][]byte
 	GasProvided         uint64
 	PredictedBlockNonce uint64

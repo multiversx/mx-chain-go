@@ -83,7 +83,7 @@ func TestTxInterceptorProcessor_ValidateNilTxShouldErr(t *testing.T) {
 
 	txip, _ := processor.NewTxInterceptorProcessor(createMockTxArgument())
 
-	err := txip.Validate(nil, "")
+	err := txip.Validate(nil, "", p2p.Broadcast)
 
 	assert.Equal(t, process.ErrWrongTypeAssertion, err)
 }
@@ -104,7 +104,7 @@ func TestTxInterceptorProcessor_ValidateReturnsFalseShouldErr(t *testing.T) {
 		testscommon.InterceptedDataStub
 		mock.InterceptedTxHandlerStub
 	}{}
-	err := txip.Validate(txInterceptedData, "")
+	err := txip.Validate(txInterceptedData, "", p2p.Broadcast)
 
 	assert.NotNil(t, err)
 	assert.True(t, strings.Contains(err.Error(), expectedErr.Error()))
@@ -125,7 +125,7 @@ func TestTxInterceptorProcessor_ValidateReturnsTrueShouldWork(t *testing.T) {
 		testscommon.InterceptedDataStub
 		mock.InterceptedTxHandlerStub
 	}{}
-	err := txip.Validate(txInterceptedData, "")
+	err := txip.Validate(txInterceptedData, "", p2p.Broadcast)
 
 	assert.Nil(t, err)
 }
@@ -206,4 +206,25 @@ func TestTxInterceptorProcessor_IsInterfaceNil(t *testing.T) {
 	var txip *processor.TxInterceptorProcessor
 
 	assert.True(t, check.IfNil(txip))
+}
+
+func TestTxInterceptorProcessorPassesDeliveryMethod(t *testing.T) {
+	for _, method := range []p2p.BroadcastMethod{p2p.Broadcast, p2p.Direct} {
+		args := createMockTxArgument()
+		called := false
+		expected := errors.New("received validation")
+		args.TxValidator = &mock.TxValidatorStub{CheckTxValidityForReceivedCalled: func(_ process.InterceptedTransactionHandler, got p2p.BroadcastMethod) error {
+			assert.Equal(t, method, got)
+			called = true
+			return expected
+		}}
+		txip, err := processor.NewTxInterceptorProcessor(args)
+		assert.NoError(t, err)
+		data := &struct {
+			testscommon.InterceptedDataStub
+			mock.InterceptedTxHandlerStub
+		}{}
+		assert.ErrorIs(t, txip.Validate(data, "peer", method), expected)
+		assert.True(t, called)
+	}
 }

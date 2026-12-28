@@ -52,8 +52,8 @@ func (computer *virtualSessionComputer) handleGlobalAccountBreadcrumbs(
 			return err
 		}
 
-		if !globalBreadcrumb.isContinuousWithSessionNonce(accountNonce) {
-			log.Debug("virtualSessionComputer.handleGlobalAccountBreadcrumbs global breadcrumb not continuous with session nonce, creating blocked record",
+		if globalBreadcrumb.pendingKeyUpdateBlocks > 0 || !globalBreadcrumb.isContinuousWithSessionNonce(accountNonce) {
+			log.Debug("virtualSessionComputer.handleGlobalAccountBreadcrumbs creating blocked record",
 				"address", address,
 				"accountNonce", accountNonce,
 				"breadcrumb nonce", globalBreadcrumb.firstNonce,
@@ -125,7 +125,7 @@ func (computer *virtualSessionComputer) fromGlobalBreadcrumbToVirtualRecord(
 }
 
 // createBlockedVirtualRecord creates a virtual record with an unset nonce (blocked) for an account
-// whose global breadcrumb is discontinuous with the session nonce.
+// with a pending key update or discontinuous nonce.
 // This prevents the selection logic from selecting transactions for this sender,
 // because detectSkippableSender will see errNonceNotSet and skip the sender entirely.
 // The consumed balance from the global breadcrumb is still preserved for correct relayer balance tracking.

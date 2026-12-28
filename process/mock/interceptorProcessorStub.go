@@ -14,7 +14,7 @@ type InterceptorProcessorStub struct {
 }
 
 // Validate -
-func (ips *InterceptorProcessorStub) Validate(data process.InterceptedData, _ core.PeerID) error {
+func (ips *InterceptorProcessorStub) Validate(data process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return ips.ValidateCalled(data)
 }
 

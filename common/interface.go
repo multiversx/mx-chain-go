@@ -296,6 +296,7 @@ type RootHashHolder interface {
 
 // TxSelectionOptions holds transactions selection options (parameters)
 type TxSelectionOptions interface {
+	GetProposalEpoch() core.OptionalUint32
 	GetGasRequested() uint64
 	GetMaxNumTxs() int
 	HaveTimeForSelection() bool

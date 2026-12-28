@@ -9,6 +9,8 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/stretchr/testify/require"
+
+	"github.com/multiversx/mx-chain-go/testscommon/txcachemocks/mempool"
 )
 
 func requireEqualGlobalAccountsBreadcrumbs(
@@ -87,7 +89,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err := tb1.compileBreadcrumbs(txs)
+		_, err := tb1.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// update the global state
@@ -142,7 +144,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err = tb2.compileBreadcrumbs(txs)
+		_, err = tb2.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// update the global state
@@ -244,7 +246,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err := tb3.compileBreadcrumbs(txs)
+		_, err := tb3.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// update the global state
@@ -300,7 +302,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err = tb4.compileBreadcrumbs(txs)
+		_, err = tb4.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// update the global state
@@ -355,7 +357,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err = tb5.compileBreadcrumbs(txs)
+		_, err = tb5.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// propose
@@ -518,7 +520,7 @@ func Test_shouldWorkOnDifferentScenarios(t *testing.T) {
 		}
 
 		// compile its breadcrumbs
-		_, err = tb6.compileBreadcrumbs(txs)
+		_, err = tb6.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		// update the global state
@@ -591,7 +593,7 @@ func Test_updateGlobalBreadcrumbsOnRemovedBlockOnProposed(t *testing.T) {
 			tx1, tx2,
 		}
 
-		_, err := tb1.compileBreadcrumbs(txs)
+		_, err := tb1.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		err = gabc.updateOnRemovedBlockWithSameNonceOrAbove(tb1)
@@ -622,7 +624,7 @@ func Test_updateGlobalBreadcrumbsOnRemovedBlockOnProposed(t *testing.T) {
 			tx1, tx2,
 		}
 
-		_, err := tb1.compileBreadcrumbs(txs)
+		_, err := tb1.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		err = gabc.updateOnRemovedBlockWithSameNonceOrAbove(tb1)
@@ -646,7 +648,7 @@ func Test_updateGlobalBreadcrumbsOnRemovedBlockOnExecuted(t *testing.T) {
 			tx1, tx2,
 		}
 
-		_, err := tb1.compileBreadcrumbs(txs)
+		_, err := tb1.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		err = gabc.updateOnRemovedBlockWithSameNonceOrBelow(tb1)
@@ -677,7 +679,7 @@ func Test_updateGlobalBreadcrumbsOnRemovedBlockOnExecuted(t *testing.T) {
 			tx1, tx2,
 		}
 
-		_, err := tb1.compileBreadcrumbs(txs)
+		_, err := tb1.compileBreadcrumbs(txs, mempool.NewMempoolHostMock(), 0)
 		require.NoError(t, err)
 
 		err = gabc.updateOnRemovedBlockWithSameNonceOrBelow(tb1)

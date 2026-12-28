@@ -59,7 +59,14 @@ func (pcf *processComponentsFactory) createAPITransactionEvaluator(epochStartTri
 		return nil, nil, err
 	}
 
-	txSimulatorProcessorArgs, vmContainerFactory, txTypeHandler, scrProcessor, err := pcf.createArgsTxSimulatorProcessor(simulationAccountsDB, simulationPeerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger)
+	accountAuthorizer, err := pcf.newAccountAuthorizer()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	txSimulatorProcessorArgs, vmContainerFactory, txTypeHandler, scrProcessor, err := pcf.createArgsTxSimulatorProcessor(
+		simulationAccountsDB, simulationPeerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger, accountAuthorizer,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -88,15 +95,22 @@ func (pcf *processComponentsFactory) createAPITransactionEvaluator(epochStartTri
 		return nil, nil, err
 	}
 
+	executionFees, err := pcf.coreData.EconomicsData().WithAccountAuthenticationEpoch(vmContainerFactory.BlockChainHookImpl().CurrentEpoch)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	apiTransactionEvaluator, err := transactionEvaluator.NewAPITransactionEvaluator(transactionEvaluator.ArgsApiTransactionEvaluator{
+		AccountAuthorizer:   accountAuthorizer,
 		TxTypeHandler:       txTypeHandler,
-		FeeHandler:          pcf.coreData.EconomicsData(),
+		FeeHandler:          executionFees,
 		TxSimulator:         txSimulator,
 		Accounts:            simulationAccountsDB,
 		PeerAccounts:        simulationPeerAccounts,
 		ShardCoordinator:    pcf.bootstrapComponents.ShardCoordinator(),
 		EnableEpochsHandler: pcf.coreData.EnableEpochsHandler(),
 		BlockChain:          pcf.data.Blockchain(),
+		BlockChainHook:      vmContainerFactory.BlockChainHookImpl(),
 	})
 
 	return apiTransactionEvaluator, vmContainerFactory, err
@@ -108,12 +122,13 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessor(
 	vmOutputCacher storage.Cacher,
 	txLogsProcessor process.TransactionLogProcessor,
 	epochStartTrigger process.EpochStartTriggerHandler,
+	accountAuthorizer process.AccountAuthorizer,
 ) (transactionEvaluator.ArgsTxSimulator, process.VirtualMachinesContainerFactory, process.TxTypeHandler, process.SmartContractResultProcessor, error) {
 	shardID := pcf.bootstrapComponents.ShardCoordinator().SelfId()
 	if shardID == core.MetachainShardId {
 		return pcf.createArgsTxSimulatorProcessorForMeta(accountsAdapter, peerAccounts, vmOutputCacher, txLogsProcessor, epochStartTrigger)
 	} else {
-		return pcf.createArgsTxSimulatorProcessorShard(accountsAdapter, vmOutputCacher, txLogsProcessor, epochStartTrigger)
+		return pcf.createArgsTxSimulatorProcessorShard(accountsAdapter, vmOutputCacher, txLogsProcessor, epochStartTrigger, accountAuthorizer)
 	}
 }
 
@@ -273,6 +288,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	vmOutputCacher storage.Cacher,
 	txLogsProcessor process.TransactionLogProcessor,
 	epochStartTrigger process.EpochStartTriggerHandler,
+	accountAuthorizer process.AccountAuthorizer,
 ) (transactionEvaluator.ArgsTxSimulator, process.VirtualMachinesContainerFactory, process.TxTypeHandler, process.SmartContractResultProcessor, error) {
 	args := transactionEvaluator.ArgsTxSimulator{}
 
@@ -347,8 +363,13 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	}
 	txFeeHandler := &processDisabled.FeeHandler{}
 
+	executionFees, err := pcf.coreData.EconomicsData().WithAccountAuthenticationEpoch(vmContainerFactory.BlockChainHookImpl().CurrentEpoch)
+	if err != nil {
+		return args, nil, nil, nil, err
+	}
+
 	gasHandler, err := preprocess.NewGasComputation(
-		pcf.coreData.EconomicsData(),
+		executionFees,
 		txTypeHandler,
 		pcf.coreData.EnableEpochsHandler(),
 	)
@@ -383,7 +404,7 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 		ShardCoordinator:    pcf.bootstrapComponents.ShardCoordinator(),
 		ScrForwarder:        scForwarder,
 		TxFeeHandler:        &processDisabled.FeeHandler{},
-		EconomicsFee:        pcf.coreData.EconomicsData(),
+		EconomicsFee:        executionFees,
 		TxTypeHandler:       txTypeHandler,
 		GasHandler:          gasHandler,
 		GasSchedule:         pcf.gasSchedule,
@@ -402,25 +423,27 @@ func (pcf *processComponentsFactory) createArgsTxSimulatorProcessorShard(
 	}
 
 	argsTxProcessor := transaction.ArgsNewTxProcessor{
-		Accounts:            accountsAdapter,
-		Hasher:              pcf.coreData.Hasher(),
-		PubkeyConv:          pcf.coreData.AddressPubKeyConverter(),
-		Marshalizer:         pcf.coreData.InternalMarshalizer(),
-		SignMarshalizer:     pcf.coreData.TxMarshalizer(),
-		ShardCoordinator:    pcf.bootstrapComponents.ShardCoordinator(),
-		ScProcessor:         scProcessorProxy,
-		TxFeeHandler:        txFeeHandler,
-		TxTypeHandler:       txTypeHandler,
-		EconomicsFee:        pcf.coreData.EconomicsData(),
-		ReceiptForwarder:    receiptTxInterim,
-		BadTxForwarder:      badTxInterim,
-		ArgsParser:          argsParser,
-		ScrForwarder:        scForwarder,
-		EnableEpochsHandler: pcf.coreData.EnableEpochsHandler(),
-		EnableRoundsHandler: pcf.coreData.EnableRoundsHandler(),
-		TxVersionChecker:    pcf.coreData.TxVersionChecker(),
-		GuardianChecker:     pcf.bootstrapComponents.GuardedAccountHandler(),
-		TxLogsProcessor:     txLogsProcessor,
+		AccountAuthorizer:          accountAuthorizer,
+		AccountAuthenticationEpoch: vmContainerFactory.BlockChainHookImpl().CurrentEpoch,
+		Accounts:                   accountsAdapter,
+		Hasher:                     pcf.coreData.Hasher(),
+		PubkeyConv:                 pcf.coreData.AddressPubKeyConverter(),
+		Marshalizer:                pcf.coreData.InternalMarshalizer(),
+		SignMarshalizer:            pcf.coreData.TxMarshalizer(),
+		ShardCoordinator:           pcf.bootstrapComponents.ShardCoordinator(),
+		ScProcessor:                scProcessorProxy,
+		TxFeeHandler:               txFeeHandler,
+		TxTypeHandler:              txTypeHandler,
+		EconomicsFee:               executionFees,
+		ReceiptForwarder:           receiptTxInterim,
+		BadTxForwarder:             badTxInterim,
+		ArgsParser:                 argsParser,
+		ScrForwarder:               scForwarder,
+		EnableEpochsHandler:        pcf.coreData.EnableEpochsHandler(),
+		EnableRoundsHandler:        pcf.coreData.EnableRoundsHandler(),
+		TxVersionChecker:           pcf.coreData.TxVersionChecker(),
+		GuardianChecker:            pcf.bootstrapComponents.GuardedAccountHandler(),
+		TxLogsProcessor:            txLogsProcessor,
 	}
 
 	txProcessor, err := transaction.NewTxProcessor(argsTxProcessor)

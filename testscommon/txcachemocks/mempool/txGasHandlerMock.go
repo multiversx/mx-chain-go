@@ -85,3 +85,11 @@ func (ghm *TxGasHandlerMock) ComputeTxFee(tx data.TransactionWithFeeHandler) *bi
 func (ghm *TxGasHandlerMock) IsInterfaceNil() bool {
 	return ghm == nil
 }
+
+func (mock *TxGasHandlerMock) GetCurrentEpoch() uint32 {
+	return 0
+}
+
+func (mock *TxGasHandlerMock) ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, _ uint32) (*big.Int, error) {
+	return mock.ComputeTxFee(tx), nil
+}

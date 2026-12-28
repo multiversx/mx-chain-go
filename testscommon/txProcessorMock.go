@@ -12,6 +12,7 @@ import (
 
 // TxProcessorMock -
 type TxProcessorMock struct {
+	CheckSelectionAuthorityCalled    func(tx *transaction.Transaction, accounts *state.AccountsEphemeralProvider, epoch uint32) error
 	ProcessTransactionCalled         func(transaction *transaction.Transaction) (vmcommon.ReturnCode, error)
 	VerifyTransactionCalled          func(tx *transaction.Transaction) error
 	VerifyGuardianCalled             func(tx *transaction.Transaction, account state.UserAccountHandler) error
@@ -65,4 +66,11 @@ func (etm *TxProcessorMock) ProcessSmartContractResult(scr *smartContractResult.
 // IsInterfaceNil returns true if there is no value under the interface
 func (etm *TxProcessorMock) IsInterfaceNil() bool {
 	return etm == nil
+}
+
+func (proc *TxProcessorMock) CheckSelectionAuthority(tx *transaction.Transaction, accounts *state.AccountsEphemeralProvider, epoch uint32) error {
+	if proc.CheckSelectionAuthorityCalled != nil {
+		return proc.CheckSelectionAuthorityCalled(tx, accounts, epoch)
+	}
+	return nil
 }

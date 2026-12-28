@@ -87,6 +87,7 @@ import (
 	"github.com/multiversx/mx-chain-go/p2p"
 	p2pFactory "github.com/multiversx/mx-chain-go/p2p/factory"
 	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	"github.com/multiversx/mx-chain-go/process/block"
 	"github.com/multiversx/mx-chain-go/process/block/bootstrapStorage"
 	"github.com/multiversx/mx-chain-go/process/block/postprocess"
@@ -346,6 +347,7 @@ type ArgTestProcessorNode struct {
 	EconomicsConfig         *config.EconomicsConfig
 	DataPool                dataRetriever.PoolsHolder
 	TrieStore               storage.Storer
+	SkipFullSCQueryService  bool
 	HardforkPk              crypto.PublicKey
 	GenesisFile             string
 	NodeKeys                *TestNodeKeys
@@ -554,11 +556,13 @@ func newBaseTestProcessorNode(args ArgTestProcessorNode) *TestProcessorNode {
 	fullArchiveMessenger := CreateMessengerWithNoDiscoveryAndPeersRatingHandler(peersRatingHandler, p2pKey)
 
 	genericEpochNotifier := forking.NewGenericEpochNotifier()
-	epochsConfig := args.EpochsConfig
-	if epochsConfig == nil {
-		epochsConfig = GetDefaultEnableEpochsConfig()
+	var epochsConfig config.EnableEpochs
+	if args.EpochsConfig == nil {
+		epochsConfig = *GetDefaultEnableEpochsConfig()
+	} else {
+		epochsConfig = withAccountAuthenticationDefaults(*args.EpochsConfig)
 	}
-	enableEpochsHandler, _ := enablers.NewEnableEpochsHandler(*epochsConfig, genericEpochNotifier)
+	enableEpochsHandler, _ := enablers.NewEnableEpochsHandler(epochsConfig, genericEpochNotifier)
 
 	nodeOperationMode := common.NormalOperation
 	if len(args.NodeOperationMode) != 0 {
@@ -596,7 +600,7 @@ func newBaseTestProcessorNode(args ArgTestProcessorNode) *TestProcessorNode {
 		PeersRatingHandler:            peersRatingHandler,
 		MainPeerShardMapper:           mock.NewNetworkShardingCollectorMock(),
 		FullArchivePeerShardMapper:    mock.NewNetworkShardingCollectorMock(),
-		EnableEpochs:                  *epochsConfig,
+		EnableEpochs:                  epochsConfig,
 		UseValidVmBlsSigVerifier:      args.WithBLSSigVerifier,
 		StorageBootstrapper:           &mock.StorageBootstrapperMock{},
 		BootstrapStorer:               &mock.BoostrapStorerMock{},
@@ -949,8 +953,8 @@ func (tpn *TestProcessorNode) initTestNodeWithArgs(args ArgTestProcessorNode) {
 			Uint64ByteSliceConverter: TestUint64Converter,
 		}
 		tpn.SCQueryService, _ = smartContract.NewSCQueryService(argsNewScQueryService)
-	} else {
-		tpn.createFullSCQueryService(gasMap, vmConfig)
+	} else if !args.SkipFullSCQueryService {
+		log.LogIfError(tpn.createFullSCQueryService(gasMap, vmConfig))
 	}
 
 	if args.WithSync {
@@ -990,16 +994,19 @@ func (tpn *TestProcessorNode) initTestNodeWithArgs(args ArgTestProcessorNode) {
 	}
 }
 
-func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[string]uint64, vmConfig *config.VirtualMachineConfig) {
+func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[string]uint64, vmConfig *config.VirtualMachineConfig) error {
 	var vmFactory process.VirtualMachinesContainerFactory
 
+	// Queries must load committed roots independently of in-flight transactions.
+	storageManager := tpn.TrieStorageManagers[dataRetriever.UserAccountsUnit.String()]
+	queryAccounts, _ := CreateAccountsDBWithEnableEpochsHandler(UserAccount, storageManager, tpn.EnableEpochsHandler)
 	gasSchedule := mock.NewGasScheduleNotifierMock(gasMap)
 	argsBuiltIn := builtInFunctions.ArgsCreateBuiltInFunctionContainer{
 		GasSchedule:               gasSchedule,
 		MapDNSAddresses:           make(map[string]struct{}),
 		MapDNSV2Addresses:         make(map[string]struct{}),
 		Marshalizer:               TestMarshalizer,
-		Accounts:                  tpn.AccntState,
+		Accounts:                  queryAccounts,
 		ShardCoordinator:          tpn.ShardCoordinator,
 		EpochNotifier:             tpn.EpochNotifier,
 		EnableEpochsHandler:       tpn.EnableEpochsHandler,
@@ -1007,12 +1014,15 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		GuardedAccountHandler:     tpn.GuardedAccountHandler,
 	}
 	argsBuiltIn.AutomaticCrawlerAddresses = GenerateOneAddressPerShard(argsBuiltIn.ShardCoordinator)
-	builtInFuncFactory, _ := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
+	builtInFuncFactory, err := builtInFunctions.CreateBuiltInFunctionsFactory(argsBuiltIn)
+	if err != nil {
+		return err
+	}
 
 	smartContractsCache := cacheMocks.NewCacherMock()
 
 	argsHook := hooks.ArgBlockChainHook{
-		Accounts:                 tpn.AccntState,
+		Accounts:                 queryAccounts,
 		PubkeyConv:               TestAddressPubkeyConverter,
 		StorageService:           tpn.Storage,
 		ShardCoordinator:         tpn.ShardCoordinator,
@@ -1033,15 +1043,26 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		RoundHandler:             tpn.RoundHandler,
 	}
 
-	var apiBlockchain data.ChainHandler
-	if tpn.ShardCoordinator.SelfId() == core.MetachainShardId {
-		apiBlockchain, _ = blockchain.NewMetaChain(statusHandlerMock.NewAppStatusHandlerMock())
-		argsHook.BlockChain = apiBlockchain
+	isMeta := tpn.ShardCoordinator.SelfId() == core.MetachainShardId
+	if isMeta {
+		argsHook.BlockChain, err = blockchain.NewMetaChain(statusHandlerMock.NewAppStatusHandlerMock())
+	} else {
+		argsHook.BlockChain, err = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
+	}
+	if err != nil {
+		return err
+	}
+	blockChainHookImpl, err := hooks.NewBlockChainHookImpl(argsHook)
+	if err != nil {
+		return err
+	}
 
+	if isMeta {
 		tpn.EnableEpochs = config.EnableEpochs{}
-		sigVerifier, _ := disabled.NewMessageSignVerifier(&mock.KeyGenMock{})
-
-		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
+		sigVerifier, verifierErr := disabled.NewMessageSignVerifier(&mock.KeyGenMock{})
+		if verifierErr != nil {
+			return verifierErr
+		}
 		argsNewVmFactory := metaProcess.ArgsNewVMContainerFactory{
 			BlockChainHook:      blockChainHookImpl,
 			PubkeyConv:          argsHook.PubkeyConv,
@@ -1108,7 +1129,7 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 				},
 			},
 			ValidatorAccountsDB: tpn.PeerState,
-			UserAccountsDB:      tpn.AccntState,
+			UserAccountsDB:      queryAccounts,
 			ChanceComputer:      tpn.NodesCoordinator,
 			ShardCoordinator:    tpn.ShardCoordinator,
 			EnableEpochsHandler: tpn.EnableEpochsHandler,
@@ -1118,13 +1139,12 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		tpn.EpochNotifier.CheckEpoch(&testscommon.HeaderHandlerStub{
 			EpochField: tpn.EnableEpochs.DelegationSmartContractEnableEpoch,
 		})
-		vmFactory, _ = metaProcess.NewVMContainerFactory(argsNewVmFactory)
+		vmFactory, err = metaProcess.NewVMContainerFactory(argsNewVmFactory)
 	} else {
-		apiBlockchain, _ = blockchain.NewBlockChain(statusHandlerMock.NewAppStatusHandlerMock())
-		argsHook.BlockChain = apiBlockchain
-
-		esdtTransferParser, _ := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
-		blockChainHookImpl, _ := hooks.NewBlockChainHookImpl(argsHook)
+		esdtTransferParser, parserErr := parsers.NewESDTTransferParserWithEnableEpochs(TestMarshalizer, tpn.EnableEpochsHandler)
+		if parserErr != nil {
+			return parserErr
+		}
 		argsNewVMFactory := shard.ArgVMContainerFactory{
 			Config:              *vmConfig,
 			BlockChainHook:      blockChainHookImpl,
@@ -1138,18 +1158,26 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 			Hasher:              TestHasher,
 			PubKeyConverter:     TestAddressPubkeyConverter,
 		}
-		vmFactory, _ = shard.NewVMContainerFactory(argsNewVMFactory)
+		vmFactory, err = shard.NewVMContainerFactory(argsNewVMFactory)
+	}
+	if err != nil {
+		return err
+	}
+	vmContainer, err := vmFactory.Create()
+	if err != nil {
+		return err
+	}
+	err = builtInFuncFactory.SetPayableHandler(vmFactory.BlockChainHookImpl())
+	if err != nil {
+		return errors.Join(err, vmContainer.Close())
 	}
 
-	vmContainer, _ := vmFactory.Create()
-
-	_ = builtInFuncFactory.SetPayableHandler(vmFactory.BlockChainHookImpl())
 	argsNewScQueryService := smartContract.ArgsNewSCQueryService{
 		VmContainer:              vmContainer,
 		EconomicsFee:             tpn.EconomicsData,
 		BlockChainHook:           vmFactory.BlockChainHookImpl(),
 		MainBlockChain:           tpn.BlockChain,
-		APIBlockChain:            apiBlockchain,
+		APIBlockChain:            argsHook.BlockChain,
 		WasmVMChangeLocker:       tpn.WasmVMChangeLocker,
 		Bootstrapper:             tpn.Bootstrapper,
 		AllowExternalQueriesChan: common.GetClosedUnbufferedChannel(),
@@ -1160,7 +1188,12 @@ func (tpn *TestProcessorNode) createFullSCQueryService(gasMap map[string]map[str
 		Hasher:                   TestHasher,
 		Uint64ByteSliceConverter: TestUint64Converter,
 	}
-	tpn.SCQueryService, _ = smartContract.NewSCQueryService(argsNewScQueryService)
+	service, err := smartContract.NewSCQueryService(argsNewScQueryService)
+	if err != nil {
+		return errors.Join(err, vmContainer.Close())
+	}
+	tpn.SCQueryService = service
+	return nil
 }
 
 // InitializeProcessors will reinitialize processors
@@ -1441,6 +1474,11 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 	cryptoComponents.MultiSigContainer = cryptoMocks.NewMultiSignerContainerMock(TestMultiSig)
 	cryptoComponents.BlKeyGen = tpn.OwnAccount.KeygenBlockSign
 	cryptoComponents.TxKeyGen = tpn.OwnAccount.KeygenTxSign
+	accountAuthorizer, authErr := accountAuthentication.NewAuthorizer(cryptoComponents.AccountSignatureRegistry(), tpn.EnableEpochsHandler, tpn.GuardedAccountHandler, tpn.ChainID)
+	if authErr != nil {
+		log.Error("cannot create account authorizer", "error", authErr)
+		return
+	}
 
 	interceptorDataVerifierArgs := interceptorsFactory.InterceptedDataVerifierFactoryArgs{
 		InterceptedDataVerifierConfig: config.InterceptedDataVerifierConfig{
@@ -1468,6 +1506,7 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 		coreComponents.HardforkTriggerPubKeyField = providedHardforkPk
 
 		metaInterceptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+			AccountAuthorizer:                       accountAuthorizer,
 			CoreComponents:                          coreComponents,
 			CryptoComponents:                        cryptoComponents,
 			Accounts:                                tpn.AccntState,
@@ -1548,6 +1587,7 @@ func (tpn *TestProcessorNode) initInterceptors(heartbeatPk string) {
 		coreComponents.HardforkTriggerPubKeyField = providedHardforkPk
 
 		shardIntereptorContainerFactoryArgs := interceptorscontainer.CommonInterceptorsContainerFactoryArgs{
+			AccountAuthorizer:                       accountAuthorizer,
 			CoreComponents:                          coreComponents,
 			CryptoComponents:                        cryptoComponents,
 			Accounts:                                tpn.AccntState,
@@ -1915,6 +1955,7 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 
 	receiptsHandler, _ := tpn.InterimProcContainer.Get(dataBlock.ReceiptBlock)
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &testscommon.AccountAuthorizerStub{},
 		Accounts:            tpn.AccntState,
 		Hasher:              TestHasher,
 		PubkeyConv:          TestAddressPubkeyConverter,
@@ -1935,6 +1976,8 @@ func (tpn *TestProcessorNode) initInnerProcessors(gasMap map[string]map[string]u
 		TxVersionChecker:    &testscommon.TxVersionCheckerStub{},
 		TxLogsProcessor:     tpn.TransactionLogProcessor,
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	tpn.TxProcessor, _ = transaction.NewTxProcessor(argsNewTxProcessor)
 	scheduledSCRsStorer, _ := tpn.Storage.GetStorer(dataRetriever.ScheduledSCRsUnit)
 	scheduledTxsExecutionHandler, _ := preprocess.NewScheduledTxsExecution(
@@ -3806,9 +3849,16 @@ func (tpn *TestProcessorNode) createHeartbeatWithHardforkTrigger() {
 	log.LogIfError(err)
 }
 
+func withAccountAuthenticationDefaults(cfg config.EnableEpochs) config.EnableEpochs {
+	if cfg.AccountSchemeTransitions == nil {
+		cfg.AccountSchemeTransitions = []config.AccountSchemeTransition{}
+	}
+	return cfg
+}
+
 // CreateEnableEpochsConfig creates enable epochs definitions to be used in tests
 func CreateEnableEpochsConfig() config.EnableEpochs {
-	return config.EnableEpochs{
+	return withAccountAuthenticationDefaults(config.EnableEpochs{
 		SCDeployEnableEpoch:                               1,
 		BuiltInFunctionsEnableEpoch:                       0,
 		RelayedTransactionsEnableEpoch:                    UnreachableEpoch,
@@ -3875,7 +3925,7 @@ func CreateEnableEpochsConfig() config.EnableEpochs {
 		SCProcessorV2EnableEpoch:                          UnreachableEpoch,
 		FixRelayedBaseCostEnableEpoch:                     UnreachableEpoch,
 		FixRelayedMoveBalanceToNonPayableSCEnableEpoch:    UnreachableEpoch,
-	}
+	})
 }
 
 // GetDefaultCoreComponents -
@@ -3993,6 +4043,7 @@ func GetDefaultDataComponents() *mock.DataComponentsStub {
 // GetDefaultCryptoComponents -
 func GetDefaultCryptoComponents() *mock.CryptoComponentsStub {
 	return &mock.CryptoComponentsStub{
+		AccountRegistry:         &cryptoMocks.AccountSignatureRegistryStub{},
 		PubKey:                  &mock.PublicKeyMock{},
 		PrivKey:                 &mock.PrivateKeyMock{},
 		PubKeyString:            "pubKey",
@@ -4208,7 +4259,7 @@ func getDefaultNodesCoordinator(maxShards uint32, pksBytes map[uint32][]byte) no
 
 // GetDefaultEnableEpochsConfig returns a default EnableEpochs config
 func GetDefaultEnableEpochsConfig() *config.EnableEpochs {
-	return &config.EnableEpochs{
+	cfg := withAccountAuthenticationDefaults(config.EnableEpochs{
 		OptimizeGasUsedInCrossMiniBlocksEnableEpoch:     UnreachableEpoch,
 		ScheduledMiniBlocksEnableEpoch:                  UnreachableEpoch,
 		MiniBlockPartialExecutionEnableEpoch:            UnreachableEpoch,
@@ -4219,7 +4270,8 @@ func GetDefaultEnableEpochsConfig() *config.EnableEpochs {
 		StakingV4Step3EnableEpoch:                       UnreachableEpoch,
 		AndromedaEnableEpoch:                            UnreachableEpoch,
 		SupernovaEnableEpoch:                            UnreachableEpoch,
-	}
+	})
+	return &cfg
 }
 
 // GetDefaultRoundsConfig -

@@ -1,4 +1,7 @@
 [EnableEpochs]
+    # Empty disables account scheme transitions.
+    AccountSchemeTransitions = []
+
     # SCDeployEnableEpoch represents the epoch when the deployment of smart contracts will be enabled
     SCDeployEnableEpoch = 0
 

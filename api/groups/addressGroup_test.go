@@ -240,6 +240,7 @@ func TestAddressGroup_getAccount(t *testing.T) {
 		loadAddressGroupResponse(t, facade, "/address/addr", "GET", nil, response)
 
 		mapResponse := response.Data.(map[string]interface{})
+		require.NotContains(t, mapResponse["account"], "authentication")
 		accResp := accountResponse{}
 
 		mapResponseBytes, _ := json.Marshal(&mapResponse)
@@ -375,6 +376,9 @@ func TestAddressGroup_getAccounts(t *testing.T) {
 				Address: "erd1alice",
 				Balance: "100000000000000",
 				Nonce:   37,
+				Authentication: []api.AccountAuthenticationResponse{
+					{SchemeID: 1, KeyCommitment: strings.Repeat("ab", 64)},
+				},
 			},
 		}
 		facade := &mock.FacadeStub{

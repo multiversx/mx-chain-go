@@ -3,11 +3,13 @@ package common
 import (
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-go/config"
 	p2pConfig "github.com/multiversx/mx-chain-go/p2p/config"
+	"github.com/pelletier/go-toml"
 )
 
 // LoadP2PConfig returns a P2PConfig by reading the config file provided
@@ -127,11 +129,49 @@ func LoadGasScheduleConfig(filepath string) (map[string]map[string]uint64, error
 // LoadEpochConfig returns an EpochConfig by reading from the provided config file
 func LoadEpochConfig(filepath string) (*config.EpochConfig, error) {
 	cfg := &config.EpochConfig{}
-	err := core.LoadTomlFile(cfg, filepath)
+	tree, err := toml.LoadFile(filepath)
 	if err != nil {
 		return nil, err
 	}
-
+	const schedule = "AccountSchemeTransitions"
+	for _, obsolete := range []string{
+		"AccountKeyRegistrationEnableEpoch",
+		"AccountConfiguredKeyEnforceEpoch",
+		"AccountSignatureSchemesByEpoch",
+	} {
+		if tree.HasPath([]string{"EnableEpochs", obsolete}) {
+			return nil, fmt.Errorf("obsolete EnableEpochs.%s, use EnableEpochs.%s", obsolete, schedule)
+		}
+	}
+	switch entries := tree.GetPath([]string{"EnableEpochs", schedule}).(type) {
+	case []interface{}:
+		if len(entries) != 0 {
+			return nil, fmt.Errorf("invalid EnableEpochs.%s", schedule)
+		}
+		// Empty TOML arrays have no element type. The decoder expects a table slice.
+		tree.SetPath([]string{"EnableEpochs", schedule}, []*toml.Tree{})
+	case []*toml.Tree:
+		if len(entries) > config.MaxAccountSchemeTransitions {
+			return nil, fmt.Errorf("too many account scheme transitions")
+		}
+		for i, entry := range entries {
+			scheme, _ := entry.Get("Scheme").(string)
+			if scheme == "" || len(entry.Keys()) != 3 {
+				return nil, fmt.Errorf("invalid account scheme transition %d", i)
+			}
+			for _, field := range []string{"RegistrationEpoch", "EnforcementEpoch"} {
+				value, ok := entry.Get(field).(int64)
+				if !ok || value < 0 || value >= math.MaxUint32 {
+					return nil, fmt.Errorf("invalid %s in account scheme transition %d", field, i)
+				}
+			}
+		}
+	default:
+		return nil, fmt.Errorf("missing or invalid EnableEpochs.%s", schedule)
+	}
+	if err = tree.Unmarshal(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 

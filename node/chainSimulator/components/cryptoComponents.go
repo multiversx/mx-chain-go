@@ -29,6 +29,7 @@ type ArgsCryptoComponentsHolder struct {
 }
 
 type cryptoComponentsHolder struct {
+	accountSignatureRegistry      cryptoCommon.AccountSignatureRegistry
 	publicKey                     crypto.PublicKey
 	privateKey                    crypto.PrivateKey
 	p2pPublicKey                  crypto.PublicKey
@@ -104,6 +105,7 @@ func CreateCryptoComponents(args ArgsCryptoComponentsHolder) (*cryptoComponentsH
 	}
 
 	instance.multiSignerContainer = managedCryptoComponents.MultiSignerContainer()
+	instance.accountSignatureRegistry = managedCryptoComponents.AccountSignatureRegistry()
 	instance.peerSignatureHandler = managedCryptoComponents.PeerSignatureHandler()
 	instance.blockSignKeyGen = managedCryptoComponents.BlockSignKeyGen()
 	instance.txSignKeyGen = managedCryptoComponents.TxSignKeyGen()
@@ -161,6 +163,10 @@ func (c *cryptoComponentsHolder) P2pSingleSigner() crypto.SingleSigner {
 // TxSingleSigner will return the transaction single signer
 func (c *cryptoComponentsHolder) TxSingleSigner() crypto.SingleSigner {
 	return c.txSingleSigner
+}
+
+func (c *cryptoComponentsHolder) AccountSignatureRegistry() cryptoCommon.AccountSignatureRegistry {
+	return c.accountSignatureRegistry
 }
 
 // BlockSigner will return the block signer
@@ -228,6 +234,7 @@ func (c *cryptoComponentsHolder) KeysHandler() consensus.KeysHandler {
 // Clone will clone the cryptoComponentsHolder
 func (c *cryptoComponentsHolder) Clone() interface{} {
 	return &cryptoComponentsHolder{
+		accountSignatureRegistry:      c.accountSignatureRegistry,
 		publicKey:                     c.PublicKey(),
 		privateKey:                    c.PrivateKey(),
 		p2pPublicKey:                  c.P2pPublicKey(),

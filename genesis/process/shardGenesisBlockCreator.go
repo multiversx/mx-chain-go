@@ -552,6 +552,7 @@ func createProcessorsForShardGenesisBlock(arg ArgsGenesisBlockCreator, enableEpo
 	}
 
 	argsNewTxProcessor := transaction.ArgsNewTxProcessor{
+		AccountAuthorizer:   &disabled.AccountAuthorizer{},
 		Accounts:            arg.Accounts,
 		Hasher:              arg.Core.Hasher(),
 		PubkeyConv:          arg.Core.AddressPubKeyConverter(),
@@ -572,6 +573,8 @@ func createProcessorsForShardGenesisBlock(arg ArgsGenesisBlockCreator, enableEpo
 		GuardianChecker:     disabledGuardian.NewDisabledGuardedAccountHandler(),
 		TxLogsProcessor:     arg.TxLogsProcessor,
 	}
+	argsNewTxProcessor.AccountAuthenticationEpoch = argsNewTxProcessor.EnableEpochsHandler.GetCurrentEpoch
+
 	transactionProcessor, err := transaction.NewTxProcessor(argsNewTxProcessor)
 	if err != nil {
 		return nil, errors.New("could not create transaction statisticsProcessor: " + err.Error())

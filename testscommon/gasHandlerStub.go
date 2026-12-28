@@ -200,3 +200,7 @@ func (ghs *GasHandlerStub) ComputeGasProvidedByTx(txSenderShardId uint32, txRece
 func (ghs *GasHandlerStub) IsInterfaceNil() bool {
 	return ghs == nil
 }
+
+func (ghs *GasHandlerStub) ComputeGasProvidedByTxInEpoch(senderShard, receiverShard uint32, tx data.TransactionHandler, _ uint32) (uint64, uint64, error) {
+	return ghs.ComputeGasProvidedByTx(senderShard, receiverShard, tx)
+}

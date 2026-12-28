@@ -2,6 +2,7 @@ package processor_test
 
 import (
 	"errors"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -235,7 +236,7 @@ func TestPeerAuthenticationInterceptorProcessor_Validate(t *testing.T) {
 	paip, err := processor.NewPeerAuthenticationInterceptorProcessor(createPeerAuthenticationInterceptorProcessArg())
 	assert.Nil(t, err)
 	assert.False(t, paip.IsInterfaceNil())
-	assert.Nil(t, paip.Validate(nil, ""))
+	assert.Nil(t, paip.Validate(nil, "", p2p.Broadcast))
 }
 
 func TestPeerAuthenticationInterceptorProcessor_RegisterHandler(t *testing.T) {

@@ -3298,7 +3298,7 @@ func Test_SelectOutgoingTransactions(t *testing.T) {
 			},
 		}
 
-		_, _, err := txs.SelectOutgoingTransactions(0, 0, haveTimeTrue)
+		_, _, err := txs.SelectOutgoingTransactions(0, 0, 0, haveTimeTrue)
 		require.Equal(t, process.ErrNilTxDataPool, err)
 	})
 
@@ -3337,7 +3337,7 @@ func Test_SelectOutgoingTransactions(t *testing.T) {
 			args.DataPool.AddData(hash, tx, 0, strCache)
 		}
 
-		txHashes, txInstances, err := txs.SelectOutgoingTransactions(MaxGasLimitPerBlock, 0, haveTimeTrue)
+		txHashes, txInstances, err := txs.SelectOutgoingTransactions(MaxGasLimitPerBlock, 0, 0, haveTimeTrue)
 		require.NoError(t, err)
 		require.Equal(t, 2, len(txHashes))
 		require.Equal(t, 2, len(txInstances))

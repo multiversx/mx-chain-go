@@ -2,6 +2,7 @@ package processor_test
 
 import (
 	"fmt"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -139,7 +140,7 @@ func TestValidatorInfoInterceptorProcessor_Validate(t *testing.T) {
 	proc, _ := processor.NewValidatorInfoInterceptorProcessor(args)
 	require.False(t, check.IfNil(proc))
 
-	assert.Nil(t, proc.Validate(createMockInterceptedValidatorInfo(), ""))
+	assert.Nil(t, proc.Validate(createMockInterceptedValidatorInfo(), "", p2p.Broadcast))
 }
 
 func TestValidatorInfoInterceptorProcessor_RegisterHandler(t *testing.T) {

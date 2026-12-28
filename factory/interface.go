@@ -186,6 +186,7 @@ type CryptoParamsHolder interface {
 // CryptoComponentsHolder holds the crypto components
 type CryptoComponentsHolder interface {
 	CryptoParamsHolder
+	AccountSignatureRegistry() cryptoCommon.AccountSignatureRegistry
 	P2pPublicKey() crypto.PublicKey
 	P2pPrivateKey() crypto.PrivateKey
 	P2pSingleSigner() crypto.SingleSigner

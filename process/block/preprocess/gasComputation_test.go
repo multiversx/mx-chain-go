@@ -227,6 +227,33 @@ func TestComputeGasProvidedByTx_ShouldWorkWhenTxReceiverAddressIsASmartContractI
 	assert.Equal(t, uint64(7), gasInRcv)
 }
 
+func TestComputeGasProvidedByTxInEpoch(t *testing.T) {
+	t.Parallel()
+	fees := &economicsmocks.EconomicsHandlerMock{
+		ComputeGasLimitInEpochCalled: func(_ data.TransactionWithFeeHandler, epoch uint32) uint64 {
+			require.Equal(t, uint32(0), epoch)
+			return 6
+		},
+	}
+	types := &testscommon.TxTypeHandlerMock{
+		ComputeTransactionTypeCalled: func(data.TransactionHandler) (process.TransactionType, process.TransactionType, bool) {
+			return process.MoveBalance, process.SCInvoking, false
+		},
+	}
+	gc, err := preprocess.NewGasComputation(fees, types, createEnableEpochsHandler())
+	require.NoError(t, err)
+	_, _, err = gc.ComputeGasProvidedByTxInEpoch(0, 1, nil, 0)
+	require.ErrorIs(t, err, process.ErrNilTransaction)
+	tx := &transaction.Transaction{GasLimit: 5, Authentication: &transaction.AccountAuthentication{}}
+	_, _, err = gc.ComputeGasProvidedByTxInEpoch(0, 1, tx, 0)
+	require.ErrorIs(t, err, process.ErrInsufficientGasLimitInTx)
+	tx.GasLimit = 7
+	sender, receiver, err := gc.ComputeGasProvidedByTxInEpoch(0, 1, tx, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint64(6), sender)
+	require.Equal(t, uint64(7), receiver)
+}
+
 func TestComputeGasProvidedByTx_ShouldWorkWhenTxReceiverAddressIsASmartContractCrossShard(t *testing.T) {
 	t.Parallel()
 

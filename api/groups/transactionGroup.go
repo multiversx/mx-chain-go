@@ -22,6 +22,8 @@ import (
 	"github.com/multiversx/mx-chain-go/api/shared/logging"
 	"github.com/multiversx/mx-chain-go/common"
 	"github.com/multiversx/mx-chain-go/node/external"
+	"github.com/multiversx/mx-chain-go/process"
+	"github.com/multiversx/mx-chain-go/process/accountAuthentication"
 	txSimData "github.com/multiversx/mx-chain-go/process/transactionEvaluator/data"
 )
 
@@ -291,10 +293,27 @@ func (tg *transactionGroup) simulateSCR(c *gin.Context) {
 	)
 }
 
+func respondInternalTransactionError(c *gin.Context) {
+	shared.RespondWith(c, http.StatusInternalServerError, nil, errors.ErrTxGenerationFailed.Error(), shared.ReturnCodeInternalError)
+}
+
+func respondTransactionError(c *gin.Context, authenticated bool, err error, legacyStatus int) {
+	if authenticated {
+		err = accountAuthentication.InputError(err)
+		if err == nil {
+			respondInternalTransactionError(c)
+			return
+		}
+	} else if legacyStatus == http.StatusInternalServerError {
+		shared.RespondWith(c, http.StatusInternalServerError, nil, err.Error(), shared.ReturnCodeInternalError)
+		return
+	}
+	shared.RespondWithValidationError(c, errors.ErrTxGenerationFailed, err)
+}
+
 // simulateTransaction will receive a transaction from the client and will simulate its execution and return the results
 func (tg *transactionGroup) simulateTransaction(c *gin.Context) {
-	var ftx = transaction.FrontendTransaction{}
-	err := c.ShouldBindJSON(&ftx)
+	ftx, err := decodeTransaction(c.Request.Body)
 	if err != nil {
 		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
@@ -315,44 +334,19 @@ func (tg *transactionGroup) simulateTransaction(c *gin.Context) {
 
 	tx, txHash, err := tg.createTransaction(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrTxGenerationFailed.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusBadRequest)
+		return
+	}
+
+	if !tg.validateForSimulation(c, tx, checkSignature) {
 		return
 	}
 
 	start := time.Now()
-	err = tg.getFacade().ValidateTransactionForSimulation(tx, checkSignature)
-	logging.LogAPIActionDurationIfNeeded(start, "API call: ValidateTransactionForSimulation")
-	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrTxGenerationFailed.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
-		return
-	}
-
-	start = time.Now()
 	executionResults, err := tg.getFacade().SimulateTransactionExecution(tx)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: SimulateTransactionExecution")
 	if err != nil {
-		c.JSON(
-			http.StatusInternalServerError,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: err.Error(),
-				Code:  shared.ReturnCodeInternalError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -369,8 +363,7 @@ func (tg *transactionGroup) simulateTransaction(c *gin.Context) {
 
 // sendTransaction will receive a transaction from the client and propagate it for processing
 func (tg *transactionGroup) sendTransaction(c *gin.Context) {
-	var ftx = transaction.FrontendTransaction{}
-	err := c.ShouldBindJSON(&ftx)
+	ftx, err := decodeTransaction(c.Request.Body)
 	if err != nil {
 		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
@@ -378,14 +371,7 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 
 	tx, txHash, err := tg.createTransaction(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrTxGenerationFailed.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusBadRequest)
 		return
 	}
 
@@ -393,14 +379,7 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 	err = tg.getFacade().ValidateTransaction(tx)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: ValidateTransaction")
 	if err != nil {
-		c.JSON(
-			http.StatusBadRequest,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: fmt.Sprintf("%s: %s", errors.ErrTxGenerationFailed.Error(), err.Error()),
-				Code:  shared.ReturnCodeRequestError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusBadRequest)
 		return
 	}
 
@@ -408,14 +387,7 @@ func (tg *transactionGroup) sendTransaction(c *gin.Context) {
 	_, err = tg.getFacade().SendBulkTransactions([]*transaction.Transaction{tx})
 	logging.LogAPIActionDurationIfNeeded(start, "API call: SendBulkTransactions")
 	if err != nil {
-		c.JSON(
-			http.StatusInternalServerError,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: err.Error(),
-				Code:  shared.ReturnCodeInternalError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -449,33 +421,37 @@ func (tg *transactionGroup) sendMultipleTransactions(c *gin.Context) {
 
 	var start time.Time
 	txsHashes := make(map[int]string)
+	hasAuthentication, internalFailure := false, false
 	for idx, receivedTx := range ftxs {
+		hasAuthentication = hasAuthentication || receivedTx.Authentication != nil
 		tx, txHash, err = tg.createTransaction(&receivedTx)
-		if err != nil {
-			continue
+		if err == nil {
+			err = tg.getFacade().ValidateTransaction(tx)
 		}
-
-		err = tg.getFacade().ValidateTransaction(tx)
 		if err != nil {
+			if receivedTx.Authentication != nil && accountAuthentication.InputError(err) == nil {
+				internalFailure = true
+			}
 			continue
 		}
 
 		txs = append(txs, tx)
 		txsHashes[idx] = hex.EncodeToString(txHash)
 	}
+	if internalFailure && len(txs) == 0 {
+		respondInternalTransactionError(c)
+		return
+	}
+	if hasAuthentication && len(txs) == 0 {
+		shared.RespondWithValidationError(c, errors.ErrValidation, process.ErrNoTxToProcess)
+		return
+	}
 
 	start = time.Now()
 	numOfSentTxs, err := tg.getFacade().SendBulkTransactions(txs)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: SendBulkTransactions")
 	if err != nil {
-		c.JSON(
-			http.StatusInternalServerError,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: err.Error(),
-				Code:  shared.ReturnCodeInternalError,
-			},
-		)
+		respondTransactionError(c, hasAuthentication, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -635,10 +611,23 @@ func (tg *transactionGroup) getTransaction(c *gin.Context) {
 	)
 }
 
-// computeTransactionGasLimit returns how many gas units a transaction wil consume
+func (tg *transactionGroup) validateForSimulation(c *gin.Context, tx *transaction.Transaction, checkSignature bool) bool {
+	start := time.Now()
+	err := tg.getFacade().ValidateTransactionForSimulation(tx, checkSignature)
+	logging.LogAPIActionDurationIfNeeded(start, "API call: ValidateTransactionForSimulation")
+	if err != nil {
+		respondTransactionError(c, tx != nil && tx.Authentication != nil, err, http.StatusBadRequest)
+		return false
+	}
+	if c.Request.Context().Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return false
+	}
+	return true
+}
+
 func (tg *transactionGroup) computeTransactionGasLimit(c *gin.Context) {
-	var ftx transaction.FrontendTransaction
-	err := c.ShouldBindJSON(&ftx)
+	ftx, err := decodeTransaction(c.Request.Body)
 	if err != nil {
 		shared.RespondWithValidationError(c, errors.ErrValidation, err)
 		return
@@ -646,14 +635,10 @@ func (tg *transactionGroup) computeTransactionGasLimit(c *gin.Context) {
 
 	tx, _, err := tg.createTransaction(&ftx)
 	if err != nil {
-		c.JSON(
-			http.StatusInternalServerError,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: err.Error(),
-				Code:  shared.ReturnCodeInternalError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusInternalServerError)
+		return
+	}
+	if ftx.Authentication != nil && !tg.validateForSimulation(c, tx, true) {
 		return
 	}
 
@@ -661,14 +646,7 @@ func (tg *transactionGroup) computeTransactionGasLimit(c *gin.Context) {
 	cost, err := tg.getFacade().ComputeTransactionGasLimit(tx)
 	logging.LogAPIActionDurationIfNeeded(start, "API call: ComputeTransactionGasLimit")
 	if err != nil {
-		c.JSON(
-			http.StatusInternalServerError,
-			shared.GenericAPIResponse{
-				Data:  nil,
-				Error: err.Error(),
-				Code:  shared.ReturnCodeInternalError,
-			},
-		)
+		respondTransactionError(c, ftx.Authentication != nil, err, http.StatusInternalServerError)
 		return
 	}
 
@@ -907,7 +885,12 @@ func (tg *transactionGroup) simulateTransactionsSelection(c *gin.Context) {
 }
 
 func (tg *transactionGroup) createTransaction(receivedTx *transaction.FrontendTransaction) (*transaction.Transaction, []byte, error) {
+	authentication, err := decodeAuthenticationBytes(receivedTx.Authentication)
+	if err != nil {
+		return nil, nil, err
+	}
 	txArgs := &external.ArgsCreateTransaction{
+		Authentication:      authentication,
 		Nonce:               receivedTx.Nonce,
 		Value:               receivedTx.Value,
 		Receiver:            receivedTx.Receiver,

@@ -54,7 +54,7 @@ func checkArgsHeartbeat(args ArgHeartbeatInterceptorProcessor) error {
 
 // Validate checks if the intercepted data can be processed
 // returns nil as proper validity checks are done at intercepted data level
-func (hip *heartbeatInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID) error {
+func (hip *heartbeatInterceptorProcessor) Validate(_ process.InterceptedData, _ core.PeerID, _ p2p.BroadcastMethod) error {
 	return nil
 }
 

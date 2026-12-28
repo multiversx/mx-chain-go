@@ -174,3 +174,23 @@ func TestSelectionSession_IsIncorrectlyGuarded(t *testing.T) {
 	isIncorrectlyGuarded = session.IsIncorrectlyGuarded(&transaction.Transaction{Nonce: 45, SndAddr: []byte("bob")})
 	require.False(t, isIncorrectlyGuarded)
 }
+
+func TestSelectionAuthorityDelegatesToProcessor(t *testing.T) {
+	t.Parallel()
+	tx := &transaction.Transaction{SndAddr: []byte("sender")}
+	session, err := NewSelectionSession(ArgsSelectionSession{
+		AccountsAdapter: &stateMock.AccountsStub{},
+		TransactionsProcessor: &testscommon.TxProcessorStub{
+			CheckSelectionAuthorityCalled: func(candidate *transaction.Transaction, accounts *state.AccountsEphemeralProvider, epoch uint32) error {
+				require.Same(t, tx, candidate)
+				require.NotNil(t, accounts)
+				require.Equal(t, uint32(10), epoch)
+				return process.ErrWrongTypeAssertion
+			},
+		},
+		TxVersionCheckerHandler: &testscommon.TxVersionCheckerStub{},
+	})
+	require.NoError(t, err)
+	require.False(t, session.IsAuthorizedForSelection(nil, 10))
+	require.False(t, session.IsAuthorizedForSelection(tx, 10))
+}

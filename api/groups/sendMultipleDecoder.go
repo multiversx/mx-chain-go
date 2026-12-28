@@ -38,8 +38,7 @@ func decodeSendMultipleTransactions(body io.Reader, maxTransactions uint32) ([]t
 			return nil, fmt.Errorf("%w: maximum is %d", errTooManyTransactionsInBatch, maxTransactions)
 		}
 
-		var ftx transaction.FrontendTransaction
-		err = decoder.Decode(&ftx)
+		ftx, err := decodeTransactionItem(decoder)
 		if err != nil {
 			return nil, err
 		}
@@ -53,6 +52,9 @@ func decodeSendMultipleTransactions(body io.Reader, maxTransactions uint32) ([]t
 		return nil, err
 	}
 
+	if err = checkTransactionRequestEnd(decoder); err != nil {
+		return nil, err
+	}
 	return ftxs, nil
 }
 

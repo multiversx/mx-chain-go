@@ -304,6 +304,80 @@ func TestNode_GetTransactionFoundInPoolAndStorageShouldReturnFromStorage(t *test
 	require.Equal(t, transaction.TxStatusSuccess, actualA.Status)
 }
 
+func TestUnmarshalTransactionUnsupportedType(t *testing.T) {
+	t.Parallel()
+
+	proc, _, _, _ := createAPITransactionProc(t, 0, false)
+	for _, txType := range []transaction.TxType{"", "unknown"} {
+		result, err := proc.UnmarshalTransaction(nil, txType, 0)
+		require.ErrorIs(t, err, process.ErrWrongTransactionType)
+		require.Nil(t, result)
+	}
+}
+
+func TestGetTransactionAuthentication(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		auth *transaction.AccountAuthentication
+		want *transaction.FrontendAccountAuthentication
+	}{
+		{name: "legacy"},
+		{
+			name: "payment",
+			auth: &transaction.AccountAuthentication{
+				FormatVersion: 1, SchemeID: 2, PublicKey: []byte{0, 0xab}, Operation: transaction.AccountOperationNormal,
+			},
+			want: &transaction.FrontendAccountAuthentication{
+				FormatVersion: 1, SchemeID: 2, PublicKey: "00ab", Operation: transaction.AccountOperationNormal,
+			},
+		},
+		{
+			name: "registration",
+			auth: &transaction.AccountAuthentication{
+				FormatVersion: 1, SchemeID: 1, PublicKey: []byte{0xab}, Operation: transaction.AccountOperationUpdate,
+				RequestedSchemeID: 2, RequestedPublicKey: []byte{0xcd}, PossessionSignature: []byte{0, 0xef},
+			},
+			want: &transaction.FrontendAccountAuthentication{
+				FormatVersion: 1, SchemeID: 1, PublicKey: "ab", Operation: transaction.AccountOperationUpdate,
+				RequestedSchemeID: 2, RequestedPublicKey: "cd", PossessionSignature: "00ef",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc, store, pool, _ := createAPITransactionProc(t, 0, false)
+			tx := &transaction.Transaction{
+				SndAddr: []byte("alice"), RcvAddr: []byte("alice"), Value: big.NewInt(0),
+				Signature: []byte{0, 0xff}, Authentication: tc.auth,
+			}
+			check := func(result *transaction.ApiTransactionResult, kind transaction.TxType) {
+				t.Helper()
+				require.Equal(t, string(kind), result.Type)
+				require.Equal(t, "00ff", result.Signature)
+				require.Equal(t, tc.want, result.Authentication)
+			}
+
+			pool.Transactions().AddData([]byte{1}, tx, tx.Size(), "1")
+			pending, err := proc.GetTransaction("01", false)
+			require.NoError(t, err)
+			check(pending, transaction.TxTypeNormal)
+
+			proc.txUnmarshaller.marshalizer = &marshal.GogoProtoMarshalizer{}
+			wire, err := tx.Marshal()
+			require.NoError(t, err)
+			require.NoError(t, store.Transactions.Put([]byte{2}, wire))
+			stored, err := proc.GetTransaction("02", false)
+			require.NoError(t, err)
+			check(stored, transaction.TxTypeNormal)
+
+			invalid, err := proc.UnmarshalTransaction(wire, transaction.TxTypeInvalid, 0)
+			require.NoError(t, err)
+			check(invalid, transaction.TxTypeInvalid)
+		})
+	}
+}
+
 func TestNode_GetTransactionFromPool(t *testing.T) {
 	t.Parallel()
 

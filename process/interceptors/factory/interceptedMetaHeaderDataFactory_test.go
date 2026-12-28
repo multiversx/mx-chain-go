@@ -127,6 +127,7 @@ func createMockArgument(
 	cryptoComponents *processMocks.CryptoComponentsMock,
 ) *ArgInterceptedDataFactory {
 	return &ArgInterceptedDataFactory{
+		AccountAuthorizer:                       &testscommon.AccountAuthorizerStub{},
 		CoreComponents:                          coreComponents,
 		CryptoComponents:                        cryptoComponents,
 		ShardCoordinator:                        processMocks.NewOneShardCoordinatorMock(),

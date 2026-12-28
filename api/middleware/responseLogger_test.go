@@ -192,22 +192,43 @@ func TestResponseLoggerMiddleware_WriteDeadlineReachesTheConnection(t *testing.T
 	assert.Nil(t, <-chDeadlineErr)
 }
 
-func TestResponseLoggerMiddleware_LogRequestDoesNotReadBody(t *testing.T) {
+func TestResponseLoggerMiddleware_RequestBody(t *testing.T) {
 	t.Parallel()
-	middleware := NewResponseLoggerMiddleware(0)
-	var logged bool
-	middleware.printRequestFunc = func(_ string, path string, _ time.Duration, status int, request string, _ string) {
-		logged = true
-		assert.Equal(t, "/log", path)
-		assert.Equal(t, http.StatusBadRequest, status)
-		assert.Equal(t, "n/a", request)
+	for _, tc := range []struct {
+		method   string
+		path     string
+		expected string
+		status   int
+	}{
+		{http.MethodGet, "/log", "n/a", http.StatusBadRequest},
+		{http.MethodPost, "/transaction/send", "n/a", http.StatusBadRequest},
+		{http.MethodPost, "/transaction/send-multiple", "n/a", http.StatusBadRequest},
+		{http.MethodPost, "/transaction/simulate", "n/a", http.StatusBadRequest},
+		{http.MethodPost, "/transaction/cost", "n/a", http.StatusBadRequest},
+		{http.MethodPost, "/transaction/closed", "n/a", http.StatusNotFound},
+		{http.MethodPost, "/address/bulk", "unconsumed", http.StatusBadRequest},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			middleware := NewResponseLoggerMiddleware(0)
+			var logged bool
+			middleware.printRequestFunc = func(_ string, path string, _ time.Duration, status int, request string, _ string) {
+				logged = true
+				assert.Equal(t, tc.path, path)
+				assert.Equal(t, tc.status, status)
+				assert.Equal(t, tc.expected, request)
+			}
+			engine := gin.New()
+			engine.Use(middleware.MiddlewareHandlerFunc())
+			if tc.status != http.StatusNotFound {
+				engine.Handle(tc.method, tc.path, func(c *gin.Context) { c.Status(http.StatusBadRequest) })
+			}
+			body := strings.NewReader("unconsumed")
+			request := httptest.NewRequest(tc.method, tc.path, body)
+			engine.ServeHTTP(httptest.NewRecorder(), request)
+			assert.True(t, logged)
+			if tc.expected == "n/a" {
+				assert.Equal(t, len("unconsumed"), body.Len())
+			}
+		})
 	}
-	engine := gin.New()
-	engine.Use(middleware.MiddlewareHandlerFunc())
-	engine.GET("/log", func(c *gin.Context) { c.Status(http.StatusBadRequest) })
-	body := strings.NewReader("unconsumed")
-	request := httptest.NewRequest(http.MethodGet, "/log", body)
-	engine.ServeHTTP(httptest.NewRecorder(), request)
-	assert.True(t, logged)
-	assert.Equal(t, len("unconsumed"), body.Len())
 }

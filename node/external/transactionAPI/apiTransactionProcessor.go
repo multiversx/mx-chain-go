@@ -1117,13 +1117,9 @@ func (atp *apiTransactionProcessor) getTxBytesFromStorageByEpoch(hash []byte, ep
 
 func (atp *apiTransactionProcessor) castObjToTransaction(txObj interface{}, txType transaction.TxType) *transaction.ApiTransactionResult {
 	switch txType {
-	case transaction.TxTypeNormal:
+	case transaction.TxTypeNormal, transaction.TxTypeInvalid:
 		if tx, ok := txObj.(*transaction.Transaction); ok {
-			return atp.txUnmarshaller.prepareNormalTx(tx)
-		}
-	case transaction.TxTypeInvalid:
-		if tx, ok := txObj.(*transaction.Transaction); ok {
-			return atp.txUnmarshaller.prepareInvalidTx(tx)
+			return atp.txUnmarshaller.prepareSignedTx(tx, txType)
 		}
 	case transaction.TxTypeReward:
 		if tx, ok := txObj.(*rewardTxData.RewardTx); ok {

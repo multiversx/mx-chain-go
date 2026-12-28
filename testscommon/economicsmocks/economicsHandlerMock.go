@@ -5,6 +5,7 @@ import (
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data"
+	"github.com/multiversx/mx-chain-go/process"
 )
 
 // EconomicsHandlerMock -
@@ -501,4 +502,20 @@ func (ehm *EconomicsHandlerMock) GrowthDividendPercentageInEpoch(epoch uint32) f
 // IsInterfaceNil returns true if there is no value under the interface
 func (ehm *EconomicsHandlerMock) IsInterfaceNil() bool {
 	return ehm == nil
+}
+
+func (ehm *EconomicsHandlerMock) WithAccountAuthenticationEpoch(_ func() uint32) (process.FeeHandler, error) {
+	return ehm, nil
+}
+
+func (ehm *EconomicsHandlerMock) CheckRecoveryTxValues(_ data.TransactionWithFeeHandler) error {
+	return nil
+}
+
+func (ehm *EconomicsHandlerMock) GetCurrentEpoch() uint32 {
+	return 0
+}
+
+func (ehm *EconomicsHandlerMock) ComputePoolFeeInEpoch(tx data.TransactionWithFeeHandler, epoch uint32) (*big.Int, error) {
+	return ehm.ComputeTxFeeInEpoch(tx, epoch), nil
 }

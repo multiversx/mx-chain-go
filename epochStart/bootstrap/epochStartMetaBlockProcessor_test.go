@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"github.com/multiversx/mx-chain-go/p2p"
 	"testing"
 	"time"
 
@@ -242,7 +243,7 @@ func TestEpochStartMetaBlockProcessor_Validate(t *testing.T) {
 		&pool.HeadersPoolStub{},
 	)
 
-	assert.Nil(t, esmbp.Validate(nil, ""))
+	assert.Nil(t, esmbp.Validate(nil, "", p2p.Broadcast))
 }
 
 func TestEpochStartMetaBlockProcessor_SaveNilInterceptedDataShouldNotReturnError(t *testing.T) {

@@ -10,6 +10,7 @@ type accountBreadcrumb struct {
 	firstNonce      core.OptionalUint64
 	lastNonce       core.OptionalUint64
 	consumedBalance *big.Int
+	hasKeyUpdate    bool
 }
 
 func newAccountBreadcrumb(
