@@ -10,6 +10,8 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-go/common"
+	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
+	"github.com/multiversx/mx-chain-go/common/enablers"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/process"
 	"github.com/multiversx/mx-chain-go/process/economics"
@@ -41,6 +43,33 @@ func accountGasTransaction() *transaction.Transaction {
 		Value: big.NewInt(0), GasPrice: 1_000_000_000, GasLimit: 140000,
 		Authentication: &transaction.AccountAuthentication{SchemeID: configuredScheme, Operation: transaction.AccountOperationNormal},
 	}
+}
+
+func TestAccountSignatureGasTestnetSchedule(t *testing.T) {
+	t.Parallel()
+	epochs, err := common.LoadEpochConfig("../../cmd/node/config/enableEpochs.toml")
+	require.NoError(t, err)
+	args := createArgsForEconomicsDataRealFees()
+	args.Economics, err = common.LoadEconomicsConfig("../../cmd/node/config/economics.toml")
+	require.NoError(t, err)
+	args.EnableEpochsHandler, err = enablers.NewEnableEpochsHandler(epochs.EnableEpochs, args.EpochNotifier)
+	require.NoError(t, err)
+	fees, err := economics.NewEconomicsData(args)
+	require.NoError(t, err)
+
+	const ml = uint32(cryptoCommon.AccountMLDSA44TestScheme)
+	tx := accountGasTransaction()
+	tx.Authentication = nil
+	require.Equal(t, uint64(50_000), fees.ComputeGasLimitInEpoch(tx, 5))
+	tx.Authentication = &transaction.AccountAuthentication{
+		Operation: transaction.AccountOperationUpdate, SchemeID: approvalScheme, RequestedSchemeID: ml,
+	}
+	require.Equal(t, uint64(math.MaxUint64), fees.ComputeGasLimitInEpoch(tx, 2))
+	require.Equal(t, uint64(1_300_000), fees.ComputeGasLimitInEpoch(tx, 3))
+	require.Equal(t, uint64(1_300_000), fees.ComputeGasLimitInEpoch(tx, 5))
+	tx.Authentication = &transaction.AccountAuthentication{Operation: transaction.AccountOperationNormal, SchemeID: ml}
+	require.Equal(t, uint64(1_250_000), fees.ComputeGasLimitInEpoch(tx, 6))
+	require.NoError(t, fees.CheckAccountSignatureGas(ml, 3, math.MaxUint32))
 }
 
 func TestAccountSignatureGasNormalUpdateAndEpochSelection(t *testing.T) {

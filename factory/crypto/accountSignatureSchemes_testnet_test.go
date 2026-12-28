@@ -36,10 +36,18 @@ func TestAccountSignatureRegistryTestnetSchedule(t *testing.T) {
 	require.NoError(t, err)
 	registry, err := NewAccountSignatureRegistry(cfg.EnableEpochs)
 	require.NoError(t, err)
-	for _, epoch := range []uint32{0, 2, 3, 9, 10, 11} {
-		active, target := registry.AccountSchemes(epoch)
-		require.Equal(t, epoch >= 10, active == cryptoCommon.AccountSecp256k1TestScheme)
-		require.Equal(t, epoch >= 3 && epoch < 10, target == cryptoCommon.AccountSecp256k1TestScheme)
+	require.Len(t, cfg.EnableEpochs.AccountSchemeTransitions, 1)
+	const ed = cryptoCommon.AccountEd25519ApprovalScheme
+	const ml = cryptoCommon.AccountMLDSA44TestScheme
+	for _, tc := range []struct {
+		epoch          uint32
+		active, target cryptoCommon.SignatureSchemeID
+	}{
+		{0, ed, 0}, {2, ed, 0}, {3, ed, ml}, {5, ed, ml}, {6, ml, 0}, {7, ml, 0},
+	} {
+		active, target := registry.AccountSchemes(tc.epoch)
+		require.Equal(t, tc.active, active, "approval at epoch %d", tc.epoch)
+		require.Equal(t, tc.target, target, "registration at epoch %d", tc.epoch)
 	}
 }
 
