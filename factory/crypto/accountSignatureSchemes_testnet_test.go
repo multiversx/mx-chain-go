@@ -4,6 +4,8 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/mldsa"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"math"
@@ -134,5 +136,46 @@ func BenchmarkAccountSignatureLookup(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		r.AccountSchemes(20)
+	}
+}
+
+func TestAccountMLDSA44Transition(t *testing.T) {
+	t.Parallel()
+	cfg := testAccountSchedule()
+	entry := &cfg.AccountSchemeTransitions[0]
+	entry.Scheme, entry.RegistrationEpoch, entry.EnforcementEpoch = accountMLDSA44TestProfile, 3, 6
+	registry, err := NewAccountSignatureRegistry(cfg)
+	require.NoError(t, err)
+	const scheme = cryptoCommon.AccountMLDSA44TestScheme
+	for _, epoch := range []uint32{0, 2, 3, 5, 6, 7} {
+		active, target := registry.AccountSchemes(epoch)
+		require.Equal(t, epoch >= 6, active == scheme)
+		require.Equal(t, epoch >= 3 && epoch < 6, target == scheme)
+	}
+	_, err = registry.GetAccountVerifier(cryptoCommon.AccountSecp256k1TestScheme)
+	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+	verifier, err := registry.GetAccountVerifier(scheme)
+	require.NoError(t, err)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	public := key.PublicKey().Bytes()
+	verifySigned := func(message []byte) error {
+		t.Helper()
+		signature, signErr := key.Sign(nil, message, nil)
+		require.NoError(t, signErr)
+		return verifier.Verify(public, message, signature)
+	}
+	for _, row := range loadAccountVerifierVectors(t) {
+		msg := row.message
+		require.ErrorIs(t, verifySigned(msg), cryptoCommon.ErrInvalidAccountSignature)
+		binary.BigEndian.PutUint32(msg[accountSigningSchemeOffset:], uint32(scheme))
+		require.NoError(t, verifySigned(msg))
+		require.ErrorIs(t, verifySigned(msg[:len(msg)-1]), cryptoCommon.ErrInvalidAccountSignature)
+		for _, offset := range []int{0, accountSigningScopeOffset, accountSigningRoleOffset} {
+			wrong := bytes.Clone(msg)
+			wrong[offset] = 0
+			require.ErrorIs(t, verifySigned(wrong), cryptoCommon.ErrInvalidAccountSignature)
+		}
+		require.ErrorIs(t, verifier.Verify(public, msg, row.signature), cryptoCommon.ErrInvalidAccountSignature)
 	}
 }

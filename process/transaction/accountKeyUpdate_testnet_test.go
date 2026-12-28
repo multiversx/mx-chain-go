@@ -5,9 +5,11 @@ package transaction_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"errors"
 	"math/big"
+	"strconv"
 	"testing"
 
 	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -18,6 +20,7 @@ import (
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
 	"github.com/multiversx/mx-chain-go/common"
 	cryptoCommon "github.com/multiversx/mx-chain-go/common/crypto"
+	portable "github.com/multiversx/mx-chain-go/common/crypto/mldsa"
 	"github.com/multiversx/mx-chain-go/config"
 	"github.com/multiversx/mx-chain-go/factory"
 	cryptoFactory "github.com/multiversx/mx-chain-go/factory/crypto"
@@ -41,15 +44,21 @@ import (
 
 // Two additional test-only IDs exercise consecutive transitions without enabling network schemes.
 const (
+	secpProfile                                 = "account-secp256k1-test-v1"
 	secondScheme cryptoCommon.SignatureSchemeID = 101
 	thirdScheme  cryptoCommon.SignatureSchemeID = 102
 )
 
 func newTransitionRegistry(t testing.TB) cryptoCommon.AccountSignatureRegistry {
 	t.Helper()
+	return transitionRegistryWithFirst(t, secpProfile)
+}
+
+func transitionRegistryWithFirst(t testing.TB, first string) cryptoCommon.AccountSignatureRegistry {
+	t.Helper()
 	const second, third = "test-second", "test-third"
 	entries := []config.AccountSchemeTransition{
-		{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20},
+		{Scheme: first, RegistrationEpoch: 10, EnforcementEpoch: 20},
 		{Scheme: second, RegistrationEpoch: 20, EnforcementEpoch: 30},
 		{Scheme: third, RegistrationEpoch: 30, EnforcementEpoch: 40},
 	}
@@ -107,6 +116,25 @@ func signTransition(t *testing.T, tx *transaction.Transaction, current, next tra
 }
 
 func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
+	t.Run("secp256k1", func(t *testing.T) {
+		key := secp.PrivKeyFromBytes([]byte{1})
+		first := transitionSigner{cryptoCommon.AccountSecp256k1TestScheme, key.PubKey().SerializeCompressed(), func(msg []byte) []byte { return signRegistrationSecp(key, msg) }}
+		testTransitionsAndFees(t, secpProfile, first, 90_000)
+	})
+	t.Run("MLDSA44", func(t *testing.T) {
+		key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+		require.NoError(t, err)
+		var signer portable.Signer = portable.MLDSA44Signer{}
+		first := transitionSigner{cryptoCommon.AccountMLDSA44TestScheme, key.PublicKey().Bytes(), func(msg []byte) []byte {
+			signature, signErr := signer.Sign(key.Bytes(), msg)
+			require.NoError(t, signErr)
+			return signature
+		}}
+		testTransitionsAndFees(t, "account-mldsa44-test-v1", first, 1_200_000)
+	})
+}
+
+func testTransitionsAndFees(t *testing.T, profile string, first transitionSigner, surcharge uint64) {
 	_, _, adb := integrationTests.GenerateAddressJournalAccountAccountsDB()
 	t.Cleanup(func() { require.NoError(t, adb.Close()) })
 	legacyKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
@@ -131,14 +159,14 @@ func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 	}
 	args.EnableEpochsHandler = flags
 	args.AccountAuthenticationEpoch = flags.GetCurrentEpoch
-	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(newTransitionRegistry(t), flags, args.GuardianChecker, []byte("T"))
+	args.AccountAuthorizer, err = accountAuthentication.NewAuthorizer(transitionRegistryWithFirst(t, profile), flags, args.GuardianChecker, []byte("T"))
 	require.NoError(t, err)
 	feesConfig, err := common.LoadEconomicsConfig("../../cmd/node/config/economics.toml")
 	require.NoError(t, err)
 	for i := range feesConfig.FeeSettings.GasLimitSettings {
 		feesConfig.FeeSettings.GasLimitSettings[i].AccountSignatureSurcharges = []config.AccountSignatureSurcharge{
 			{SchemeID: uint32(cryptoCommon.AccountEd25519ApprovalScheme), ExtraGas: "50000"},
-			{SchemeID: uint32(cryptoCommon.AccountSecp256k1TestScheme), ExtraGas: "90000"},
+			{SchemeID: uint32(first.id), ExtraGas: strconv.FormatUint(surcharge, 10)},
 			{SchemeID: uint32(secondScheme), ExtraGas: "80000"},
 			{SchemeID: uint32(thirdScheme), ExtraGas: "70000"},
 		}
@@ -159,7 +187,6 @@ func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 	simulationArgs := args
 	simulationArgs.Accounts = simulationDB
 	evaluator := accountUpdateEvaluator(t, simulationArgs, fees, chain)
-	first := secp.PrivKeyFromBytes([]byte{1})
 	second := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{2}, 32))
 	third := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, 32))
 	edSigner := func(id cryptoCommon.SignatureSchemeID, key ed25519.PrivateKey) transitionSigner {
@@ -167,7 +194,7 @@ func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 	}
 	signers := []transitionSigner{
 		edSigner(cryptoCommon.AccountEd25519ApprovalScheme, legacyKey),
-		{cryptoCommon.AccountSecp256k1TestScheme, first.PubKey().SerializeCompressed(), func(msg []byte) []byte { return signRegistrationSecp(first, msg) }},
+		first,
 		edSigner(secondScheme, second), edSigner(thirdScheme, third),
 	}
 	for step, at := range []uint32{10, 20, 30} {
@@ -183,7 +210,7 @@ func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 			},
 		}
 		tx.GasLimit = fees.ComputeGasLimit(tx)
-		require.Equal(t, []uint64{190000, 220000, 200000}[step], tx.GasLimit)
+		require.Equal(t, []uint64{100_000 + surcharge, 130_000 + surcharge, 200_000}[step], tx.GasLimit)
 		signTransition(t, tx, current, next)
 		var payment, nextPayment *transaction.Transaction
 		if step > 0 {
@@ -240,7 +267,7 @@ func TestAccountKeyUpdateThreeTransitionsAndFees(t *testing.T) {
 			checkPaymentAuthority(t, processor, adb, totalCharged, nextPayment, payment)
 		}
 	}
-	require.Equal(t, big.NewInt(610_000_000_000_000), totalCharged)
+	require.Equal(t, new(big.Int).SetUint64((430_000+2*surcharge)*1_000_000_000), totalCharged)
 }
 
 func checkPaymentAuthority(t *testing.T, processor process.TransactionProcessor, adb state.AccountsAdapter, totalCharged *big.Int, active, inactive *transaction.Transaction) {
@@ -260,6 +287,7 @@ func checkPaymentAuthority(t *testing.T, processor process.TransactionProcessor,
 
 	expectedGas := map[uint32]uint64{
 		uint32(cryptoCommon.AccountSecp256k1TestScheme): 140_000,
+		uint32(cryptoCommon.AccountMLDSA44TestScheme):   1_250_000,
 		uint32(secondScheme):                            130_000,
 		uint32(thirdScheme):                             120_000,
 	}[active.Authentication.SchemeID]

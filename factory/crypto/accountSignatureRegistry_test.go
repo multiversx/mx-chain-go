@@ -84,8 +84,10 @@ func TestAccountSignatureRegistryDisabled(t *testing.T) {
 		require.Equal(t, cryptoCommon.AccountEd25519ApprovalScheme, active)
 		require.Zero(t, target)
 	}
-	_, err = r.GetAccountVerifier(0)
-	require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+	for _, id := range []cryptoCommon.SignatureSchemeID{0, cryptoCommon.AccountSecp256k1TestScheme, cryptoCommon.AccountMLDSA44TestScheme} {
+		_, err = r.GetAccountVerifier(id)
+		require.ErrorIs(t, err, ErrUnsupportedAccountSignatureScheme)
+	}
 	require.False(t, r.IsInterfaceNil())
 	var nilRegistry *accountSignatureRegistry
 	require.True(t, nilRegistry.IsInterfaceNil())

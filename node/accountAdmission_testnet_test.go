@@ -5,6 +5,7 @@ package node_test
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"math/big"
 	"strings"
@@ -46,11 +47,39 @@ type admissionFixture struct {
 	lookupErr    error
 	legacy       ed25519.PrivateKey
 	unregistered ed25519.PrivateKey
-	key          *secp.PrivateKey
 	registration *transaction.Transaction
 }
 
-func newAdmissionFixture(t *testing.T) *admissionFixture {
+type admissionKey struct {
+	profile string
+	scheme  cryptoCommon.SignatureSchemeID
+	public  []byte
+	sign    func([]byte) []byte
+}
+
+func secpAdmissionKey(seed byte) *admissionKey {
+	key := secp.PrivKeyFromBytes([]byte{seed})
+	return &admissionKey{
+		profile: "account-secp256k1-test-v1", scheme: cryptoCommon.AccountSecp256k1TestScheme,
+		public: key.PubKey().SerializeCompressed(), sign: func(msg []byte) []byte { return signAccountMessage(key, msg) },
+	}
+}
+
+func mlDSA44AdmissionKey(t *testing.T) *admissionKey {
+	t.Helper()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	return &admissionKey{
+		profile: "account-mldsa44-test-v1", scheme: cryptoCommon.AccountMLDSA44TestScheme,
+		public: key.PublicKey().Bytes(), sign: func(msg []byte) []byte {
+			signature, signErr := key.Sign(nil, msg, nil)
+			require.NoError(t, signErr)
+			return signature
+		},
+	}
+}
+
+func newAdmissionFixture(t *testing.T, key *admissionKey) *admissionFixture {
 	t.Helper()
 	fixture := &admissionFixture{epoch: 9, shard: &mock.ShardCoordinatorMock{}}
 	flags := &enableEpochsHandlerMock.EnableEpochsHandlerStub{
@@ -68,12 +97,11 @@ func newAdmissionFixture(t *testing.T) *admissionFixture {
 	cryptoComponents.TxKeyGen = signing.NewKeyGenerator(cryptoEd.NewEd25519())
 	cryptoComponents.TxSig = &singlesig.Ed25519Signer{}
 	registry, err := cryptoFactory.NewAccountSignatureRegistry(config.EnableEpochs{
-		AccountSchemeTransitions: []config.AccountSchemeTransition{{Scheme: "account-secp256k1-test-v1", RegistrationEpoch: 10, EnforcementEpoch: 20}}})
+		AccountSchemeTransitions: []config.AccountSchemeTransition{{Scheme: key.profile, RegistrationEpoch: 10, EnforcementEpoch: 20}}})
 	require.NoError(t, err)
 	cryptoComponents.AccountRegistry = registry
 	legacy := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32))
 	address := []byte(legacy.Public().(ed25519.PublicKey))
-	key := secp.PrivKeyFromBytes([]byte{1})
 	account, err := accounts.NewUserAccount(address, &trie.DataTrieTrackerStub{}, &trie.TrieLeafParserStub{})
 	require.NoError(t, err)
 	require.NoError(t, account.AddToBalance(big.NewInt(1000000)))
@@ -100,12 +128,12 @@ func newAdmissionFixture(t *testing.T) *admissionFixture {
 		node.WithStateComponents(stateComponents), node.WithBootstrapComponents(bootstrap), node.WithProcessComponents(processComponents))
 	require.NoError(t, err)
 	fixture.node, fixture.components, fixture.account = n, coreComponents, account
-	fixture.legacy, fixture.key = legacy, key
+	fixture.legacy = legacy
 	fixture.registration = fixture.signedTransaction(t, nil, key)
 	return fixture
 }
 
-func (f *admissionFixture) signedTransaction(t *testing.T, current, target *secp.PrivateKey) *transaction.Transaction {
+func (f *admissionFixture) signedTransaction(t *testing.T, current, target *admissionKey) *transaction.Transaction {
 	t.Helper()
 	address := []byte(f.legacy.Public().(ed25519.PublicKey))
 	auth := &transaction.AccountAuthentication{
@@ -118,13 +146,13 @@ func (f *admissionFixture) signedTransaction(t *testing.T, current, target *secp
 		Version: transaction.AccountAuthenticationTransactionVersion, GasPrice: 1, GasLimit: 1000000, Authentication: auth,
 	}
 	if current != nil {
-		auth.SchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
-		auth.PublicKey = current.PubKey().SerializeCompressed()
+		auth.SchemeID = uint32(current.scheme)
+		auth.PublicKey = current.public
 	}
 	if target != nil {
 		auth.Operation = transaction.AccountOperationUpdate
-		auth.RequestedSchemeID = uint32(cryptoCommon.AccountSecp256k1TestScheme)
-		auth.RequestedPublicKey = target.PubKey().SerializeCompressed()
+		auth.RequestedSchemeID = uint32(target.scheme)
+		auth.RequestedPublicKey = target.public
 	} else {
 		tx.RcvAddr = f.unregistered.Public().(ed25519.PublicKey)
 		tx.Value = big.NewInt(1)
@@ -134,19 +162,19 @@ func (f *admissionFixture) signedTransaction(t *testing.T, current, target *secp
 	if current == nil {
 		tx.Signature = ed25519.Sign(f.legacy, approval)
 	} else {
-		tx.Signature = signAccountMessage(current, approval)
+		tx.Signature = current.sign(approval)
 	}
 	if target != nil {
-		auth.PossessionSignature = signAccountMessage(target, possession)
+		auth.PossessionSignature = target.sign(possession)
 	}
 	return tx
 }
 
-func (f *admissionFixture) installKey(t *testing.T, key *secp.PrivateKey) {
+func (f *admissionFixture) installKey(t *testing.T) {
 	t.Helper()
 	tx := f.registration
 	scheme := tx.Authentication.RequestedSchemeID
-	commitment, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, scheme, key.PubKey().SerializeCompressed())
+	commitment, err := transaction.AccountKeyCommitment(tx.ChainID, tx.SndAddr, scheme, tx.Authentication.RequestedPublicKey)
 	require.NoError(t, err)
 	require.NoError(t, f.account.SetAccountAuthentication(scheme, commitment))
 }
@@ -162,7 +190,7 @@ func signAccountMessage(key *secp.PrivateKey, message []byte) []byte {
 }
 
 func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
-	fixture := newAdmissionFixture(t)
+	fixture := newAdmissionFixture(t, secpAdmissionKey(1))
 	n, tx, coreComponents := fixture.node, fixture.registration, fixture.components
 	require.ErrorIs(t, n.ValidateTransaction(nil), process.ErrNilTransaction)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(nil, false), process.ErrNilTransaction)
@@ -198,7 +226,7 @@ func TestNodeAccountAuthenticationAdmissionAndSimulation(t *testing.T) {
 		legacyTx.Signature[0] ^= 1
 	}
 	fixture.lookupErr = nil
-	fixture.installKey(t, fixture.key)
+	fixture.installKey(t)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, false), accountAuthentication.ErrUnsupportedAccount)
 	require.ErrorIs(t, n.ValidateTransactionForSimulation(legacyTx, true), accountAuthentication.ErrUnsupportedAccount)
 	fixture.lookupErr = state.ErrAccNotFound

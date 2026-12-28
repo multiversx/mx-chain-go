@@ -14,6 +14,7 @@ const (
 	CommunicationSignatureScope  SignatureScope    = 3
 	AccountEd25519ApprovalScheme SignatureSchemeID = 0xffff0001
 	AccountSecp256k1TestScheme   SignatureSchemeID = 0xffff0002
+	AccountMLDSA44TestScheme     SignatureSchemeID = 0xffff0003
 )
 
 type AccountSignatureVerifier interface {

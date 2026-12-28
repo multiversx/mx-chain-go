@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	secp "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/gin-gonic/gin"
 	"github.com/multiversx/mx-chain-core-go/data"
 	"github.com/multiversx/mx-chain-core-go/data/transaction"
@@ -118,7 +117,12 @@ func (f *admissionFixture) transactionEndpoint(t *testing.T) func(string, []byte
 }
 
 func TestNodeAccountAuthenticationREST(t *testing.T) {
-	f := newAdmissionFixture(t)
+	t.Run("secp256k1", func(t *testing.T) { testAccountREST(t, secpAdmissionKey(1), secpAdmissionKey(2)) })
+	t.Run("MLDSA44", func(t *testing.T) { testAccountREST(t, mlDSA44AdmissionKey(t), mlDSA44AdmissionKey(t)) })
+}
+
+func testAccountREST(t *testing.T, key, second *admissionKey) {
+	f := newAdmissionFixture(t, key)
 	post := f.transactionEndpoint(t)
 	check := func(tx *transaction.Transaction, accepted bool) {
 		t.Helper()
@@ -151,17 +155,16 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 		check(f.registration, false)
 		signature[0] ^= 1
 	}
-	f.installKey(t, f.key)
+	f.installKey(t)
 	check(f.registration, false)
 	f.epoch = 19
 	registered := f.legacySpend(t, f.legacy)
 	unregistered := f.legacySpend(t, f.unregistered)
 	check(registered, true)
 	check(unregistered, true)
-	second := secp.PrivKeyFromBytes([]byte{2})
 	duplicate := f.signedTransaction(t, nil, second)
 	check(duplicate, false)
-	spend := f.signedTransaction(t, f.key, nil)
+	spend := f.signedTransaction(t, key, nil)
 	check(spend, false)
 	f.epoch = 20
 	for _, legacy := range []*transaction.Transaction{registered, unregistered} {
@@ -171,9 +174,12 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 	}
 	check(duplicate, false)
 	check(spend, true)
+	spend.Signature[0] ^= 1
+	check(spend, false)
+	spend.Signature[0] ^= 1
 	wrong := f.signedTransaction(t, second, nil)
 	check(wrong, false)
-	check(f.signedTransaction(t, f.key, second), false)
+	check(f.signedTransaction(t, key, second), false)
 	oldBody := f.requestBody(t, wrong)
 	newBody := f.requestBody(t, spend)
 	badHex := bytes.Replace(newBody, []byte(`"publicKey":"`), []byte(`"publicKey":"zz`), 1)
@@ -187,7 +193,7 @@ func TestNodeAccountAuthenticationREST(t *testing.T) {
 }
 
 func TestNodeAccountAuthenticationRESTErrors(t *testing.T) {
-	f := newAdmissionFixture(t)
+	f := newAdmissionFixture(t, secpAdmissionKey(1))
 	f.epoch = 10
 	post := f.transactionEndpoint(t)
 	body := f.requestBody(t, f.registration)
