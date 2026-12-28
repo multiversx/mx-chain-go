@@ -1,5 +1,3 @@
-//go:build accountcryptotest
-
 package transaction_test
 
 import (

@@ -1,6 +1,8 @@
 [EnableEpochs]
-    # Empty disables account scheme transitions.
-    AccountSchemeTransitions = []
+    # Internal testnet only. Register ML-DSA-44 keys in epochs 3 through 5.
+    AccountSchemeTransitions = [
+        { Scheme = "account-mldsa44-test-v1", RegistrationEpoch = 3, EnforcementEpoch = 6 },
+    ]
 
     # SCDeployEnableEpoch represents the epoch when the deployment of smart contracts will be enabled
     SCDeployEnableEpoch = 0
